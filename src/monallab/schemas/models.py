@@ -1,0 +1,88 @@
+"""Core data models — the portable annotation contract.
+
+Pure data, standard library only: no IO and no third-party dependencies. Each
+PDF's sibling ``paper_id.json`` is a serialization of :class:`Paper`. This is the
+piece worth designing most carefully — the index, search, and the eventual Rust
+port all depend on it.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+SCHEMA_VERSION = 1
+
+
+def _now_iso() -> str:
+    """ISO-8601 timestamp in UTC, e.g. '2026-11-29T10:15:30.123456+00:00'."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass
+class Highlight:
+    id: str
+    text: str
+    page: int | None = None
+    note: str = ""
+    color: str = "yellow"
+    tags: list[str] = field(default_factory=list)
+    created_at: str = field(default_factory=_now_iso)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Highlight":
+        return cls(
+            id=d["id"],
+            text=d.get("text", ""),
+            page=d.get("page"),
+            note=d.get("note", ""),
+            color=d.get("color", "yellow"),
+            tags=list(d.get("tags", [])),
+            created_at=d.get("created_at") or _now_iso(),
+        )
+
+
+@dataclass
+class Paper:
+    paper_id: str
+    title: str = ""
+    authors: list[str] = field(default_factory=list)
+    year: int | None = None
+    doi: str = ""
+    venue: str = ""
+    access_tier: str = "open_access"
+    source_pdf: str = ""
+    schema_version: int = SCHEMA_VERSION
+    highlights: list[Highlight] = field(default_factory=list)
+
+    def next_highlight_id(self) -> str:
+        return f"h_{len(self.highlights) + 1:04d}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "authors": self.authors,
+            "year": self.year,
+            "doi": self.doi,
+            "venue": self.venue,
+            "access_tier": self.access_tier,
+            "source_pdf": self.source_pdf,
+            "schema_version": self.schema_version,
+            "highlights": [asdict(h) for h in self.highlights],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Paper":
+        return cls(
+            paper_id=d["paper_id"],
+            title=d.get("title", ""),
+            authors=list(d.get("authors", [])),
+            year=d.get("year"),
+            doi=d.get("doi", ""),
+            venue=d.get("venue", ""),
+            access_tier=d.get("access_tier", "open_access"),
+            source_pdf=d.get("source_pdf", ""),
+            schema_version=d.get("schema_version", SCHEMA_VERSION),
+            highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
+        )
