@@ -7,6 +7,7 @@ can A/B semantic vs keyword search over the exact same highlights.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -140,7 +141,25 @@ def search_semantic(db, query: str, k: int = 8, tier: str | None = None) -> list
     return rows[:k]
 
 
+def _fts_match(query: str) -> str | None:
+    """Build a safe FTS5 MATCH expression from free text.
+
+    FTS5 reads characters like ``-``, ``"``, ``:`` and ``*`` as query
+    operators, so raw user text such as "long-range dependencies" is both a
+    syntax-injection hazard and a crash (``no such column: range``). We extract
+    word tokens and quote each one, giving an implicit-AND match over exact
+    tokens. Returns None when the query has no searchable tokens.
+    """
+    terms = re.findall(r"\w+", query, flags=re.UNICODE)
+    if not terms:
+        return None
+    return " ".join(f'"{t}"' for t in terms)
+
+
 def search_keyword(db, query: str, k: int = 8, tier: str | None = None) -> list[tuple]:
+    match = _fts_match(query)
+    if match is None:
+        return []
     over_fetch = k * 3 if tier else k
     rows = db.execute(
         f"""
@@ -150,7 +169,7 @@ def search_keyword(db, query: str, k: int = 8, tier: str | None = None) -> list[
         WHERE fts_highlights MATCH ?
         ORDER BY score LIMIT ?
         """,
-        (query, over_fetch),
+        (match, over_fetch),
     ).fetchall()
     if tier:
         rows = [r for r in rows if r[6] == tier]
