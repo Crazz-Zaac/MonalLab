@@ -84,12 +84,21 @@ async function openPaper(paperId, jumpPage) {
   renderHighlights();
 
   teardownPdf();
+  resetToolbar();
   const pagesEl = $("#pages");
   pagesEl.innerHTML = "";
-  $("#toolbar").hidden = true;
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error.
   await loadPdf(`/api/papers/${encodeURIComponent(paperId)}/pdf`, jumpPage);
+}
+
+function resetToolbar() {
+  // Hide and clear so a previous paper's page count / zoom never lingers.
+  $("#toolbar").hidden = true;
+  state.currentPage = 1;
+  $("#pg-num").value = "1";
+  $("#pg-count").textContent = "?";
+  $("#zoom-pct").textContent = "—";
 }
 
 function teardownPdf() {
