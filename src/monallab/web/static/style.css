@@ -1,0 +1,144 @@
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1e222b;
+  --line: #2a2f3a;
+  --text: #e6e8ec;
+  --muted: #9aa3b2;
+  --accent: #ffd54a;
+  --accent-dim: #6b5e1f;
+  --hl: rgba(255, 213, 74, 0.35);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; height: 100vh;
+}
+header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; letter-spacing: .3px; font-size: 14px; margin: 0; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.tag { color: var(--muted); font-size: 12px; }
+.spacer { flex: 1; }
+.status { color: var(--muted); font-size: 12px; min-width: 80px; }
+button {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 10px; cursor: pointer;
+}
+button:hover { border-color: var(--accent-dim); }
+
+.layout { display: grid; grid-template-columns: 300px 1fr 320px; flex: 1; min-height: 0; }
+.sidebar, .panel { background: var(--panel); overflow-y: auto; padding: 12px; }
+.sidebar { border-right: 1px solid var(--line); }
+.panel { border-left: 1px solid var(--line); }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 16px 0 8px; }
+.count { color: var(--muted); }
+
+.search input[type=search] {
+  width: 100%; padding: 8px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text);
+}
+.searchmode { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+.papers { list-style: none; margin: 0; padding: 0; }
+.papers li {
+  padding: 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent;
+}
+.papers li:hover { background: var(--panel-2); }
+.papers li.active { background: var(--panel-2); border-color: var(--accent-dim); }
+.papers .ptitle { font-weight: 600; }
+.papers .pmeta { color: var(--muted); font-size: 12px; }
+.pill { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.pill.private { color: #f0a0a0; border-color: #553; }
+
+.results { display: flex; flex-direction: column; gap: 6px; }
+.result {
+  padding: 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line);
+  cursor: pointer; font-size: 13px;
+}
+.result .rscore { color: var(--accent); font-variant-numeric: tabular-nums; }
+.result .rmeta { color: var(--muted); font-size: 11px; }
+
+.viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.viewer-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+#paper-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.toolbar { display: flex; align-items: center; gap: 4px; }
+/* A class rule with display:flex would otherwise beat the [hidden] attribute. */
+.toolbar[hidden] { display: none; }
+.toolbar button {
+  min-width: 30px; padding: 4px 8px; font-size: 14px; line-height: 1;
+}
+.toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
+.toolbar .pageind { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.toolbar #pg-num {
+  width: 40px; text-align: center; padding: 3px; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+}
+.toolbar #zoom-pct { min-width: 52px; font-variant-numeric: tabular-nums; }
+
+.pages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.pages:focus { outline: none; }
+.page { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
+.page canvas { display: block; }
+.pagefail {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  color: #b00; background: #fff; font-size: 13px; text-align: center; padding: 20px;
+}
+
+/* Saved-highlight overlays: above the canvas, below the text layer, and
+   transparent to pointer events so text selection still reaches the text layer. */
+.hl-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hl-rect { position: absolute; border-radius: 2px; }
+
+/* PDF.js text layer: transparent, selectable text over the canvas */
+.textLayer {
+  position: absolute; inset: 0; overflow: hidden; line-height: 1;
+  opacity: 1; z-index: 2;
+}
+.textLayer span, .textLayer br {
+  color: transparent; position: absolute; white-space: pre;
+  cursor: text; transform-origin: 0 0;
+}
+.textLayer ::selection { background: var(--hl); }
+
+.highlights { display: flex; flex-direction: column; gap: 8px; }
+.hl {
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px;
+}
+.hl .htext { font-size: 13px; }
+.hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
+.hl .del { margin-left: auto; color: #f0a0a0; border-color: #553; padding: 1px 7px; }
+
+.floating {
+  position: fixed; z-index: 20; display: flex; align-items: center; gap: 6px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 4px 6px; box-shadow: 0 2px 10px rgba(0,0,0,.5);
+}
+.floating #make-highlight {
+  background: var(--accent); color: #1a1a1a; font-weight: 700; border: none;
+}
+.swatches { display: flex; gap: 4px; }
+.swatch {
+  width: 16px; height: 16px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(0,0,0,.35); cursor: pointer;
+}
+.swatch:hover { transform: scale(1.15); }
+.swatch.active { outline: 2px solid var(--text); outline-offset: 1px; }
+.swatch[data-color=yellow] { background: #ffd54a; }
+.swatch[data-color=green]  { background: #78dc78; }
+.swatch[data-color=blue]   { background: #78b4ff; }
+.swatch[data-color=pink]   { background: #ff8cbe; }
+.swatch[data-color=orange] { background: #ffaa5a; }
+.empty { color: var(--muted); padding: 8px; }

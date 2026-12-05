@@ -27,6 +27,10 @@ class Highlight:
     note: str = ""
     color: str = "yellow"
     tags: list[str] = field(default_factory=list)
+    # Selection geometry for drawing the highlight back onto the page. Each rect
+    # is {x, y, w, h} as fractions (0..1) of the page's width/height, so it is
+    # independent of zoom and the page's absolute pixel size.
+    rects: list[dict[str, float]] = field(default_factory=list)
     created_at: str = field(default_factory=_now_iso)
 
     @classmethod
@@ -38,6 +42,7 @@ class Highlight:
             note=d.get("note", ""),
             color=d.get("color", "yellow"),
             tags=list(d.get("tags", [])),
+            rects=list(d.get("rects", [])),
             created_at=d.get("created_at") or _now_iso(),
         )
 

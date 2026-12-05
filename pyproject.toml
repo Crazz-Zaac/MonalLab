@@ -11,7 +11,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "fastapi>=0.110", "httpx>=0.27"]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.scripts]
 monal = "monallab.cli:main"

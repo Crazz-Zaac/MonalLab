@@ -1,0 +1,231 @@
+"""FastAPI application factory and routes.
+
+Design notes:
+- Papers are addressed by ``paper_id``, never by a client-supplied path. Each
+  request resolves the id against the set of sidecars discovered under
+  ``literature/`` (``_paper_map``), so a malicious id cannot escape the project
+  tree (no path traversal).
+- All highlight writes go through ``schemas.save_sidecar`` — the JSON sidecar
+  stays the single source of truth; the index is rebuilt on demand.
+- Search and reindex import ``storage.index`` lazily and translate a missing
+  Ollama into a clean 503, so the reading/annotation UI works even when the
+  embedding server is down.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import config
+from ..core.project import Project
+from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+class Rect(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+class HighlightIn(BaseModel):
+    text: str
+    page: int | None = None
+    note: str = ""
+    color: str = "yellow"
+    tags: list[str] = []
+    rects: list[Rect] = []
+
+
+def _paper_map(project: Project) -> dict[str, tuple[Path, str]]:
+    """Map every known paper_id to its (sidecar_path, tier).
+
+    Built fresh per request from the filesystem so new papers appear without a
+    restart, and so an unknown/crafted id simply isn't in the map.
+    """
+    out: dict[str, tuple[Path, str]] = {}
+    for sc, tier in project.iter_sidecars():
+        out[sc.stem] = (sc, tier)
+    return out
+
+
+def _resolve(project: Project, paper_id: str) -> tuple[Path, str, Paper]:
+    entry = _paper_map(project).get(paper_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"unknown paper: {paper_id}")
+    sc, tier = entry
+    paper = load_sidecar(sc)
+    paper.access_tier = tier  # folder is the source of truth for tier
+    return sc, tier, paper
+
+
+def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
+    return {
+        "paper_id": paper.paper_id,
+        "title": paper.title,
+        "authors": paper.authors,
+        "year": paper.year,
+        "venue": paper.venue,
+        "tier": tier,
+        "n_highlights": len(paper.highlights),
+        "has_pdf": has_pdf,
+    }
+
+
+def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
+    """Return a path to a PDF.js-friendly copy of ``src``.
+
+    Some PDFs (notably browser re-saves and a few fetched files) carry a broken
+    xref table — byte offsets that don't point at the real objects. PDF.js opens
+    them far enough to count pages, then dies mid-parse ("Invalid number"). pypdf
+    rebuilds the xref on read, so we rewrite a clean copy into the rebuildable
+    ``.monal`` cache (the original stays the source of truth) and serve that.
+    """
+    from pypdf import PdfReader, PdfWriter
+
+    cache_dir = project.root / config.INDEX_DIR / "pdfcache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / f"{paper_id}.pdf"
+    if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime:
+        return cached
+    try:
+        reader = PdfReader(str(src))
+        writer = PdfWriter()
+        writer.append(reader)
+        tmp = cached.with_suffix(".pdf.tmp")
+        with open(tmp, "wb") as fh:
+            writer.write(fh)
+        tmp.replace(cached)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"could not repair PDF: {e}") from e
+    return cached
+
+
+def create_app(project: Project | None = None) -> FastAPI:
+    """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
+    proj = project or Project.find()
+    app = FastAPI(title="MonalLab", version="0.0.1")
+
+    @app.middleware("http")
+    async def no_store(request, call_next):
+        # Single-user local dev server: never let the browser cache stale JS or
+        # API JSON (a cached has_pdf=false once made a paper look PDF-less).
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/papers")
+    def list_papers() -> list[dict[str, Any]]:
+        items = []
+        for sc, tier in proj.iter_sidecars():
+            try:
+                paper = load_sidecar(sc)
+            except Exception:
+                continue
+            has_pdf = sc.with_suffix(".pdf").exists()
+            items.append(_paper_summary(paper, tier, has_pdf))
+        return items
+
+    @app.get("/api/papers/{paper_id}")
+    def get_paper(paper_id: str) -> dict[str, Any]:
+        sc, tier, paper = _resolve(proj, paper_id)
+        data = paper.to_dict()
+        data["tier"] = tier
+        data["has_pdf"] = sc.with_suffix(".pdf").exists()
+        return data
+
+    @app.get("/api/papers/{paper_id}/pdf")
+    def get_pdf(paper_id: str, repair: bool = False) -> FileResponse:
+        sc, _tier, _paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if not pdf.exists():
+            raise HTTPException(status_code=404, detail="no PDF for this paper")
+        if repair:
+            pdf = _repaired_pdf(proj, paper_id, pdf)
+        return FileResponse(str(pdf), media_type="application/pdf")
+
+    @app.post("/api/papers/{paper_id}/highlights")
+    def add_highlight(paper_id: str, body: HighlightIn) -> dict[str, Any]:
+        sc, _tier, paper = _resolve(proj, paper_id)
+        if not body.text.strip() and not body.note.strip():
+            raise HTTPException(status_code=400, detail="text or note required")
+        def clamp(v: float) -> float:
+            return max(0.0, min(1.0, v))
+
+        h = Highlight(
+            id=paper.next_highlight_id(),
+            text=body.text,
+            page=body.page,
+            note=body.note,
+            color=body.color,
+            tags=[t.strip() for t in body.tags if t.strip()],
+            rects=[
+                {"x": clamp(r.x), "y": clamp(r.y), "w": clamp(r.w), "h": clamp(r.h)}
+                for r in body.rects
+            ],
+        )
+        paper.highlights.append(h)
+        save_sidecar(paper, sc)
+        return {"id": h.id, "n_highlights": len(paper.highlights)}
+
+    @app.delete("/api/papers/{paper_id}/highlights/{highlight_id}")
+    def delete_highlight(paper_id: str, highlight_id: str) -> dict[str, Any]:
+        sc, _tier, paper = _resolve(proj, paper_id)
+        before = len(paper.highlights)
+        paper.highlights = [h for h in paper.highlights if h.id != highlight_id]
+        if len(paper.highlights) == before:
+            raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
+        save_sidecar(paper, sc)
+        return {"n_highlights": len(paper.highlights)}
+
+    @app.get("/api/search")
+    def search(q: str, mode: str = "semantic", k: int = 8, tier: str | None = None):
+        from ..llm.embeddings import EmbeddingError
+        from ..storage.index import connect, search_keyword, search_semantic
+
+        if not q.strip():
+            return []
+        db = connect(proj.index_db)
+        try:
+            if mode == "keyword":
+                rows = search_keyword(db, q, k=k, tier=tier)
+            else:
+                rows = search_semantic(db, q, k=k, tier=tier)
+        except EmbeddingError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        finally:
+            db.close()
+        return [
+            {
+                "paper_id": r[0], "title": r[1], "text": r[2], "note": r[3],
+                "page": r[4], "tags": r[5], "tier": r[6], "score": r[7],
+            }
+            for r in rows
+        ]
+
+    @app.post("/api/reindex")
+    def reindex() -> dict[str, Any]:
+        from ..llm.embeddings import EmbeddingError
+        from ..storage.index import connect, rebuild
+
+        db = connect(proj.index_db)
+        try:
+            n = rebuild(db, proj)
+        except EmbeddingError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        finally:
+            db.close()
+        return {"indexed": n}
+
+    # Static frontend (mounted last so it doesn't shadow /api routes).
+    if STATIC_DIR.exists():
+        app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+
+    return app
