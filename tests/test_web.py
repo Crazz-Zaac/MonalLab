@@ -1,0 +1,74 @@
+"""API tests for the Phase-1 web layer.
+
+These exercise only the metadata/highlight routes, which need neither Ollama
+nor sqlite-vec — so they run in CI. Search/reindex are covered by the index
+tests. fastapi + httpx (TestClient) come from the dev extra; importorskip keeps
+the suite green if someone runs it without them.
+"""
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from monallab.core.project import Project  # noqa: E402
+from monallab.schemas import Paper, save_sidecar  # noqa: E402
+from monallab.web import create_app  # noqa: E402
+
+
+def _project_with_paper(tmp_path):
+    proj = Project(tmp_path)
+    proj.init()
+    paper = Paper(paper_id="demo2020", title="Demo Paper", access_tier="open_access")
+    save_sidecar(paper, proj.open_access / "demo2020.json")
+    return proj
+
+
+def test_list_and_get_paper(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    papers = client.get("/api/papers").json()
+    assert len(papers) == 1
+    assert papers[0]["paper_id"] == "demo2020"
+    assert papers[0]["n_highlights"] == 0
+    assert papers[0]["has_pdf"] is False
+
+    got = client.get("/api/papers/demo2020").json()
+    assert got["title"] == "Demo Paper"
+    assert got["highlights"] == []
+
+
+def test_add_and_delete_highlight_roundtrips_to_sidecar(tmp_path):
+    proj = _project_with_paper(tmp_path)
+    client = TestClient(create_app(proj))
+
+    r = client.post(
+        "/api/papers/demo2020/highlights",
+        json={"text": "self-attention relates positions", "page": 3, "tags": ["method"]},
+    )
+    assert r.status_code == 200
+    hid = r.json()["id"]
+    assert r.json()["n_highlights"] == 1
+
+    # Written through to the JSON sidecar on disk (same file the CLI uses).
+    from monallab.schemas import load_sidecar
+
+    paper = load_sidecar(proj.open_access / "demo2020.json")
+    assert len(paper.highlights) == 1
+    assert paper.highlights[0].page == 3
+    assert paper.highlights[0].tags == ["method"]
+
+    d = client.delete(f"/api/papers/demo2020/highlights/{hid}")
+    assert d.status_code == 200
+    assert d.json()["n_highlights"] == 0
+    assert load_sidecar(proj.open_access / "demo2020.json").highlights == []
+
+
+def test_unknown_paper_and_empty_highlight(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    assert client.get("/api/papers/nope").status_code == 404
+    assert client.get("/api/papers/nope/pdf").status_code == 404
+    assert client.post("/api/papers/demo2020/highlights", json={"text": "  "}).status_code == 400
+    assert client.delete("/api/papers/demo2020/highlights/h_9999").status_code == 404

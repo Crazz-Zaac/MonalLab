@@ -100,6 +100,23 @@ monal search "long-range dependencies" --keyword
 monal inspect db           # add --full to stop truncating snippets
 ```
 
+## Reading UI (Phase 1, optional)
+
+A local web app for reading PDFs and highlighting *in the app* — selections are
+written straight to the same JSON sidecars the CLI uses, so there's no "save the
+annotated PDF" dance and no separate data model.
+
+```bash
+pip install -e ".[web]"     # fastapi + uvicorn (kept out of the core install)
+monal serve --open          # http://127.0.0.1:8787  (localhost only)
+```
+
+Pick a paper, select text in the PDF, click **+ Highlight** → it lands in the
+sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
+`monal search`) and the UI operate on identical files. See
+[docs/stack.md](docs/stack.md) for why this is a FastAPI web app rather than a
+Rust/Tauri rewrite.
+
 ## What to look for (the actual experiment)
 
 Spend a week reading in this, then ask yourself:
@@ -141,9 +158,13 @@ src/monallab/
     embeddings.py      # local Ollama embeddings (stdlib only)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
+  web/                 # Phase-1 local reading + highlighter UI (FastAPI)
+    app.py             #   thin HTTP layer over the package (no new logic)
+    static/            #   PDF.js frontend (served at /)
   data/seed/           # bundled sample papers for `monal seed`
   cli.py               # the `monal` command
 tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid
+  test_web.py          # web API: list/get papers, add/delete highlights
 ```

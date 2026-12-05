@@ -6,6 +6,7 @@
     monal import-pdf PDF                       best-effort import of PDF highlights
     monal index                               (re)build the local index
     monal inspect db [--full]                 show what's in the local index
+    monal serve [--host H --port N]           open the local reading/highlight web UI
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
 
@@ -300,6 +301,30 @@ def cmd_inspect_db(args) -> None:
         )
 
 
+def cmd_serve(args) -> None:
+    try:
+        import uvicorn
+    except ImportError as e:
+        raise SystemExit(
+            "The web UI needs extra deps. Install them with:\n"
+            '    pip install -e ".[web]"\n'
+            f"(missing: {e.name})"
+        ) from e
+    from .web import create_app
+
+    proj = Project.find()
+    app = create_app(proj)
+    url = f"http://{args.host}:{args.port}"
+    print(f"MonalLab reading UI for {proj.root}")
+    print(f"  serving on {url}  (Ctrl-C to stop)")
+    if args.open:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
 def cmd_search(args) -> None:
     from .storage.index import connect, search_keyword, search_semantic
 
@@ -403,6 +428,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("seed", help="load bundled sample papers + highlights for a quick demo")
     s.add_argument("--no-index", action="store_true", help="copy samples but skip indexing")
     s.set_defaults(func=cmd_seed)
+
+    s = sub.add_parser("serve", help="open the local reading + highlighter web UI")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8787)
+    s.add_argument("--open", action="store_true", help="open a browser tab on start")
+    s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("inspect", help="inspect local state (e.g. the index)")
     isub = s.add_subparsers(dest="target", required=True)

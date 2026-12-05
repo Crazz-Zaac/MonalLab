@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MonalLab</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- PDF.js (permissively licensed, loaded from CDN; no bundling) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+  <header>
+    <span class="brand">MonalLab</span>
+    <span class="tag">local reading + highlights</span>
+    <span class="spacer"></span>
+    <button id="reindex" title="Rebuild the semantic index from sidecars">Reindex</button>
+    <span id="status" class="status"></span>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="search">
+        <input id="q" type="search" placeholder="Search your highlights…" />
+        <div class="searchmode">
+          <label><input type="radio" name="mode" value="semantic" checked /> semantic</label>
+          <label><input type="radio" name="mode" value="keyword" /> keyword</label>
+        </div>
+      </div>
+      <div id="results" class="results"></div>
+      <h2>Papers</h2>
+      <ul id="papers" class="papers"></ul>
+    </aside>
+
+    <main class="viewer">
+      <div id="viewer-head" class="viewer-head">
+        <span id="paper-title">Select a paper</span>
+      </div>
+      <div id="pages" class="pages"></div>
+    </main>
+
+    <aside class="panel">
+      <h2>Highlights <span id="hl-count" class="count"></span></h2>
+      <div id="highlights" class="highlights"></div>
+    </aside>
+  </div>
+
+  <!-- Floating action shown when text is selected inside the PDF -->
+  <div id="floating" class="floating" hidden>
+    <button id="make-highlight">+ Highlight</button>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
