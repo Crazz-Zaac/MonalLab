@@ -1,0 +1,41 @@
+[project]
+name = "monallab"
+version = "0.0.1"
+description = "MonalLab Phase 0 wedge: portable highlight annotations + local semantic search over your own highlights."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "pypdf>=4.0",
+    "sqlite-vec>=0.1.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+monal = "monallab.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/monallab"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "requires_ollama: test needs a running Ollama server (skipped in CI)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# Deliberate rule set. flake8-blind-except (BLE) is intentionally NOT enabled:
+# broad `except Exception` is a conscious choice in the CLI (friendly errors)
+# and in best-effort PDF parsing (ingest/pdf.py).
+select = ["E", "F", "UP"]

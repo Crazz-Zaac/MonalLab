@@ -1,0 +1,387 @@
+"""MonalLab Phase 0 command-line interface.
+
+    monal init [DIR]                          scaffold a project
+    monal paper PDF [--id --title ...]        create/update a paper sidecar
+    monal add PDF|ID --text "..." [...]       add a highlight
+    monal import-pdf PDF                       best-effort import of PDF highlights
+    monal index                               (re)build the local index
+    monal search "query" [-k N] [--keyword] [--tier TIER]
+    monal list                                list papers and highlight counts
+
+Heavy dependencies (pypdf, sqlite-vec, Ollama) are imported lazily inside the
+command handlers, so `monal --help` and metadata commands work without them.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import config
+from .core.project import Project
+from .schemas import Highlight, Paper, load_sidecar, save_sidecar, sidecar_path
+
+
+def _infer_tier(path: Path) -> str:
+    s = str(path).replace("\\", "/")
+    if f"/{config.PRIVATE_DIR}/" in s:
+        return config.TIER_PRIVATE
+    return config.TIER_OPEN
+
+
+def _resolve_sidecar(target: str) -> tuple[Path, Path | None]:
+    """Resolve a PDF path, a sidecar json path, or a paper id to (sidecar, pdf?)."""
+    p = Path(target)
+    if p.suffix.lower() == ".pdf":
+        return sidecar_path(p), p
+    if p.suffix.lower() == ".json":
+        pdf = p.with_suffix(".pdf")
+        return p, (pdf if pdf.exists() else None)
+    for sc, _tier in Project.find().iter_sidecars():  # treat as paper id
+        if sc.stem == target:
+            pdf = sc.with_suffix(".pdf")
+            return sc, (pdf if pdf.exists() else None)
+    return Path(f"{target}.json"), None
+
+
+def _load_or_new(sc_path: Path, pdf_path: Path | None) -> Paper:
+    if sc_path.exists():
+        return load_sidecar(sc_path)
+    return Paper(
+        paper_id=(pdf_path.stem if pdf_path else sc_path.stem),
+        access_tier=_infer_tier(sc_path),
+        source_pdf=(pdf_path.name if pdf_path else ""),
+    )
+
+
+def cmd_init(args) -> None:
+    proj = Project(Path(args.dir).resolve())
+    proj.init()
+    print(f"Initialized MonalLab project at {proj.root}")
+    print(f"  open-access papers -> {proj.open_access}")
+    print(f"  private papers     -> {proj.private}")
+    print(f"  index              -> {proj.index_db}")
+
+
+def cmd_paper(args) -> None:
+    sc_path, pdf_path = _resolve_sidecar(args.pdf)
+    paper = _load_or_new(sc_path, pdf_path)
+    if args.id:
+        paper.paper_id = args.id
+    if args.title:
+        paper.title = args.title
+    if args.authors:
+        paper.authors = [a.strip() for a in args.authors.split(",") if a.strip()]
+    if args.year:
+        paper.year = args.year
+    if args.venue:
+        paper.venue = args.venue
+    if args.doi:
+        paper.doi = args.doi
+    paper.access_tier = _infer_tier(sc_path)
+    if not paper.title and pdf_path and pdf_path.exists():
+        try:
+            from .ingest.pdf import extract_metadata
+
+            paper.title = extract_metadata(pdf_path).get("title", "")
+        except Exception:
+            pass
+    sc_path.parent.mkdir(parents=True, exist_ok=True)
+    save_sidecar(paper, sc_path)
+    print(f"Saved {sc_path}  (tier={paper.access_tier}, title={paper.title!r})")
+
+
+def cmd_add(args) -> None:
+    sc_path, pdf_path = _resolve_sidecar(args.target)
+    paper = _load_or_new(sc_path, pdf_path)
+    h = Highlight(
+        id=paper.next_highlight_id(),
+        text=args.text,
+        page=args.page,
+        note=args.note or "",
+        color=args.color,
+        tags=[t.strip() for t in (args.tags or "").split(",") if t.strip()],
+    )
+    paper.highlights.append(h)
+    sc_path.parent.mkdir(parents=True, exist_ok=True)
+    save_sidecar(paper, sc_path)
+    print(f"Added {h.id} to {paper.paper_id} ({len(paper.highlights)} highlights total)")
+
+
+def cmd_import_pdf(args) -> None:
+    from .ingest.pdf import extract_highlights, extract_metadata
+
+    pdf_path = Path(args.pdf)
+    sc_path = sidecar_path(pdf_path)
+    paper = _load_or_new(sc_path, pdf_path)
+    if not paper.title:
+        try:
+            paper.title = extract_metadata(pdf_path).get("title", "")
+        except Exception:
+            pass
+    added = 0
+    for item in extract_highlights(pdf_path):
+        if not (item.get("text") or "").strip():
+            continue
+        paper.highlights.append(
+            Highlight(
+                id=paper.next_highlight_id(),
+                text=item["text"],
+                page=item.get("page"),
+                note=item.get("note", ""),
+            )
+        )
+        added += 1
+    save_sidecar(paper, sc_path)
+    print(f"Imported {added} highlight(s) from {pdf_path.name} -> {sc_path.name}")
+    if added == 0:
+        print(
+            "  (No highlight annotations recovered. Highlight-text extraction is "
+            "best-effort in pypdf; use `monal add` to capture them manually.)"
+        )
+
+
+def cmd_index(args) -> None:
+    from .storage.index import connect, rebuild
+
+    proj = Project.find()
+    db = connect(proj.index_db)
+    try:
+        n = rebuild(db, proj)
+    finally:
+        db.close()
+    print(f"Indexed {n} highlight(s) into {proj.index_db}")
+    if n == 0:
+        print("  No highlights to index yet. The index holds your highlights, not")
+        print("  whole papers — so fetched/added papers aren't searchable until you")
+        print("  highlight them. Try:")
+        print("    monal seed                         # bundled demo (has highlights)")
+        print('    monal add <pdf> --text "..."       # capture one, then `monal index`')
+
+
+def cmd_fetch(args) -> None:
+    from .ingest import openalex
+
+    proj = Project.find()
+    proj.open_access.mkdir(parents=True, exist_ok=True)  # OA tier only, never private/
+
+    try:
+        records = openalex.search(
+            args.query,
+            limit=args.limit,
+            oa_only=not args.include_closed,
+            venue=args.venue,
+        )
+    except openalex.OpenAlexError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return
+    if not records:
+        print("No results.")
+        return
+
+    print(f"Found {len(records)} result(s):\n")
+    for rec in records:
+        pid = rec["paper_id"]
+        sc_dest = proj.open_access / f"{pid}.json"
+        pdf_dest = proj.open_access / f"{pid}.pdf"
+
+        # Preserve any existing highlights; refresh metadata.
+        paper = load_sidecar(sc_dest) if sc_dest.exists() else Paper(paper_id=pid)
+        paper.title = rec["title"] or paper.title
+        paper.authors = rec["authors"] or paper.authors
+        paper.year = rec["year"] or paper.year
+        paper.doi = rec["doi"] or paper.doi
+        paper.venue = rec["venue"] or paper.venue
+        paper.access_tier = config.TIER_OPEN
+
+        pdf_status = "metadata only"
+        url = rec["pdf_url"] or rec["oa_url"]
+        if not args.no_pdf and url:
+            try:
+                openalex.download_pdf(url, pdf_dest)
+                paper.source_pdf = pdf_dest.name
+                pdf_status = f"pdf -> {pdf_dest.name}"
+            except openalex.OpenAlexError as e:
+                pdf_status = f"no pdf ({e})"
+        save_sidecar(paper, sc_dest)
+
+        byline = rec["authors"][0] if rec["authors"] else "?"
+        if len(rec["authors"]) > 1:
+            byline += " et al."
+        meta = f"{byline}, {rec['year'] or '?'}"
+        if rec["venue"]:
+            meta += f" · {rec['venue']}"
+        if rec["doi"]:
+            meta += f" · doi:{rec['doi']}"
+        print(f"  {pid}")
+        print(f"    {rec['title']}")
+        print(f"    {meta}")
+        print(f"    {pdf_status}")
+        print()
+    print(f"-> {proj.open_access}")
+    print("Next:  monal index   (then `monal search ...`)")
+
+
+def cmd_seed(args) -> None:
+    from importlib import resources
+
+    proj = Project.find()
+    proj.open_access.mkdir(parents=True, exist_ok=True)
+
+    seed_dir = resources.files("monallab.data.seed")
+    copied = 0
+    for entry in sorted(seed_dir.iterdir(), key=lambda e: e.name):
+        if entry.name.endswith(".json"):
+            dest = proj.open_access / entry.name
+            dest.write_text(entry.read_text(encoding="utf-8"), encoding="utf-8")
+            copied += 1
+    print(f"Seeded {copied} sample paper(s) into {proj.open_access}")
+
+    if args.no_index:
+        print("Skipped indexing (--no-index). Run `monal index` when Ollama is up.")
+        return
+    try:
+        from .storage.index import connect, rebuild
+
+        db = connect(proj.index_db)
+        try:
+            n = rebuild(db, proj)
+        finally:
+            db.close()
+        print(f"Indexed {n} highlight(s).\n")
+        print("Now feel the difference — semantic finds it, keyword does not:")
+        print('  monal search "long-range dependencies"')
+        print('  monal search "long-range dependencies" --keyword')
+    except Exception as e:
+        print(f"(Samples copied, but indexing was skipped: {e})")
+        print("Run `monal index` once Ollama is running and deps are installed.")
+
+
+def cmd_search(args) -> None:
+    from .storage.index import connect, search_keyword, search_semantic
+
+    proj = Project.find()
+    db = connect(proj.index_db)
+    try:
+        if args.keyword:
+            results = search_keyword(db, args.query, k=args.k, tier=args.tier)
+        else:
+            results = search_semantic(db, args.query, k=args.k, tier=args.tier)
+    finally:
+        db.close()
+
+    if not results:
+        print("No results. The index holds your highlights, not whole papers — so")
+        print("you need some first. Try `monal seed` for a demo, or")
+        print('`monal add <pdf> --text "..."` then `monal index`.')
+        return
+
+    mode = "keyword" if args.keyword else "semantic"
+    print(f"\nTop {len(results)} {mode} matches for: {args.query!r}\n")
+    for i, r in enumerate(results, 1):
+        paper_id, title, text, note, page, tags, tier, score = r
+        snippet = (text or note or "").strip().replace("\n", " ")
+        if len(snippet) > 240:
+            snippet = snippet[:237] + "..."
+        loc = f"p.{page}" if page else "p.?"
+        print(f"[{i}] {score:+.3f}  {title or paper_id}  ({loc}, {tier})")
+        if tags:
+            print(f"      tags: {tags}")
+        print(f"      {snippet}")
+        if note and note.strip() and note != text:
+            print(f"      note: {note.strip()}")
+        print()
+
+
+def cmd_list(args) -> None:
+    proj = Project.find()
+    rows = []
+    for sc, tier in proj.iter_sidecars():
+        try:
+            paper = load_sidecar(sc)
+        except Exception as e:
+            print(f"  ! could not read {sc}: {e}")
+            continue
+        rows.append((paper.paper_id, len(paper.highlights), tier, paper.title))
+    if not rows:
+        print("No papers yet. Add one with `monal paper <pdf>` then `monal add`.")
+        return
+    print(f"{'PAPER':30} {'#HL':>4} {'TIER':12} TITLE")
+    for pid, n, tier, title in rows:
+        print(f"{pid[:30]:30} {n:>4} {tier:12} {title[:60]}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="monal", description="MonalLab Phase 0 wedge")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="scaffold a project directory")
+    s.add_argument("dir", nargs="?", default=".")
+    s.set_defaults(func=cmd_init)
+
+    s = sub.add_parser("paper", help="create/update a paper sidecar")
+    s.add_argument("pdf", help="PDF path, sidecar json, or paper id")
+    s.add_argument("--id")
+    s.add_argument("--title")
+    s.add_argument("--authors", help="comma-separated")
+    s.add_argument("--year", type=int)
+    s.add_argument("--venue")
+    s.add_argument("--doi")
+    s.set_defaults(func=cmd_paper)
+
+    s = sub.add_parser("add", help="add a highlight to a paper")
+    s.add_argument("target", help="PDF path, sidecar json, or paper id")
+    s.add_argument("--text", required=True)
+    s.add_argument("--page", type=int)
+    s.add_argument("--note")
+    s.add_argument("--tags", help="comma-separated")
+    s.add_argument("--color", default="yellow")
+    s.set_defaults(func=cmd_add)
+
+    s = sub.add_parser("import-pdf", help="best-effort import of PDF highlight annotations")
+    s.add_argument("pdf")
+    s.set_defaults(func=cmd_import_pdf)
+
+    s = sub.add_parser("fetch", help="search OpenAlex and download open-access papers")
+    s.add_argument("query")
+    s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--venue", help="only keep results whose venue contains this text")
+    s.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="include non-open-access results (metadata only, no PDF)",
+    )
+    s.add_argument("--no-pdf", action="store_true", help="fetch metadata only, skip PDF downloads")
+    s.set_defaults(func=cmd_fetch)
+
+    s = sub.add_parser("index", help="(re)build the local index")
+    s.set_defaults(func=cmd_index)
+
+    s = sub.add_parser("seed", help="load bundled sample papers + highlights for a quick demo")
+    s.add_argument("--no-index", action="store_true", help="copy samples but skip indexing")
+    s.set_defaults(func=cmd_seed)
+
+    s = sub.add_parser("search", help="search your highlights")
+    s.add_argument("query")
+    s.add_argument("-k", type=int, default=8)
+    s.add_argument("--keyword", action="store_true", help="FTS keyword search instead of semantic")
+    s.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE])
+    s.set_defaults(func=cmd_search)
+
+    s = sub.add_parser("list", help="list papers and highlight counts")
+    s.set_defaults(func=cmd_list)
+    return p
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        args.func(args)
+    except Exception as e:  # keep the CLI friendly; surface the message, not a traceback
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

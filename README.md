@@ -1,1 +1,146 @@
-# MonalLab
+# MonalLab — Phase 0 wedge
+
+A tiny, local-first prototype that tests **one** hypothesis before any of the
+bigger product is built:
+
+> **Does semantic search over my _own_ highlights change how I read papers —
+> enough to beat a keyword-only reference manager like Zotero?**
+
+Everything else in the MonalLab concept (LaTeX studio, experiment provenance,
+Git collaboration, the Tauri/Rust desktop shell, the network firewall) is
+deliberately **out of scope** here. If this wedge doesn't delight you in your
+own research, none of the rest is worth building yet. If it does, this Python
+code becomes the reference implementation to port to Rust later.
+
+## How it works
+
+```
+PDF ──► highlights (portable JSON sidecar) ──► embed (local Ollama)
+                                                      │
+                                           SQLite + sqlite-vec (+ FTS5)
+                                                      │
+                                     monal search "..."  (semantic or --keyword)
+```
+
+- **Portable annotations.** Each `paper.pdf` gets a sibling `paper.json` you can
+  read, `grep`, and `git diff`. That on-disk format is the real asset.
+- **Privacy by directory.** Papers live under `literature/open_access/` or
+  `literature/private/`; the tier is derived from the folder, not a flag.
+- **Local-only.** Embeddings run through a local [Ollama](https://ollama.com)
+  model. No text leaves your machine.
+- **One rebuildable index.** Vectors + metadata + keyword search all live in a
+  single SQLite file at `.monal/index.db`. Delete it and `monal index` rebuilds
+  it from the sidecars.
+
+## Setup
+
+```bash
+# 1. Local embedding model
+ollama pull nomic-embed-text
+
+# 2. Install the CLI (editable)
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+
+# (dev extras: pip install -e ".[dev]")
+```
+
+## Quick demo (30 seconds)
+
+Load a few bundled sample papers and feel the wedge before committing your own
+reading:
+
+```bash
+monal init ~/research/demo && cd ~/research/demo
+monal seed            # copies sample papers + highlights, builds the index
+
+# Semantic search finds it; keyword search finds nothing (no shared words):
+monal search "long-range dependencies"
+monal search "long-range dependencies" --keyword
+```
+
+The Attention highlight ("...hard to relate words that sit far apart...") shares
+no words with the query "long-range dependencies" — so it surfaces under
+semantic search and is invisible to keyword search. That gap *is* the wedge.
+
+(Use `monal seed --no-index` to copy the samples without needing Ollama yet.)
+
+## Usage
+
+```bash
+# Scaffold a research project
+monal init ~/research/my-thesis
+cd ~/research/my-thesis
+
+# Discover + download open-access papers from OpenAlex (OA-only by default):
+monal fetch "graph neural networks" --limit 3
+monal fetch "attention" --venue NeurIPS --limit 5
+# PDFs + metadata sidecars land in literature/open_access/ — never private/.
+
+# Or put your own PDFs under literature/open_access/ (or literature/private/):
+monal paper literature/open_access/vaswani2017.pdf \
+    --title "Attention Is All You Need" --authors "A. Vaswani, N. Shazeer" --year 2017
+
+# Capture highlights (the reliable path)
+monal add literature/open_access/vaswani2017.pdf \
+    --text "self-attention relates different positions of a single sequence" \
+    --page 3 --tags method,attention --note "core idea"
+
+# Or best-effort import of highlights you already made in another reader
+monal import-pdf literature/open_access/vaswani2017.pdf
+
+# Build the index, then search by meaning
+monal index
+monal search "how do transformers handle long-range dependencies"
+
+# A/B against plain keyword search over the same highlights
+monal search "long-range dependencies" --keyword
+```
+
+## What to look for (the actual experiment)
+
+Spend a week reading in this, then ask yourself:
+
+1. When you search by *meaning*, does it surface highlights that keyword search
+   misses? Run the same query with and without `--keyword` and compare.
+2. Does keeping highlights as portable JSON feel freeing vs. a locked-in library?
+3. Would you keep using this over your current tool?
+
+If the answers trend "yes," proceed to a real Tauri build (shell in Rust,
+porting this logic across incrementally). If "meh," you've saved yourself months.
+
+## Known limits (intentional)
+
+- **Highlight-text extraction from existing PDFs is best-effort.** `pypdf`
+  (permissive license) reconstructs highlighted text by matching glyph
+  positions to each line's quad-points — good for simple layouts, weaker on
+  rotated/multi-column pages. `monal add` is the trustworthy path. For higher
+  accuracy you can opt into PyMuPDF (`MONAL_PDF_BACKEND=pymupdf`) *if you have
+  it installed and accept its AGPL license for local use* — it is never a
+  dependency or bundled, to keep MonalLab permissively licensed.
+- No UI yet — this is a CLI on purpose, to test the idea, not the polish.
+- Requires Ollama running locally for embeddings.
+
+## Layout
+
+```
+src/monallab/
+  config.py            # paths, embedding model, tiers
+  schemas/             # the portable annotation contract (the core asset)
+    models.py          #   Paper, Highlight (pure data, stdlib only)
+    sidecar.py         #   load/save/sidecar_path (JSON IO)
+  core/
+    project.py         # project dirs + tier-by-folder
+  ingest/
+    pdf.py             # pypdf metadata + best-effort highlight extraction
+    openalex.py        # OpenAlex discovery + open-access PDF fetch (stdlib only)
+  llm/
+    embeddings.py      # local Ollama embeddings (stdlib only)
+  storage/
+    index.py           # SQLite + sqlite-vec + FTS5: build & search
+  data/seed/           # bundled sample papers for `monal seed`
+  cli.py               # the `monal` command
+tests/
+  test_schema.py       # round-trips the sidecar format
+  test_seed.py         # keeps the bundled seed library schema-valid
+```

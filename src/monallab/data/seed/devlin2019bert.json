@@ -1,0 +1,40 @@
+{
+  "paper_id": "devlin2019bert",
+  "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+  "authors": ["J. Devlin", "M.-W. Chang", "K. Lee", "K. Toutanova"],
+  "year": 2019,
+  "doi": "10.48550/arXiv.1810.04805",
+  "venue": "NAACL",
+  "access_tier": "open_access",
+  "source_pdf": "devlin2019bert.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "Reading a sentence in both directions at once gives a richer sense of each word's meaning than going strictly left to right.",
+      "page": 1,
+      "note": "",
+      "color": "yellow",
+      "tags": ["method", "bidirectional"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "Hiding random words and training the model to guess them turns out to be a simple but powerful pre-training signal.",
+      "page": 4,
+      "note": "masked objective",
+      "color": "yellow",
+      "tags": ["pretraining"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0003",
+      "text": "One pre-trained model can be adapted to many downstream tasks by adding only a small task-specific layer on top.",
+      "page": 5,
+      "note": "",
+      "color": "blue",
+      "tags": ["transfer"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    }
+  ]
+}
