@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MonalLab</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- PDF.js (permissively licensed, loaded from CDN; no bundling) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline -->
+  <script src="vendor/pdfjs/pdf.min.js"></script>
 </head>
 <body>
   <header>
@@ -36,8 +36,22 @@
     <main class="viewer">
       <div id="viewer-head" class="viewer-head">
         <span id="paper-title">Select a paper</span>
+        <span class="spacer"></span>
+        <div class="toolbar" id="toolbar" hidden>
+          <button id="pg-prev" title="Previous page (←)" aria-label="Previous page">‹</button>
+          <span class="pageind">
+            <input id="pg-num" type="text" inputmode="numeric" value="1" aria-label="Page number" />
+            <span>/ <span id="pg-count">?</span></span>
+          </span>
+          <button id="pg-next" title="Next page (→)" aria-label="Next page">›</button>
+          <span class="sep"></span>
+          <button id="zoom-out" title="Zoom out (-)" aria-label="Zoom out">−</button>
+          <button id="zoom-pct" title="Reset zoom" aria-label="Current zoom, click to reset">100%</button>
+          <button id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+          <button id="zoom-fit" title="Fit to width" aria-label="Fit to width">Fit</button>
+        </div>
       </div>
-      <div id="pages" class="pages"></div>
+      <div id="pages" class="pages" tabindex="0"></div>
     </main>
 
     <aside class="panel">

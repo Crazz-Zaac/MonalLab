@@ -67,9 +67,27 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .result .rmeta { color: var(--muted); font-size: 11px; }
 
 .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.viewer-head { padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.viewer-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+#paper-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.toolbar { display: flex; align-items: center; gap: 4px; }
+.toolbar button {
+  min-width: 30px; padding: 4px 8px; font-size: 14px; line-height: 1;
+}
+.toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
+.toolbar .pageind { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.toolbar #pg-num {
+  width: 40px; text-align: center; padding: 3px; border-radius: 5px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+}
+.toolbar #zoom-pct { min-width: 52px; font-variant-numeric: tabular-nums; }
+
 .pages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
-.page { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,.5); }
+.pages:focus { outline: none; }
+.page { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
 .page canvas { display: block; }
 
 /* PDF.js text layer: transparent, selectable text over the canvas */
@@ -92,7 +110,7 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
 .hl .del { margin-left: auto; color: #f0a0a0; border-color: #553; padding: 1px 7px; }
 
-.floating { position: absolute; z-index: 20; }
+.floating { position: fixed; z-index: 20; }
 .floating button {
   background: var(--accent); color: #1a1a1a; font-weight: 700; border: none;
   box-shadow: 0 2px 8px rgba(0,0,0,.5);

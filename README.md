@@ -117,6 +117,11 @@ sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
 [docs/stack.md](docs/stack.md) for why this is a FastAPI web app rather than a
 Rust/Tauri rewrite.
 
+Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
+(`←` / `→`, or type a page number), and sidebar search that jumps to the page of
+a matching highlight. PDF.js is **vendored locally** (not a CDN), so rendering
+works fully offline.
+
 ## What to look for (the actual experiment)
 
 Spend a week reading in this, then ask yourself:
