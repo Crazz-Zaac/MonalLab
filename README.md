@@ -95,6 +95,9 @@ monal search "how do transformers handle long-range dependencies"
 
 # A/B against plain keyword search over the same highlights
 monal search "long-range dependencies" --keyword
+
+# See exactly what's in the index (counts + per-highlight, needs no Ollama)
+monal inspect db           # add --full to stop truncating snippets
 ```
 
 ## What to look for (the actual experiment)

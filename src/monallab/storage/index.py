@@ -115,6 +115,39 @@ def rebuild(db: sqlite3.Connection, project) -> int:
     return count
 
 
+def index_overview(db) -> dict:
+    """Read-only snapshot of what's in the index (no embedding/Ollama needed).
+
+    Returns row counts for each table plus one entry per stored highlight with a
+    ``has_vector`` flag, so you can confirm every highlight got embedded without
+    dropping to raw SQL. ``vec_highlights`` is a sqlite-vec virtual table, so the
+    connection must have the extension loaded (``connect()`` does this).
+    """
+    counts = {
+        "highlights": db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0],
+        "vectors": db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0],
+        "fts": db.execute("SELECT COUNT(*) FROM fts_highlights").fetchone()[0],
+    }
+    vec_rowids = {r[0] for r in db.execute("SELECT rowid FROM vec_highlights")}
+    rows = []
+    for rowid, paper_id, page, tier, title, text, note in db.execute(
+        "SELECT rowid, paper_id, page, access_tier, title, text, note "
+        "FROM highlights ORDER BY paper_id, rowid"
+    ):
+        rows.append(
+            {
+                "rowid": rowid,
+                "paper_id": paper_id,
+                "page": page,
+                "tier": tier,
+                "title": title,
+                "snippet": (text or note or "").strip().replace("\n", " "),
+                "has_vector": rowid in vec_rowids,
+            }
+        )
+    return {"counts": counts, "dim": config.EMBED_DIM, "rows": rows}
+
+
 # Result tuple layout (shared by both search modes):
 #   (paper_id, title, text, note, page, tags, access_tier, score)
 _SELECT_COLS = "h.paper_id, h.title, h.text, h.note, h.page, h.tags, h.access_tier"
