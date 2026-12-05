@@ -152,7 +152,11 @@ def cmd_index(args) -> None:
         db.close()
     print(f"Indexed {n} highlight(s) into {proj.index_db}")
     if n == 0:
-        print("  Nothing to index yet. Add highlights, then run `monal index`.")
+        print("  No highlights to index yet. The index holds your highlights, not")
+        print("  whole papers — so fetched/added papers aren't searchable until you")
+        print("  highlight them. Try:")
+        print("    monal seed                         # bundled demo (has highlights)")
+        print('    monal add <pdf> --text "..."       # capture one, then `monal index`')
 
 
 def cmd_fetch(args) -> None:
@@ -267,7 +271,9 @@ def cmd_search(args) -> None:
         db.close()
 
     if not results:
-        print("No results. Have you added highlights and run `monal index`?")
+        print("No results. The index holds your highlights, not whole papers — so")
+        print("you need some first. Try `monal seed` for a demo, or")
+        print('`monal add <pdf> --text "..."` then `monal index`.')
         return
 
     mode = "keyword" if args.keyword else "semantic"
