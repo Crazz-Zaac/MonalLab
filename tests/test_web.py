@@ -65,6 +65,25 @@ def test_add_and_delete_highlight_roundtrips_to_sidecar(tmp_path):
     assert load_sidecar(proj.open_access / "demo2020.json").highlights == []
 
 
+def test_pdf_repair_endpoint_caches_rewrite(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    proj = _project_with_paper(tmp_path)
+    # A minimal but valid PDF next to the sidecar.
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    with open(proj.open_access / "demo2020.pdf", "wb") as fh:
+        writer.write(fh)
+
+    client = TestClient(create_app(proj))
+    assert client.get("/api/papers/demo2020/pdf").status_code == 200
+
+    r = client.get("/api/papers/demo2020/pdf", params={"repair": "1"})
+    assert r.status_code == 200
+    assert r.content[:5] == b"%PDF-"
+    cached = proj.root / ".monal" / "pdfcache" / "demo2020.pdf"
+    assert cached.exists()  # repaired copy lives in the rebuildable cache
+
+
 def test_unknown_paper_and_empty_highlight(tmp_path):
     client = TestClient(create_app(_project_with_paper(tmp_path)))
 

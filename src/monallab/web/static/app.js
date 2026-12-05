@@ -83,10 +83,6 @@ async function openPaper(paperId, jumpPage) {
   $("#paper-title").textContent = paper.title || paper.paper_id;
   renderHighlights();
 
-  teardownPdf();
-  resetToolbar();
-  const pagesEl = $("#pages");
-  pagesEl.innerHTML = "";
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error.
   await loadPdf(`/api/papers/${encodeURIComponent(paperId)}/pdf`, jumpPage);
@@ -108,36 +104,44 @@ function teardownPdf() {
   state.pages = [];
 }
 
-async function loadPdf(url, jumpPage) {
-  setStatus("loading pdf…");
+async function loadPdf(baseUrl, jumpPage, repaired) {
+  teardownPdf();
+  resetToolbar();
+  const pagesEl = $("#pages");
+  pagesEl.innerHTML = "";
+  setStatus(repaired ? "repairing pdf…" : "loading pdf…");
+
+  const url = repaired
+    ? baseUrl + (baseUrl.includes("?") ? "&" : "?") + "repair=1"
+    : baseUrl;
   try {
     const pdf = await pdfjsLib.getDocument(url).promise;
     state.pdfDoc = pdf;
     $("#pg-count").textContent = pdf.numPages;
-    $("#toolbar").hidden = false;
 
-    // Collect scale-1 viewports up front (metadata only) so we can size page
-    // placeholders and compute fit-to-width before rendering any pixels.
-    const pagesEl = $("#pages");
-    const bases = [];
-    for (let num = 1; num <= pdf.numPages; num++) {
-      const page = await pdf.getPage(num);
-      bases.push(page.getViewport({ scale: 1 }));
+    // Size from the first page we can actually read, then assume a uniform
+    // page size for placeholders (re-sized exactly when each page renders).
+    // Getting all viewports up front would let one malformed page blank the
+    // whole document.
+    let base = null;
+    for (let n = 1; n <= pdf.numPages && !base; n++) {
+      try { base = (await pdf.getPage(n)).getViewport({ scale: 1 }); } catch (e) { /* skip */ }
     }
+    if (!base) throw new Error("no readable pages");
 
-    if (state.fitWidth) state.scale = fitScale(bases[0]);
+    $("#toolbar").hidden = false;
+    if (state.fitWidth) state.scale = fitScale(base);
 
     state.io = new IntersectionObserver(onIntersect, {
       root: pagesEl, rootMargin: "200% 0px", threshold: [0, 0.5, 1],
     });
-
     state.pages = [];
     for (let num = 1; num <= pdf.numPages; num++) {
       const div = el("div", "page");
       div.dataset.page = String(num);
-      sizePage(div, bases[num - 1]);
+      sizePage(div, base);
       pagesEl.appendChild(div);
-      const entry = { num, div, base: bases[num - 1], rendered: false };
+      const entry = { num, div, base, rendered: false };
       state.pages.push(entry);
       state.io.observe(div);
     }
@@ -146,16 +150,19 @@ async function loadPdf(url, jumpPage) {
     if (jumpPage) gotoPage(jumpPage);
   } catch (e) {
     $("#toolbar").hidden = true;
-    const pagesEl = $("#pages");
-    pagesEl.innerHTML = "";
     if (e && e.name === "MissingPDFException") {
+      pagesEl.innerHTML = "";
       pagesEl.appendChild(el("div", "empty",
         "No PDF on disk for this paper — highlights can still be viewed."));
       setStatus("");
-    } else {
-      pagesEl.appendChild(el("div", "empty", "Could not render PDF: " + e.message));
-      setStatus("pdf error: " + e.message, "error");
+      return;
     }
+    // First failure on the raw file is usually a broken xref — let the server
+    // rebuild it with pypdf and try once more before giving up.
+    if (!repaired) return loadPdf(baseUrl, jumpPage, true);
+    pagesEl.innerHTML = "";
+    pagesEl.appendChild(el("div", "empty", "Could not render PDF: " + e.message));
+    setStatus("pdf error: " + e.message, "error");
   }
 }
 
@@ -188,6 +195,10 @@ async function renderPage(p) {
     const viewport = page.getViewport({ scale: state.scale });
     const outputScale = window.devicePixelRatio || 1;
 
+    // Correct the placeholder to this page's real size (pages may differ).
+    p.div.style.width = Math.floor(viewport.width) + "px";
+    p.div.style.height = Math.floor(viewport.height) + "px";
+
     const canvas = el("canvas");
     canvas.width = Math.floor(viewport.width * outputScale);
     canvas.height = Math.floor(viewport.height * outputScale);
@@ -207,7 +218,9 @@ async function renderPage(p) {
     const textContent = await page.getTextContent();
     pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
   } catch (e) {
-    p.rendered = false; // allow a retry on next scroll
+    // One broken page shouldn't blank the document — mark it and move on.
+    p.div.innerHTML = "";
+    p.div.appendChild(el("div", "pagefail", `Page ${p.num} could not be rendered`));
   }
 }
 

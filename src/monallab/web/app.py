@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .. import config
 from ..core.project import Project
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
 
@@ -70,6 +71,35 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
     }
 
 
+def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
+    """Return a path to a PDF.js-friendly copy of ``src``.
+
+    Some PDFs (notably browser re-saves and a few fetched files) carry a broken
+    xref table — byte offsets that don't point at the real objects. PDF.js opens
+    them far enough to count pages, then dies mid-parse ("Invalid number"). pypdf
+    rebuilds the xref on read, so we rewrite a clean copy into the rebuildable
+    ``.monal`` cache (the original stays the source of truth) and serve that.
+    """
+    from pypdf import PdfReader, PdfWriter
+
+    cache_dir = project.root / config.INDEX_DIR / "pdfcache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = cache_dir / f"{paper_id}.pdf"
+    if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime:
+        return cached
+    try:
+        reader = PdfReader(str(src))
+        writer = PdfWriter()
+        writer.append(reader)
+        tmp = cached.with_suffix(".pdf.tmp")
+        with open(tmp, "wb") as fh:
+            writer.write(fh)
+        tmp.replace(cached)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"could not repair PDF: {e}") from e
+    return cached
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
@@ -104,11 +134,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         return data
 
     @app.get("/api/papers/{paper_id}/pdf")
-    def get_pdf(paper_id: str) -> FileResponse:
+    def get_pdf(paper_id: str, repair: bool = False) -> FileResponse:
         sc, _tier, _paper = _resolve(proj, paper_id)
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
             raise HTTPException(status_code=404, detail="no PDF for this paper")
+        if repair:
+            pdf = _repaired_pdf(proj, paper_id, pdf)
         return FileResponse(str(pdf), media_type="application/pdf")
 
     @app.post("/api/papers/{paper_id}/highlights")
