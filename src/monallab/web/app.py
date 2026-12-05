@@ -75,6 +75,14 @@ def create_app(project: Project | None = None) -> FastAPI:
     proj = project or Project.find()
     app = FastAPI(title="MonalLab", version="0.0.1")
 
+    @app.middleware("http")
+    async def no_store(request, call_next):
+        # Single-user local dev server: never let the browser cache stale JS or
+        # API JSON (a cached has_pdf=false once made a paper look PDF-less).
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/api/papers")
     def list_papers() -> list[dict[str, Any]]:
         items = []
