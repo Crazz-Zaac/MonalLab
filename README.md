@@ -72,7 +72,12 @@ semantic search and is invisible to keyword search. That gap *is* the wedge.
 monal init ~/research/my-thesis
 cd ~/research/my-thesis
 
-# Put PDFs under literature/open_access/ (or literature/private/), then:
+# Discover + download open-access papers from OpenAlex (OA-only by default):
+monal fetch "graph neural networks" --limit 3
+monal fetch "attention" --venue NeurIPS --limit 5
+# PDFs + metadata sidecars land in literature/open_access/ — never private/.
+
+# Or put your own PDFs under literature/open_access/ (or literature/private/):
 monal paper literature/open_access/vaswani2017.pdf \
     --title "Attention Is All You Need" --authors "A. Vaswani, N. Shazeer" --year 2017
 
@@ -125,6 +130,7 @@ src/monallab/
     project.py         # project dirs + tier-by-folder
   ingest/
     pdf.py             # pypdf metadata + best-effort highlight extraction
+    openalex.py        # OpenAlex discovery + open-access PDF fetch (stdlib only)
   llm/
     embeddings.py      # local Ollama embeddings (stdlib only)
   storage/

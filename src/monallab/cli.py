@@ -155,6 +155,69 @@ def cmd_index(args) -> None:
         print("  Nothing to index yet. Add highlights, then run `monal index`.")
 
 
+def cmd_fetch(args) -> None:
+    from .ingest import openalex
+
+    proj = Project.find()
+    proj.open_access.mkdir(parents=True, exist_ok=True)  # OA tier only, never private/
+
+    try:
+        records = openalex.search(
+            args.query,
+            limit=args.limit,
+            oa_only=not args.include_closed,
+            venue=args.venue,
+        )
+    except openalex.OpenAlexError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return
+    if not records:
+        print("No results.")
+        return
+
+    print(f"Found {len(records)} result(s):\n")
+    for rec in records:
+        pid = rec["paper_id"]
+        sc_dest = proj.open_access / f"{pid}.json"
+        pdf_dest = proj.open_access / f"{pid}.pdf"
+
+        # Preserve any existing highlights; refresh metadata.
+        paper = load_sidecar(sc_dest) if sc_dest.exists() else Paper(paper_id=pid)
+        paper.title = rec["title"] or paper.title
+        paper.authors = rec["authors"] or paper.authors
+        paper.year = rec["year"] or paper.year
+        paper.doi = rec["doi"] or paper.doi
+        paper.venue = rec["venue"] or paper.venue
+        paper.access_tier = config.TIER_OPEN
+
+        pdf_status = "metadata only"
+        url = rec["pdf_url"] or rec["oa_url"]
+        if not args.no_pdf and url:
+            try:
+                openalex.download_pdf(url, pdf_dest)
+                paper.source_pdf = pdf_dest.name
+                pdf_status = f"pdf -> {pdf_dest.name}"
+            except openalex.OpenAlexError as e:
+                pdf_status = f"no pdf ({e})"
+        save_sidecar(paper, sc_dest)
+
+        byline = rec["authors"][0] if rec["authors"] else "?"
+        if len(rec["authors"]) > 1:
+            byline += " et al."
+        meta = f"{byline}, {rec['year'] or '?'}"
+        if rec["venue"]:
+            meta += f" · {rec['venue']}"
+        if rec["doi"]:
+            meta += f" · doi:{rec['doi']}"
+        print(f"  {pid}")
+        print(f"    {rec['title']}")
+        print(f"    {meta}")
+        print(f"    {pdf_status}")
+        print()
+    print(f"-> {proj.open_access}")
+    print("Next:  monal index   (then `monal search ...`)")
+
+
 def cmd_seed(args) -> None:
     from importlib import resources
 
@@ -272,6 +335,18 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("import-pdf", help="best-effort import of PDF highlight annotations")
     s.add_argument("pdf")
     s.set_defaults(func=cmd_import_pdf)
+
+    s = sub.add_parser("fetch", help="search OpenAlex and download open-access papers")
+    s.add_argument("query")
+    s.add_argument("--limit", type=int, default=5)
+    s.add_argument("--venue", help="only keep results whose venue contains this text")
+    s.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="include non-open-access results (metadata only, no PDF)",
+    )
+    s.add_argument("--no-pdf", action="store_true", help="fetch metadata only, skip PDF downloads")
+    s.set_defaults(func=cmd_fetch)
 
     s = sub.add_parser("index", help="(re)build the local index")
     s.set_defaults(func=cmd_index)
