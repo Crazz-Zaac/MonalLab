@@ -112,9 +112,12 @@ porting this logic across incrementally). If "meh," you've saved yourself months
 ## Known limits (intentional)
 
 - **Highlight-text extraction from existing PDFs is best-effort.** `pypdf`
-  (permissive license) can't always map a highlight's quad-points back to exact
-  text. `monal add` is the trustworthy path. Swapping in PyMuPDF would extract
-  cleanly but it's AGPL — avoided here to keep the project permissively licensed.
+  (permissive license) reconstructs highlighted text by matching glyph
+  positions to each line's quad-points — good for simple layouts, weaker on
+  rotated/multi-column pages. `monal add` is the trustworthy path. For higher
+  accuracy you can opt into PyMuPDF (`MONAL_PDF_BACKEND=pymupdf`) *if you have
+  it installed and accept its AGPL license for local use* — it is never a
+  dependency or bundled, to keep MonalLab permissively licensed.
 - No UI yet — this is a CLI on purpose, to test the idea, not the polish.
 - Requires Ollama running locally for embeddings.
 
