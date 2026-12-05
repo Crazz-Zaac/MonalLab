@@ -12,9 +12,9 @@ from a flag inside the JSON — the filesystem is the enforcement boundary.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 from .. import config
 
@@ -57,7 +57,7 @@ class Project:
                 yield p, tier
 
     @classmethod
-    def find(cls, start: Path | None = None) -> "Project":
+    def find(cls, start: Path | None = None) -> Project:
         """Walk upward from ``start`` to locate a project root."""
         start = (start or Path.cwd()).resolve()
         for d in [start, *start.parents]:

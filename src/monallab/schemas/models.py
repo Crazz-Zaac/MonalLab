@@ -30,7 +30,7 @@ class Highlight:
     created_at: str = field(default_factory=_now_iso)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Highlight":
+    def from_dict(cls, d: dict[str, Any]) -> Highlight:
         return cls(
             id=d["id"],
             text=d.get("text", ""),
@@ -73,7 +73,7 @@ class Paper:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Paper":
+    def from_dict(cls, d: dict[str, Any]) -> Paper:
         return cls(
             paper_id=d["paper_id"],
             title=d.get("title", ""),

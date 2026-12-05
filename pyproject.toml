@@ -29,3 +29,13 @@ testpaths = ["tests"]
 markers = [
     "requires_ollama: test needs a running Ollama server (skipped in CI)",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# Deliberate rule set. flake8-blind-except (BLE) is intentionally NOT enabled:
+# broad `except Exception` is a conscious choice in the CLI (friendly errors)
+# and in best-effort PDF parsing (ingest/pdf.py).
+select = ["E", "F", "UP"]
