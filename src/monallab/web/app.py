@@ -28,12 +28,20 @@ from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+class Rect(BaseModel):
+    x: float
+    y: float
+    w: float
+    h: float
+
+
 class HighlightIn(BaseModel):
     text: str
     page: int | None = None
     note: str = ""
     color: str = "yellow"
     tags: list[str] = []
+    rects: list[Rect] = []
 
 
 def _paper_map(project: Project) -> dict[str, tuple[Path, str]]:
@@ -148,6 +156,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         sc, _tier, paper = _resolve(proj, paper_id)
         if not body.text.strip() and not body.note.strip():
             raise HTTPException(status_code=400, detail="text or note required")
+        def clamp(v: float) -> float:
+            return max(0.0, min(1.0, v))
+
         h = Highlight(
             id=paper.next_highlight_id(),
             text=body.text,
@@ -155,6 +166,10 @@ def create_app(project: Project | None = None) -> FastAPI:
             note=body.note,
             color=body.color,
             tags=[t.strip() for t in body.tags if t.strip()],
+            rects=[
+                {"x": clamp(r.x), "y": clamp(r.y), "w": clamp(r.w), "h": clamp(r.h)}
+                for r in body.rects
+            ],
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)

@@ -1,0 +1,20 @@
+{
+  "paper_id": "fan2019graph",
+  "title": "Graph Neural Networks for Social Recommendation",
+  "authors": [
+    "Wenqi Fan",
+    "Yao Ma",
+    "Qing Li",
+    "Yuan He",
+    "Eric Zhao",
+    "Jiliang Tang",
+    "Dawei Yin"
+  ],
+  "year": 2019,
+  "doi": "10.1145/3308558.3313488",
+  "venue": "International World Wide Web Conference (WWW)",
+  "access_tier": "open_access",
+  "source_pdf": "",
+  "schema_version": 1,
+  "highlights": []
+}

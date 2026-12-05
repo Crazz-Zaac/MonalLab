@@ -45,7 +45,14 @@ def test_add_and_delete_highlight_roundtrips_to_sidecar(tmp_path):
 
     r = client.post(
         "/api/papers/demo2020/highlights",
-        json={"text": "self-attention relates positions", "page": 3, "tags": ["method"]},
+        json={
+            "text": "self-attention relates positions",
+            "page": 3,
+            "tags": ["method"],
+            # Second rect is out of range and must be clamped to the unit square.
+            "rects": [{"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.04},
+                      {"x": -0.5, "y": 0.2, "w": 2.0, "h": 0.04}],
+        },
     )
     assert r.status_code == 200
     hid = r.json()["id"]
@@ -58,6 +65,9 @@ def test_add_and_delete_highlight_roundtrips_to_sidecar(tmp_path):
     assert len(paper.highlights) == 1
     assert paper.highlights[0].page == 3
     assert paper.highlights[0].tags == ["method"]
+    rects = paper.highlights[0].rects
+    assert rects[0] == {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.04}
+    assert rects[1] == {"x": 0.0, "y": 0.2, "w": 1.0, "h": 0.04}  # clamped
 
     d = client.delete(f"/api/papers/demo2020/highlights/{hid}")
     assert d.status_code == 200

@@ -1,0 +1,35 @@
+{
+  "paper_id": "liu2019hyperbolic",
+  "title": "Hyperbolic Graph Neural Networks",
+  "authors": [
+    "Qi Liu",
+    "Maximilian Nickel",
+    "Douwe Kiela"
+  ],
+  "year": 2019,
+  "doi": "10.48550/arxiv.1910.12892",
+  "venue": "neural information processing systems",
+  "access_tier": "open_access",
+  "source_pdf": "liu2019hyperbolic.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "Motivated by these results, we examine if graph neural networks may be equipped with geometrically\nappropriate inductive biases for capturing structural properties, e.g., information about which nodes\nare highly connected (and hence more central) or the overall degree distribution in a graph. For this\npurpose, we extend graph neural networks to operate on Riemannian manifolds with differentiable\nexponential and logarithmic maps.",
+      "page": 1,
+      "note": "",
+      "color": "yellow",
+      "tags": [],
+      "created_at": "2026-12-05T14:55:19.549842+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "Graph neural networks (GNNs) have received increased attention in machine learning and artificial\nintelligence due to their attractive properties for learning from graph-structured data",
+      "page": 2,
+      "note": "",
+      "color": "yellow",
+      "tags": [],
+      "created_at": "2026-12-05T14:55:29.721483+00:00"
+    }
+  ]
+}

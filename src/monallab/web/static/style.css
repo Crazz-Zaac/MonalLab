@@ -96,10 +96,15 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
   color: #b00; background: #fff; font-size: 13px; text-align: center; padding: 20px;
 }
 
+/* Saved-highlight overlays: above the canvas, below the text layer, and
+   transparent to pointer events so text selection still reaches the text layer. */
+.hl-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hl-rect { position: absolute; border-radius: 2px; }
+
 /* PDF.js text layer: transparent, selectable text over the canvas */
 .textLayer {
   position: absolute; inset: 0; overflow: hidden; line-height: 1;
-  opacity: 1;
+  opacity: 1; z-index: 2;
 }
 .textLayer span, .textLayer br {
   color: transparent; position: absolute; white-space: pre;

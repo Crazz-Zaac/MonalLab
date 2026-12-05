@@ -14,6 +14,15 @@ const el = (tag, cls, text) => {
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 4.0;
 
+// Translucent fills for drawing saved highlights back onto the page.
+const HL_COLORS = {
+  yellow: "rgba(255, 213, 74, 0.38)",
+  green: "rgba(120, 220, 120, 0.38)",
+  blue: "rgba(120, 180, 255, 0.38)",
+  pink: "rgba(255, 140, 190, 0.38)",
+  orange: "rgba(255, 170, 90, 0.40)",
+};
+
 const state = {
   paperId: null,
   paper: null,
@@ -158,7 +167,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
       div.dataset.page = String(num);
       sizePage(div, base);
       pagesEl.appendChild(div);
-      const entry = { num, div, base, rendered: false };
+      const entry = { num, div, base, rendered: false, hlLayer: null };
       state.pages.push(entry);
       state.io.observe(div);
     }
@@ -222,12 +231,18 @@ async function renderPage(p) {
     canvas.style.width = Math.floor(viewport.width) + "px";
     canvas.style.height = Math.floor(viewport.height) + "px";
 
+    // Saved-highlight overlay sits above the canvas but below the (selectable)
+    // text layer; it takes no pointer events so selection still works.
+    const hlLayer = el("div", "hl-layer");
+    p.hlLayer = hlLayer;
+
     const textLayer = el("div", "textLayer");
     // PDF.js v3 positions every text span with calc(var(--scale-factor) * Npx);
     // without this the invisible selection layer is mis-scaled and selection
     // lands on the wrong glyphs (it even logs a --scale-factor error).
     textLayer.style.setProperty("--scale-factor", String(viewport.scale));
     p.div.appendChild(canvas);
+    p.div.appendChild(hlLayer);
     p.div.appendChild(textLayer);
 
     await page.render({
@@ -238,6 +253,7 @@ async function renderPage(p) {
 
     const textContent = await page.getTextContent();
     pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
+    drawPageHighlights(p);
   } catch (e) {
     // A render failure on the raw file is the real broken-xref signal (metadata
     // reads fine, content doesn't) — repair the whole document and reload once.
@@ -293,7 +309,61 @@ function fitToWidth() {
   if (state.pages.length) applyScale(fitScale(state.pages[0].base), true);
 }
 
+// ---- Saved-highlight overlays ----------------------------------------------
+
+// Paint every saved highlight that belongs to page `p`. Rects are fractions of
+// the page, so percentage positioning tracks any zoom level for free.
+function drawPageHighlights(p) {
+  if (!p || !p.hlLayer) return;
+  p.hlLayer.innerHTML = "";
+  const hls = (state.paper && state.paper.highlights) || [];
+  for (const h of hls) {
+    if (h.page !== p.num || !Array.isArray(h.rects)) continue;
+    for (const r of h.rects) {
+      const d = el("div", "hl-rect");
+      d.style.left = (r.x * 100) + "%";
+      d.style.top = (r.y * 100) + "%";
+      d.style.width = (r.w * 100) + "%";
+      d.style.height = (r.h * 100) + "%";
+      d.style.background = HL_COLORS[h.color] || HL_COLORS.yellow;
+      d.title = h.text || h.note || "";
+      p.hlLayer.appendChild(d);
+    }
+  }
+}
+
+function redrawAllHighlights() {
+  for (const p of state.pages) if (p.rendered) drawPageHighlights(p);
+}
+
 // ---- Text selection → highlight -------------------------------------------
+
+// Client rects of the current selection, as fractions of page `pageNum`'s box.
+// getClientRects() gives one rect per line fragment; we keep those whose centre
+// falls on the page (a selection can bleed past the page edges).
+function selectionRects(pageNum) {
+  const p = state.pages[pageNum - 1];
+  if (!p) return [];
+  const box = p.div.getBoundingClientRect();
+  if (!box.width || !box.height) return [];
+  const sel = window.getSelection();
+  const out = [];
+  for (let i = 0; i < sel.rangeCount; i++) {
+    for (const r of sel.getRangeAt(i).getClientRects()) {
+      if (r.width < 1 || r.height < 1) continue;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (cx < box.left || cx > box.right || cy < box.top || cy > box.bottom) continue;
+      const round = (v) => Math.round(v * 1e5) / 1e5;
+      out.push({
+        x: round((r.left - box.left) / box.width),
+        y: round((r.top - box.top) / box.height),
+        w: round(r.width / box.width),
+        h: round(r.height / box.height),
+      });
+    }
+  }
+  return out;
+}
 
 function selectionPage(sel) {
   let node = sel.anchorNode;
@@ -322,11 +392,12 @@ async function makeHighlight() {
   const text = sel.toString().trim();
   const page = selectionPage(sel);
   if (!text) return;
+  const rects = page ? selectionRects(page) : [];
   try {
     await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, page }),
+      body: JSON.stringify({ text, page, rects }),
     });
     $("#floating").hidden = true;
     sel.removeAllRanges();
@@ -375,6 +446,7 @@ async function deleteHighlight(hid) {
 async function refreshCurrentPaperMeta() {
   state.paper = await api(`/api/papers/${encodeURIComponent(state.paperId)}`);
   renderHighlights();
+  redrawAllHighlights();
   await loadPapers();
   markActive(state.paperId);
 }

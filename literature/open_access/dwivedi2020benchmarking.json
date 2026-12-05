@@ -1,0 +1,40 @@
+{
+  "paper_id": "dwivedi2020benchmarking",
+  "title": "Benchmarking Graph Neural Networks",
+  "authors": [
+    "Vijay Prakash Dwivedi",
+    "Chaitanya K. Joshi",
+    "Anh Tuan Luu",
+    "Thomas Laurent",
+    "Yoshua Bengio",
+    "Xavier Bresson"
+  ],
+  "year": 2020,
+  "doi": "10.48550/arxiv.2003.00982",
+  "venue": "arXiv",
+  "access_tier": "open_access",
+  "source_pdf": "dwivedi2020benchmarking.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "n this paper, we present an updated version of our\nbenchmark with a concise presentation of the aforementioned framework characteristics, an\nadditional medium-sized molecular dataset AQSOL, similar to the popular ZINC, but with\na real-world measured chemical target, and discuss how this framework can be leveraged to\nexplore new GNN designs and insights.",
+      "page": 1,
+      "note": "",
+      "color": "yellow",
+      "tags": [
+        "abstract"
+      ],
+      "created_at": "2026-12-05T13:44:04.219425+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "where {j → i} denotes the set of neighboring nodes j pointed to node i, which can be\nreplaced by {j ∈ Ni}, the set of neighbors of node i, if the graph is undirected. In other\nwords, a GNN is defined by a mapping f taking as input a vector h`\ni (the feature vector\nof the center vertex) as well as an un-ordered set of vectors {h`\nj } (the feature vectors of\nall neighboring vertices), see Figure 5. The arbitrary choice of the mapping f defines an\ninstantiation of a class of GNNs",
+      "page": 9,
+      "note": "",
+      "color": "yellow",
+      "tags": [],
+      "created_at": "2026-12-05T15:54:50.862636+00:00"
+    }
+  ]
+}
