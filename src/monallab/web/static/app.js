@@ -22,6 +22,11 @@ const HL_COLORS = {
   pink: "rgba(255, 140, 190, 0.38)",
   orange: "rgba(255, 170, 90, 0.40)",
 };
+// Solid versions (panel card accents), matching the CSS swatch colors.
+const HL_SOLID = {
+  yellow: "#ffd54a", green: "#78dc78", blue: "#78b4ff",
+  pink: "#ff8cbe", orange: "#ffaa5a",
+};
 
 const state = {
   paperId: null,
@@ -35,6 +40,7 @@ const state = {
   pdfBaseUrl: null, // PDF endpoint without the ?repair flag
   repaired: false, // currently showing the server-repaired copy?
   repairTried: false, // have we already attempted a repair for this paper?
+  hlColor: "yellow", // color the next highlight is saved with
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -387,7 +393,15 @@ function onSelectionChange() {
   floating.hidden = false;
 }
 
-async function makeHighlight() {
+function setHlColor(color) {
+  if (color && HL_COLORS[color]) state.hlColor = color;
+  document.querySelectorAll("#swatches .swatch").forEach((b) => {
+    b.classList.toggle("active", b.dataset.color === state.hlColor);
+  });
+}
+
+async function makeHighlight(color) {
+  if (color) setHlColor(color);
   const sel = window.getSelection();
   const text = sel.toString().trim();
   const page = selectionPage(sel);
@@ -397,7 +411,7 @@ async function makeHighlight() {
     await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, page, rects }),
+      body: JSON.stringify({ text, page, rects, color: state.hlColor }),
     });
     $("#floating").hidden = true;
     sel.removeAllRanges();
@@ -421,6 +435,7 @@ function renderHighlights() {
   }
   for (const h of hls) {
     const card = el("div", "hl");
+    if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
     card.append(el("div", "htext", h.text || h.note));
     const meta = el("div", "hmeta");
     meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
@@ -498,7 +513,12 @@ async function reindex() {
 // ---- Wire up ---------------------------------------------------------------
 
 document.addEventListener("selectionchange", onSelectionChange);
-$("#make-highlight").addEventListener("click", makeHighlight);
+$("#make-highlight").addEventListener("click", () => makeHighlight());
+document.querySelectorAll("#swatches .swatch").forEach((b) => {
+  // mousedown would clear the selection before we read it; click keeps it.
+  b.addEventListener("click", () => makeHighlight(b.dataset.color));
+});
+setHlColor(state.hlColor); // mark the default swatch active
 $("#q").addEventListener("input", onSearchInput);
 document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener("change", runSearch));
 $("#reindex").addEventListener("click", reindex);

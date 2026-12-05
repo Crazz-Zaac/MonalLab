@@ -62,7 +62,14 @@
 
   <!-- Floating action shown when text is selected inside the PDF -->
   <div id="floating" class="floating" hidden>
-    <button id="make-highlight">+ Highlight</button>
+    <button id="make-highlight" title="Highlight in the selected color">+ Highlight</button>
+    <span id="swatches" class="swatches" role="group" aria-label="Highlight color">
+      <button class="swatch" data-color="yellow" title="Yellow" aria-label="Yellow"></button>
+      <button class="swatch" data-color="green" title="Green" aria-label="Green"></button>
+      <button class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
+      <button class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
+      <button class="swatch" data-color="orange" title="Orange" aria-label="Orange"></button>
+    </span>
   </div>
 
   <script src="app.js"></script>

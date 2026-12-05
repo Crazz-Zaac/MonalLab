@@ -121,9 +121,24 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
 .hl .del { margin-left: auto; color: #f0a0a0; border-color: #553; padding: 1px 7px; }
 
-.floating { position: fixed; z-index: 20; }
-.floating button {
-  background: var(--accent); color: #1a1a1a; font-weight: 700; border: none;
-  box-shadow: 0 2px 8px rgba(0,0,0,.5);
+.floating {
+  position: fixed; z-index: 20; display: flex; align-items: center; gap: 6px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 4px 6px; box-shadow: 0 2px 10px rgba(0,0,0,.5);
 }
+.floating #make-highlight {
+  background: var(--accent); color: #1a1a1a; font-weight: 700; border: none;
+}
+.swatches { display: flex; gap: 4px; }
+.swatch {
+  width: 16px; height: 16px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(0,0,0,.35); cursor: pointer;
+}
+.swatch:hover { transform: scale(1.15); }
+.swatch.active { outline: 2px solid var(--text); outline-offset: 1px; }
+.swatch[data-color=yellow] { background: #ffd54a; }
+.swatch[data-color=green]  { background: #78dc78; }
+.swatch[data-color=blue]   { background: #78b4ff; }
+.swatch[data-color=pink]   { background: #ff8cbe; }
+.swatch[data-color=orange] { background: #ffaa5a; }
 .empty { color: var(--muted); padding: 8px; }
