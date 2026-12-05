@@ -26,3 +26,6 @@ packages = ["src/monallab"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "requires_ollama: test needs a running Ollama server (skipped in CI)",
+]
