@@ -34,7 +34,13 @@ button {
 }
 button:hover { border-color: var(--accent-dim); }
 
-.layout { display: grid; grid-template-columns: 300px 1fr 320px; flex: 1; min-height: 0; }
+/* minmax(0, 1fr) clamps the single row to the viewport instead of letting it
+   grow to the PDF's height — so .pages scrolls internally and the viewer-head
+   toolbar stays pinned at the top rather than scrolling away with the page. */
+.layout {
+  display: grid; grid-template-columns: 300px 1fr 320px;
+  grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden;
+}
 .sidebar, .panel { background: var(--panel); overflow-y: auto; padding: 12px; }
 .sidebar { border-right: 1px solid var(--line); }
 .panel { border-left: 1px solid var(--line); }
