@@ -45,6 +45,26 @@ pip install -e .
 # (dev extras: pip install -e ".[dev]")
 ```
 
+## Quick demo (30 seconds)
+
+Load a few bundled sample papers and feel the wedge before committing your own
+reading:
+
+```bash
+monal init ~/research/demo && cd ~/research/demo
+monal seed            # copies sample papers + highlights, builds the index
+
+# Semantic search finds it; keyword search finds nothing (no shared words):
+monal search "long-range dependencies"
+monal search "long-range dependencies" --keyword
+```
+
+The Attention highlight ("...hard to relate words that sit far apart...") shares
+no words with the query "long-range dependencies" — so it surfaces under
+semantic search and is invisible to keyword search. That gap *is* the wedge.
+
+(Use `monal seed --no-index` to copy the samples without needing Ollama yet.)
+
 ## Usage
 
 ```bash
@@ -109,7 +129,9 @@ src/monallab/
     embeddings.py      # local Ollama embeddings (stdlib only)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
+  data/seed/           # bundled sample papers for `monal seed`
   cli.py               # the `monal` command
 tests/
   test_schema.py       # round-trips the sidecar format
+  test_seed.py         # keeps the bundled seed library schema-valid
 ```

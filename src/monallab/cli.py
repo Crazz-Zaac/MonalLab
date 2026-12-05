@@ -155,6 +155,41 @@ def cmd_index(args) -> None:
         print("  Nothing to index yet. Add highlights, then run `monal index`.")
 
 
+def cmd_seed(args) -> None:
+    from importlib import resources
+
+    proj = Project.find()
+    proj.open_access.mkdir(parents=True, exist_ok=True)
+
+    seed_dir = resources.files("monallab.data.seed")
+    copied = 0
+    for entry in sorted(seed_dir.iterdir(), key=lambda e: e.name):
+        if entry.name.endswith(".json"):
+            dest = proj.open_access / entry.name
+            dest.write_text(entry.read_text(encoding="utf-8"), encoding="utf-8")
+            copied += 1
+    print(f"Seeded {copied} sample paper(s) into {proj.open_access}")
+
+    if args.no_index:
+        print("Skipped indexing (--no-index). Run `monal index` when Ollama is up.")
+        return
+    try:
+        from .storage.index import connect, rebuild
+
+        db = connect(proj.index_db)
+        try:
+            n = rebuild(db, proj)
+        finally:
+            db.close()
+        print(f"Indexed {n} highlight(s).\n")
+        print("Now feel the difference — semantic finds it, keyword does not:")
+        print('  monal search "long-range dependencies"')
+        print('  monal search "long-range dependencies" --keyword')
+    except Exception as e:
+        print(f"(Samples copied, but indexing was skipped: {e})")
+        print("Run `monal index` once Ollama is running and deps are installed.")
+
+
 def cmd_search(args) -> None:
     from .storage.index import connect, search_keyword, search_semantic
 
@@ -240,6 +275,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("index", help="(re)build the local index")
     s.set_defaults(func=cmd_index)
+
+    s = sub.add_parser("seed", help="load bundled sample papers + highlights for a quick demo")
+    s.add_argument("--no-index", action="store_true", help="copy samples but skip indexing")
+    s.set_defaults(func=cmd_seed)
 
     s = sub.add_parser("search", help="search your highlights")
     s.add_argument("query")

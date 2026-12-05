@@ -1,0 +1,40 @@
+{
+  "paper_id": "vaswani2017attention",
+  "title": "Attention Is All You Need",
+  "authors": ["A. Vaswani", "N. Shazeer", "N. Parmar", "J. Uszkoreit"],
+  "year": 2017,
+  "doi": "10.48550/arXiv.1706.03762",
+  "venue": "NeurIPS",
+  "access_tier": "open_access",
+  "source_pdf": "vaswani2017attention.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "Recurrent models process tokens one after another, which makes it hard to relate words that sit far apart in a passage.",
+      "page": 2,
+      "note": "the core motivation",
+      "color": "yellow",
+      "tags": ["architecture", "limitation"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "Replacing recurrence entirely with attention lets the model weigh every token against every other token in parallel.",
+      "page": 3,
+      "note": "",
+      "color": "yellow",
+      "tags": ["attention", "method"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0003",
+      "text": "Because the computation no longer depends on sequence order, training parallelizes well and wall-clock time drops sharply.",
+      "page": 6,
+      "note": "",
+      "color": "green",
+      "tags": ["efficiency"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "paper_id": "kingma2015adam",
+  "title": "Adam: A Method for Stochastic Optimization",
+  "authors": ["D. P. Kingma", "J. Ba"],
+  "year": 2015,
+  "doi": "10.48550/arXiv.1412.6980",
+  "venue": "ICLR",
+  "access_tier": "open_access",
+  "source_pdf": "kingma2015adam.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "The method keeps running averages of both the gradient and its square to adapt the step size for each parameter individually.",
+      "page": 2,
+      "note": "",
+      "color": "yellow",
+      "tags": ["method", "optimization"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "It works well with little manual tuning, which is why it is so often reached for as a sensible default.",
+      "page": 1,
+      "note": "why everyone uses it",
+      "color": "blue",
+      "tags": ["practical"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    }
+  ]
+}

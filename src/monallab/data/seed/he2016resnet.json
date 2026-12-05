@@ -1,0 +1,40 @@
+{
+  "paper_id": "he2016resnet",
+  "title": "Deep Residual Learning for Image Recognition",
+  "authors": ["K. He", "X. Zhang", "S. Ren", "J. Sun"],
+  "year": 2016,
+  "doi": "10.1109/CVPR.2016.90",
+  "venue": "CVPR",
+  "access_tier": "open_access",
+  "source_pdf": "he2016resnet.pdf",
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h_0001",
+      "text": "Past a certain depth, stacking more layers made accuracy get worse rather than better, even on the training set.",
+      "page": 1,
+      "note": "the degradation problem",
+      "color": "yellow",
+      "tags": ["problem"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0002",
+      "text": "Letting each block learn a small correction on top of its input, instead of a full transformation, made very deep networks trainable.",
+      "page": 2,
+      "note": "",
+      "color": "yellow",
+      "tags": ["method", "residual"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    },
+    {
+      "id": "h_0003",
+      "text": "Shortcut connections pass the signal straight through without adding parameters or extra computational cost.",
+      "page": 3,
+      "note": "",
+      "color": "green",
+      "tags": ["architecture"],
+      "created_at": "2025-12-05T00:00:00+00:00"
+    }
+  ]
+}
