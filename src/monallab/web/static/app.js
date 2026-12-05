@@ -23,7 +23,20 @@ const state = {
   fitWidth: true,
   currentPage: 1,
   io: null, // IntersectionObserver for lazy render + current-page tracking
+  pdfBaseUrl: null, // PDF endpoint without the ?repair flag
+  repaired: false, // currently showing the server-repaired copy?
+  repairTried: false, // have we already attempted a repair for this paper?
 };
+
+// A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
+// rebuild the file with pypdf and reload once. Returns true if a repair started.
+function maybeRepair(fromPage) {
+  if (state.repaired || state.repairTried || !state.pdfBaseUrl) return false;
+  state.repairTried = true;
+  setStatus("repairing pdf…");
+  loadPdf(state.pdfBaseUrl, fromPage || state.currentPage, true);
+  return true;
+}
 
 function setStatus(msg, kind) {
   const s = $("#status");
@@ -111,6 +124,10 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
   pagesEl.innerHTML = "";
   setStatus(repaired ? "repairing pdf…" : "loading pdf…");
 
+  state.pdfBaseUrl = baseUrl;
+  state.repaired = !!repaired;
+  if (!repaired) state.repairTried = false;
+
   const url = repaired
     ? baseUrl + (baseUrl.includes("?") ? "&" : "?") + "repair=1"
     : baseUrl;
@@ -159,7 +176,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
     }
     // First failure on the raw file is usually a broken xref — let the server
     // rebuild it with pypdf and try once more before giving up.
-    if (!repaired) return loadPdf(baseUrl, jumpPage, true);
+    if (maybeRepair(jumpPage)) return;
     pagesEl.innerHTML = "";
     pagesEl.appendChild(el("div", "empty", "Could not render PDF: " + e.message));
     setStatus("pdf error: " + e.message, "error");
@@ -218,7 +235,10 @@ async function renderPage(p) {
     const textContent = await page.getTextContent();
     pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
   } catch (e) {
-    // One broken page shouldn't blank the document — mark it and move on.
+    // A render failure on the raw file is the real broken-xref signal (metadata
+    // reads fine, content doesn't) — repair the whole document and reload once.
+    if (maybeRepair(p.num)) return;
+    // Already on the repaired copy: isolate this one page, keep the rest.
     p.div.innerHTML = "";
     p.div.appendChild(el("div", "pagefail", `Page ${p.num} could not be rendered`));
   }
