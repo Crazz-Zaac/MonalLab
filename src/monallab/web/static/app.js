@@ -86,11 +86,9 @@ async function openPaper(paperId, jumpPage) {
   teardownPdf();
   const pagesEl = $("#pages");
   pagesEl.innerHTML = "";
-  if (!paper.has_pdf) {
-    $("#toolbar").hidden = true;
-    pagesEl.appendChild(el("div", "empty", "No PDF on disk for this paper — highlights can still be viewed."));
-    return;
-  }
+  $("#toolbar").hidden = true;
+  // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
+  // flag — loadPdf distinguishes a genuine 404 from a render error.
   await loadPdf(`/api/papers/${encodeURIComponent(paperId)}/pdf`, jumpPage);
 }
 
@@ -139,7 +137,16 @@ async function loadPdf(url, jumpPage) {
     if (jumpPage) gotoPage(jumpPage);
   } catch (e) {
     $("#toolbar").hidden = true;
-    setStatus("pdf error: " + e.message, "error");
+    const pagesEl = $("#pages");
+    pagesEl.innerHTML = "";
+    if (e && e.name === "MissingPDFException") {
+      pagesEl.appendChild(el("div", "empty",
+        "No PDF on disk for this paper — highlights can still be viewed."));
+      setStatus("");
+    } else {
+      pagesEl.appendChild(el("div", "empty", "Could not render PDF: " + e.message));
+      setStatus("pdf error: " + e.message, "error");
+    }
   }
 }
 
