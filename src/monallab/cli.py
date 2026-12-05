@@ -5,6 +5,7 @@
     monal add PDF|ID --text "..." [...]       add a highlight
     monal import-pdf PDF                       best-effort import of PDF highlights
     monal index                               (re)build the local index
+    monal inspect db [--full]                 show what's in the local index
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
 
@@ -257,6 +258,48 @@ def cmd_seed(args) -> None:
         print("Run `monal index` once Ollama is running and deps are installed.")
 
 
+def cmd_inspect_db(args) -> None:
+    from .storage.index import connect, index_overview
+
+    proj = Project.find()
+    if not proj.index_db.exists():
+        print("No index yet. Run `monal index` (or `monal seed`) first.")
+        return
+    db = connect(proj.index_db)
+    try:
+        info = index_overview(db)
+    finally:
+        db.close()
+
+    c = info["counts"]
+    print(f"Index: {proj.index_db}")
+    print(f"  highlights : {c['highlights']}")
+    print(f"  vectors    : {c['vectors']}  (dim {info['dim']})")
+    print(f"  fts rows   : {c['fts']}")
+    if c["highlights"] != c["vectors"]:
+        print("  ! highlight/vector counts differ — run `monal index` to rebuild")
+    print()
+
+    rows = info["rows"]
+    if not rows:
+        print('No highlights indexed. Add some (`monal add <pdf> --text "..."`),')
+        print("then `monal index`.")
+        return
+
+    width = 200 if args.full else 57
+    print(f"{'ROWID':>5} {'VEC':3} {'PAGE':>4} {'TIER':11} {'PAPER':24} SNIPPET")
+    for r in rows:
+        vec = "ok" if r["has_vector"] else "--"
+        page = str(r["page"]) if r["page"] else "?"
+        snip = r["snippet"]
+        if not args.full and len(snip) > width:
+            snip = snip[: width - 3] + "..."
+        print(
+            f"{r['rowid']:>5} {vec:3} {page:>4} {(r['tier'] or ''):11} "
+            f"{r['paper_id'][:24]:24} {snip}"
+        )
+
+
 def cmd_search(args) -> None:
     from .storage.index import connect, search_keyword, search_semantic
 
@@ -360,6 +403,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("seed", help="load bundled sample papers + highlights for a quick demo")
     s.add_argument("--no-index", action="store_true", help="copy samples but skip indexing")
     s.set_defaults(func=cmd_seed)
+
+    s = sub.add_parser("inspect", help="inspect local state (e.g. the index)")
+    isub = s.add_subparsers(dest="target", required=True)
+    s_db = isub.add_parser("db", help="show what's stored in the local index db")
+    s_db.add_argument("--full", action="store_true", help="don't truncate snippets")
+    s_db.set_defaults(func=cmd_inspect_db)
 
     s = sub.add_parser("search", help="search your highlights")
     s.add_argument("query")
