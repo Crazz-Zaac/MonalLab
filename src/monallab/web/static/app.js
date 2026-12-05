@@ -223,6 +223,10 @@ async function renderPage(p) {
     canvas.style.height = Math.floor(viewport.height) + "px";
 
     const textLayer = el("div", "textLayer");
+    // PDF.js v3 positions every text span with calc(var(--scale-factor) * Npx);
+    // without this the invisible selection layer is mis-scaled and selection
+    // lands on the wrong glyphs (it even logs a --scale-factor error).
+    textLayer.style.setProperty("--scale-factor", String(viewport.scale));
     p.div.appendChild(canvas);
     p.div.appendChild(textLayer);
 
