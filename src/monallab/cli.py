@@ -310,10 +310,7 @@ def cmd_serve(args) -> None:
             '    pip install -e ".[web]"\n'
             f"(missing: {e.name})"
         ) from e
-    from .web import create_app
-
     proj = Project.find()
-    app = create_app(proj)
     url = f"http://{args.host}:{args.port}"
     print(f"MonalLab reading UI for {proj.root}")
     print(f"  serving on {url}  (Ctrl-C to stop)")
@@ -322,7 +319,21 @@ def cmd_serve(args) -> None:
         import webbrowser
 
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+    if args.reload:
+        # Dev mode: auto-restart on code changes (uvicorn needs an import string).
+        uvicorn.run(
+            "monallab.web.app:create_app",
+            factory=True,
+            host=args.host,
+            port=args.port,
+            reload=True,
+            log_level="warning",
+        )
+    else:
+        from .web import create_app
+
+        uvicorn.run(create_app(proj), host=args.host, port=args.port, log_level="warning")
 
 
 def cmd_search(args) -> None:
@@ -433,6 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--open", action="store_true", help="open a browser tab on start")
+    s.add_argument("--reload", action="store_true", help="auto-restart on code changes (dev)")
     s.set_defaults(func=cmd_serve)
 
     s = sub.add_parser("inspect", help="inspect local state (e.g. the index)")
