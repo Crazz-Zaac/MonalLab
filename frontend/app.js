@@ -13,6 +13,10 @@ const el = (tag, cls, text) => {
 
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 4.0;
+// Cap fit-to-width so a wide window doesn't blow the page up to a huge,
+// uncomfortable line length; ~900px is a comfortable reading column.
+const MAX_FIT_WIDTH = 900;
+const clampScale = (s) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
 
 // Translucent fills for drawing saved highlights back onto the page.
 const HL_COLORS = {
@@ -34,7 +38,7 @@ const state = {
   pdfDoc: null,
   pages: [], // { num, div, base (scale-1 viewport), rendered }
   scale: 1.0,
-  fitWidth: true,
+  fitMode: "width", // "width" | "page" | null (manual); re-applied on resize
   currentPage: 1,
   io: null, // IntersectionObserver for lazy render + current-page tracking
   pdfBaseUrl: null, // PDF endpoint without the ?repair flag
@@ -165,7 +169,8 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
     if (!base) throw new Error("no readable pages");
 
     $("#toolbar").hidden = false;
-    if (state.fitWidth) state.scale = fitScale(base);
+    if (state.fitMode === "page") state.scale = fitPageScale(base);
+    else if (state.fitMode === "width") state.scale = fitScale(base);
 
     state.io = new IntersectionObserver(onIntersect, {
       root: pagesEl, rootMargin: "100% 0px", threshold: [0, 0.5, 1],
@@ -203,7 +208,16 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
 
 function fitScale(base) {
   const avail = $("#pages").clientWidth - 48; // padding allowance
-  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, avail / base.width));
+  // Fit the width, but never wider than a comfortable reading column.
+  return clampScale(Math.min(avail, MAX_FIT_WIDTH) / base.width);
+}
+
+function fitPageScale(base) {
+  const pagesEl = $("#pages");
+  const availW = pagesEl.clientWidth - 48;
+  const availH = pagesEl.clientHeight - 48;
+  // Whole page visible: limited by whichever of width/height binds first.
+  return clampScale(Math.min(availW / base.width, availH / base.height));
 }
 
 function sizePage(div, base) {
@@ -335,8 +349,8 @@ function gotoPage(num) {
 // ---- Zoom ------------------------------------------------------------------
 
 function applyScale(newScale, keepFit) {
-  state.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
-  if (!keepFit) state.fitWidth = false;
+  state.scale = clampScale(newScale);
+  if (!keepFit) state.fitMode = null;
   const anchor = state.currentPage;
   for (const p of state.pages) {
     sizePage(p.div, p.base);
@@ -362,8 +376,13 @@ function updateZoomLabel() {
 function zoomBy(factor) { applyScale(state.scale * factor); }
 
 function fitToWidth() {
-  state.fitWidth = true;
+  state.fitMode = "width";
   if (state.pages.length) applyScale(fitScale(state.pages[0].base), true);
+}
+
+function fitToPage() {
+  state.fitMode = "page";
+  if (state.pages.length) applyScale(fitPageScale(state.pages[0].base), true);
 }
 
 // ---- Saved-highlight overlays ----------------------------------------------
@@ -581,6 +600,7 @@ $("#zoom-in").addEventListener("click", () => zoomBy(1.2));
 $("#zoom-out").addEventListener("click", () => zoomBy(1 / 1.2));
 $("#zoom-pct").addEventListener("click", () => applyScale(1.0));
 $("#zoom-fit").addEventListener("click", fitToWidth);
+$("#zoom-fitpage").addEventListener("click", fitToPage);
 
 // Keyboard: arrows page, +/- zoom (ignore while typing in a field).
 document.addEventListener("keydown", (e) => {
@@ -605,9 +625,12 @@ $("#pages").addEventListener("scroll", scheduleCurrentPageUpdate, { passive: tru
 
 let resizeTimer = null;
 window.addEventListener("resize", () => {
-  if (!state.fitWidth || !state.pages.length) return;
+  if (!state.fitMode || !state.pages.length) return;
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(fitToWidth, 150);
+  resizeTimer = setTimeout(() => {
+    if (state.fitMode === "page") fitToPage();
+    else fitToWidth();
+  }, 150);
 });
 
 loadPapers().catch((e) => setStatus(e.message, "error"));
