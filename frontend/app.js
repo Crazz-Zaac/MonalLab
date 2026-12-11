@@ -86,6 +86,7 @@ async function loadPapers() {
   for (const p of papers) {
     const li = el("li");
     li.dataset.id = p.paper_id;
+    if (!p.has_pdf) li.classList.add("nopdf");
     li.appendChild(el("div", "ptitle", p.title || p.paper_id));
     const meta = el("div", "pmeta");
     const byline = (p.authors && p.authors.length)
@@ -565,6 +566,8 @@ async function refreshCurrentPaperMeta() {
 
 let searchTimer = null;
 function onSearchInput() {
+  // The semantic/keyword switch only matters once there's a query to run.
+  $("#searchmode").hidden = !$("#q").value.trim();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(runSearch, 250);
 }
