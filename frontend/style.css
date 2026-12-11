@@ -65,6 +65,9 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
   background: var(--panel-2); color: var(--text);
 }
 .searchmode { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+/* The mode switch only applies to a query, so reveal it once there's text.
+   (A class display:flex beats a bare [hidden] attribute, so hide explicitly.) */
+.searchmode[hidden] { display: none; }
 
 .papers { list-style: none; margin: 0; padding: 0; }
 .papers li {
@@ -74,8 +77,10 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .papers li.active { background: var(--panel-2); border-color: var(--accent-dim); }
 .papers .ptitle { font-weight: 600; }
 .papers .pmeta { color: var(--muted); font-size: 12px; }
-.pill { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.pill { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .pill.private { color: #f0a0a0; border-color: #553; }
+/* Papers with no PDF on disk read as dimmed — still clickable to see highlights. */
+.papers li.nopdf .ptitle { color: var(--muted); font-weight: 500; }
 
 .results { display: flex; flex-direction: column; gap: 6px; }
 .result {
