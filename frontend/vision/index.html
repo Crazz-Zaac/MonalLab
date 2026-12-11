@@ -15,7 +15,7 @@ button,select,input[type=text],input[type=number],input[type=search]{font:inheri
 button{cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--acc)}
 button.on{background:var(--acc);border-color:var(--acc);color:#fff}
-button:disabled{opacity:.45;cursor:default;border-color:var(--bd)}
+button:disabled{opacity:1;color:var(--mut);background:var(--panel2);border-color:var(--bd);cursor:default}
 button.danger{color:var(--warn)}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 #folders{display:flex;gap:4px;min-width:0;overflow:hidden;flex:0 1 auto}
@@ -1016,7 +1016,7 @@ function refreshView(){
   $('#count').textContent=all.length?(v.length===all.length?tot:v.length+' of '+all.length+' files'):'';
   selChanged();logical().forEach(hdr)}
 function selChanged(){libV.each((e,o)=>e.classList.toggle('sel',S.sel.has(o.id)));const n=S.sel.size;
-  $('#selInfo').textContent=n?n+' selected':'';for(const b of['#bOpen','#bRen','#bSave','#bCopy','#bMove','#bRem','#bDel'])$(b).disabled=!n}
+  $('#selInfo').textContent=n?n+' selected':(S.lview.length?'Select files to enable':'');for(const b of['#bOpen','#bRen','#bSave','#bCopy','#bMove','#bRem','#bDel'])$(b).disabled=!n}
 function removeItems(ids,user){if(!ids.length)return;const kill=new Set(ids),touched=new Set();
   if(user)for(const id of ids){const o=S.byId.get(id),r=o&&S.roots.find(x=>x.id===o.root);if(r){r.skip.add(o.src);touched.add(r)}}
   panes.forEach(P=>{if(kill.has(P.id))setPane(P,null)});
