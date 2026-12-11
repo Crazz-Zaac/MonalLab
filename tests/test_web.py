@@ -116,10 +116,15 @@ def test_vision_page_served(tmp_path):
     r = client.get("/vision/")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
-    assert "MonalLab <b>Vision</b>" in r.text
 
-    # The reader links to it, and it links back.
-    assert 'href="vision/"' in client.get("/").text
+    # Both tools carry the same Reader | Vision product switcher in the top bar.
+    reader = client.get("/").text
+    for page in (reader, r.text):
+        assert 'class="apptabs"' in page
+        assert ">Reader<" in page and ">Vision<" in page
+
+    # The reader links to Vision, and Vision links back.
+    assert 'href="vision/"' in reader
     assert 'href="../"' in r.text
 
 
