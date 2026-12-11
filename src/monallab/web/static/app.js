@@ -112,8 +112,11 @@ async function openPaper(paperId, jumpPage) {
   renderHighlights();
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
-  // flag — loadPdf distinguishes a genuine 404 from a render error.
-  await loadPdf(`/api/papers/${encodeURIComponent(paperId)}/pdf`, jumpPage);
+  // flag — loadPdf distinguishes a genuine 404 from a render error. If the
+  // server already has a repaired copy (this PDF needed it before), load that
+  // straight away so we don't download the broken original, fail, and refetch.
+  const base = `/api/papers/${encodeURIComponent(paperId)}/pdf`;
+  await loadPdf(base, jumpPage, !!paper.pdf_repaired);
 }
 
 function resetToolbar() {
@@ -137,7 +140,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
   resetToolbar();
   const pagesEl = $("#pages");
   pagesEl.innerHTML = "";
-  setStatus(repaired ? "repairing pdf…" : "loading pdf…");
+  setStatus("loading pdf…");
 
   state.pdfBaseUrl = baseUrl;
   state.repaired = !!repaired;
