@@ -1033,8 +1033,8 @@ const logical=()=>panes.slice(0,S.n);
 const vis=()=>panes.filter(P=>!P.el.hidden);
 function mkPane(i){
   const el=document.createElement('div');el.className='pane';
-  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><img class="ia" alt="" draggable="false"><img class="ib" alt="" draggable="false" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty"><div class="dz">Click an image in the list,<br>or drop images here</div></div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
-  const P={i,el,id:null,dir:null,url:null,w:0,h:0,g:null,view:{z:1,cx:.5,cy:.5},vp:$('.vp',el),stage:$('.stage',el),ia:$('.ia',el),ib:$('.ib',el),dcv:$('.dcv',el),ov:$('.ov',el),
+  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty"><div class="dz">Click an image in the list,<br>or drop images here</div></div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
+  const P={i,el,id:null,dir:null,url:null,w:0,h:0,g:null,view:{z:1,cx:.5,cy:.5},vp:$('.vp',el),stage:$('.stage',el),ia:null,ib:null,dcv:$('.dcv',el),ov:$('.ov',el),
     swl:$('.swl',el),cx:$('.cx',el),cy:$('.cy',el),empty:$('.empty',el),pn:$('.pn',el),tag:$('.tag',el),im:$('.im',el),rd:$('.rd',el),flagB:$('.flag',el),stars:$('.stars',el)};
   panes.push(P);const vp=P.vp;
   el.addEventListener('pointerdown',()=>setActive(i),true);
@@ -1076,11 +1076,23 @@ function mkPane(i){
   P.swl.addEventListener('pointerup',()=>sw=false);
   return el}
 function setActive(i){if(S.active===i)return;S.active=i;panes.forEach(P=>P.el.classList.toggle('act',P.i===i));zoomLabel()}
+/* Compare <img>s exist only while a pane holds an image: created on demand
+   here and removed on clear, so empty panes leave no idle <img> in the DOM. */
+function ensureImgs(P){
+  if(P.ia)return;
+  P.ia=document.createElement('img');P.ia.className='ia';P.ia.alt='';P.ia.draggable=false;
+  P.ib=document.createElement('img');P.ib.className='ib';P.ib.alt='';P.ib.draggable=false;P.ib.hidden=true;
+  P.stage.prepend(P.ib);P.stage.prepend(P.ia); // order: ia, ib, dcv (bottom → top)
+}
+function freeImgs(P){
+  if(P.ia){P.ia.removeAttribute('src');P.ia.remove();P.ia=null}
+  if(P.ib){P.ib.removeAttribute('src');P.ib.remove();P.ib=null}
+}
 function setPane(P,id){
   if(P.url){URL.revokeObjectURL(P.url);P.url=null}
   const o=id==null?null:S.byId.get(id);P.id=o?o.id:null;P.w=P.h=0;P.g=null;
-  if(!o){P.ia.removeAttribute('src');P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='<div class="dz">Click an image in the list,<br>or drop images here</div>';drawOv(P);hdr(P);syncRows();updateTools();if(S.cmp!=='grid')applyMode();return}
-  P.dir=o.dir;const url=P.url=URL.createObjectURL(o.file),im=P.ia;
+  if(!o){freeImgs(P);P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='<div class="dz">Click an image in the list,<br>or drop images here</div>';drawOv(P);hdr(P);syncRows();updateTools();if(S.cmp!=='grid')applyMode();return}
+  ensureImgs(P);P.dir=o.dir;const url=P.url=URL.createObjectURL(o.file),im=P.ia;
   im.onload=()=>{if(P.url!==url)return;P.w=o.w=im.naturalWidth||300;P.h=o.h=im.naturalHeight||300;
     P.stage.style.width=P.w+'px';P.stage.style.height=P.h+'px';P.stage.hidden=false;P.empty.hidden=true;
     if(!S.sync)P.view={z:1,cx:.5,cy:.5};hdr(P);if(S.cmp!=='grid'&&P.i<2)applyMode();else place(P)};
@@ -1136,7 +1148,7 @@ function setMix(v){S.mix=v;$('#mix').value=v;applyMode()}
 let mapT=0;
 function applyMode(){const ovl=S.cmp!=='grid',A=panes[0],B=panes[1];if(ovl&&S.n<2){S.n=2;$('#npanes').value=2}
   $('#panes').style.gridTemplateColumns=`repeat(${ovl?1:cols()},minmax(0,1fr))`;
-  panes.forEach(P=>{P.el.hidden=ovl?P.i>0:P.i>=S.n;P.ib.hidden=P.dcv.hidden=P.swl.hidden=true;P.ib.style.cssText='';P.tag.textContent=P.i+1;P.tag.style.background=COLORS[P.i]});
+  panes.forEach(P=>{P.el.hidden=ovl?P.i>0:P.i>=S.n;P.dcv.hidden=P.swl.hidden=true;if(P.ib){P.ib.hidden=true;P.ib.style.cssText=''}P.tag.textContent=P.i+1;P.tag.style.background=COLORS[P.i]});
   clearInterval(S.blinkT);$('#mixBox').hidden=!ovl;$('#diffStat').textContent='';mixLabel();
   if(ovl&&S.active>0)setActive(0);if(!ovl&&S.active>=S.n)setActive(0);
   if(ovl&&A.w&&B.w){if(A.ib.dataset.u!==B.url){A.ib.src=B.url;A.ib.dataset.u=B.url}
@@ -1148,7 +1160,7 @@ function applyMode(){const ovl=S.cmp!=='grid',A=panes[0],B=panes[1];if(ovl&&S.n<
       if(S.cmp==='blink')S.blinkT=setInterval(()=>{A.ib.hidden=!A.ib.hidden;const k=A.ib.hidden?0:1;A.tag.textContent=k+1;A.tag.style.background=COLORS[k]},100+S.mix*1400)}}
   const f=filt();panes.forEach(P=>P.stage.style.filter=f||'none');
   $('#panes').classList.toggle('px',S.px);logical().forEach(hdr);syncRows();requestPlace()}
-function diffMap(){const A=panes[0],B=panes[1];if(S.cmp!=='map'||!A.w||!B.w||!B.ia.complete)return;
+function diffMap(){const A=panes[0],B=panes[1];if(S.cmp!=='map'||!A.w||!B.w||!A.ia||!B.ia||!B.ia.complete)return;
   const k=Math.min(1,Math.sqrt(4e6/(A.w*A.h))),w=Math.max(1,Math.round(A.w*k)),h=Math.max(1,Math.round(A.h*k)),c=A.dcv;c.width=w;c.height=h;
   const x=c.getContext('2d',{willReadFrequently:true});let a,b;
   try{x.drawImage(A.ia,0,0,w,h);a=x.getImageData(0,0,w,h);x.clearRect(0,0,w,h);x.drawImage(B.ia,0,0,w,h);b=x.getImageData(0,0,w,h)}catch(e){$('#diffStat').textContent='Difference map unavailable for this image';return}
@@ -1192,7 +1204,7 @@ function mark(fn,ids){const os=ids.map(anyById).filter(Boolean);if(!os.length)re
 
 /* ---------- crosshair + pixel values ---------- */
 const pc=document.createElement('canvas');pc.width=pc.height=1;const pctx=pc.getContext('2d',{willReadFrequently:true});
-function sample(P,fx,fy){if(!P.w||!(fx>=0&&fy>=0&&fx<1&&fy<1))return null;const x=Math.floor(fx*P.w),y=Math.floor(fy*P.h);
+function sample(P,fx,fy){if(!P.w||!P.ia||!(fx>=0&&fy>=0&&fx<1&&fy<1))return null;const x=Math.floor(fx*P.w),y=Math.floor(fy*P.h);
   try{pctx.clearRect(0,0,1,1);pctx.drawImage(P.ia,x,y,1,1,0,0,1,1);const d=pctx.getImageData(0,0,1,1).data;return{x,y,r:d[0],g:d[1],b:d[2]}}catch(e){return null}}
 let rh=0;function requestHover(){if(!rh)rh=requestAnimationFrame(()=>{rh=0;drawHover()})}
 function drawHover(){const h=S.cross?S.hover:null,ovl=S.cmp!=='grid';let ref=null;
