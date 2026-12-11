@@ -178,3 +178,38 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .swatch[data-color=pink]   { background: #ff8cbe; }
 .swatch[data-color=orange] { background: #ffaa5a; }
 .empty { color: var(--muted); padding: 8px; }
+
+/* Empty-state view shown in the viewer before a paper is opened. */
+.welcome { width: 100%; max-width: 760px; align-self: center; padding: 8px 4px 24px; }
+.welcome-empty { color: var(--muted); }
+.welcome-h {
+  font-size: 12px; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--muted); margin: 18px 0 10px;
+}
+.welcome-h:first-child { margin-top: 4px; }
+.welcome-hls { display: flex; flex-direction: column; gap: 8px; }
+.welcome-hl {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-left: 3px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text);
+}
+.welcome-hl:hover { border-color: var(--accent-dim); }
+.welcome-hl-text {
+  font-size: 13px; line-height: 1.4;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.welcome-hl-meta { color: var(--muted); font-size: 11px; margin-top: 4px; }
+.welcome-papers {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px;
+}
+.welcome-paper {
+  text-align: left; cursor: pointer; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; color: var(--text);
+}
+.welcome-paper:hover { border-color: var(--accent-dim); }
+.welcome-paper.nopdf .welcome-paper-title { color: var(--muted); font-weight: 500; }
+.welcome-paper-title {
+  font-weight: 600; font-size: 13px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.welcome-paper-meta { color: var(--muted); font-size: 11px; margin-top: 4px; }

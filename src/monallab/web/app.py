@@ -192,6 +192,41 @@ def create_app(project: Project | None = None) -> FastAPI:
             items.append(_paper_summary(paper, tier, has_pdf))
         return items
 
+    @app.get("/api/recent")
+    def recent(papers: int = 6, highlights: int = 8) -> dict[str, Any]:
+        """Recent papers and highlights, for the empty-state view.
+
+        Papers are ordered by their most recent highlight (then by how many
+        they have); highlights are the newest across the whole library.
+        """
+        paper_rows: list[dict[str, Any]] = []
+        hl_rows: list[dict[str, Any]] = []
+        for sc, tier in proj.iter_sidecars():
+            try:
+                paper = load_sidecar(sc)
+            except Exception:
+                continue
+            has_pdf = sc.with_suffix(".pdf").exists()
+            latest = max((h.created_at for h in paper.highlights), default="")
+            summary = _paper_summary(paper, tier, has_pdf)
+            paper_rows.append((latest, summary))
+            for h in paper.highlights:
+                hl_rows.append({
+                    "paper_id": paper.paper_id,
+                    "title": paper.title,
+                    "id": h.id,
+                    "text": h.text or h.note,
+                    "page": h.page,
+                    "color": h.color,
+                    "created_at": h.created_at,
+                })
+        paper_rows.sort(key=lambda r: (r[0], r[1]["n_highlights"]), reverse=True)
+        hl_rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        return {
+            "papers": [s for _latest, s in paper_rows[: max(0, papers)]],
+            "highlights": hl_rows[: max(0, highlights)],
+        }
+
     @app.get("/api/papers/{paper_id}")
     def get_paper(paper_id: str) -> dict[str, Any]:
         sc, tier, paper = _resolve(proj, paper_id)

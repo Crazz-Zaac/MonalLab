@@ -106,6 +106,64 @@ function markActive(paperId) {
   });
 }
 
+// ---- Empty state -----------------------------------------------------------
+
+// Fill the blank viewer (before any paper is opened) with recent highlights
+// and papers, so the first screen is a useful jumping-off point.
+async function showWelcome() {
+  if (state.paperId) return; // a paper is open — leave it be
+  let data;
+  try {
+    data = await api("/api/recent");
+  } catch (e) {
+    return; // keep the plain empty viewer on error
+  }
+  if (state.paperId) return; // a paper opened while we were fetching
+
+  const pagesEl = $("#pages");
+  pagesEl.innerHTML = "";
+  const w = el("div", "welcome");
+  const papers = data.papers || [];
+  const hls = data.highlights || [];
+
+  if (!papers.length) {
+    w.append(el("p", "welcome-empty",
+      "No papers yet. Add PDFs under literature/ (or run `monal fetch`), then reload."));
+    pagesEl.appendChild(w);
+    return;
+  }
+
+  if (hls.length) {
+    w.append(el("h3", "welcome-h", "Recent highlights"));
+    const hb = el("div", "welcome-hls");
+    for (const h of hls) {
+      const card = el("button", "welcome-hl");
+      if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
+      card.append(el("div", "welcome-hl-text", cleanHighlightText(h.text)));
+      card.append(el("div", "welcome-hl-meta",
+        `${h.title || h.paper_id}${h.page ? " · p." + h.page : ""}`));
+      card.addEventListener("click", () => openPaper(h.paper_id, h.page || undefined));
+      hb.appendChild(card);
+    }
+    w.append(hb);
+  }
+
+  w.append(el("h3", "welcome-h", "Papers"));
+  const pb = el("div", "welcome-papers");
+  for (const p of papers) {
+    const card = el("button", "welcome-paper" + (p.has_pdf ? "" : " nopdf"));
+    card.append(el("div", "welcome-paper-title", p.title || p.paper_id));
+    const by = (p.authors && p.authors.length)
+      ? p.authors[0] + (p.authors.length > 1 ? " et al." : "") : "?";
+    card.append(el("div", "welcome-paper-meta",
+      `${by}${p.year ? ", " + p.year : ""} · ${p.n_highlights} hl`));
+    card.addEventListener("click", () => openPaper(p.paper_id));
+    pb.appendChild(card);
+  }
+  w.append(pb);
+  pagesEl.appendChild(w);
+}
+
 // ---- Open a paper ----------------------------------------------------------
 
 async function openPaper(paperId, jumpPage) {
@@ -662,3 +720,4 @@ window.addEventListener("resize", () => {
 });
 
 loadPapers().catch((e) => setStatus(e.message, "error"));
+showWelcome();

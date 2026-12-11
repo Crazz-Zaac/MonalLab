@@ -145,6 +145,29 @@ def test_highlight_text_is_dehyphenated(tmp_path):
     assert h.text == "we present a benchmark on medium-scale data with self-attention"
 
 
+def test_recent_lists_papers_and_highlights(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    # Empty library (one paper, no highlights): paper listed, no highlights.
+    data = client.get("/api/recent").json()
+    assert [p["paper_id"] for p in data["papers"]] == ["demo2020"]
+    assert data["highlights"] == []
+
+    client.post("/api/papers/demo2020/highlights", json={"text": "first point", "page": 1})
+    client.post("/api/papers/demo2020/highlights", json={"text": "second point", "page": 4})
+
+    data = client.get("/api/recent").json()
+    assert data["papers"][0]["n_highlights"] == 2
+    # Newest highlight first; each carries enough to jump to it.
+    assert data["highlights"][0]["text"] == "second point"
+    assert data["highlights"][0]["page"] == 4
+    assert data["highlights"][0]["paper_id"] == "demo2020"
+    assert len(data["highlights"]) == 2
+
+    # Limits are honoured.
+    assert len(client.get("/api/recent?highlights=1").json()["highlights"]) == 1
+
+
 def test_cache_headers(tmp_path):
     client = TestClient(create_app(_project_with_paper(tmp_path)))
 
