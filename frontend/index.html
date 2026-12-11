@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MonalLab</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline -->
-  <script src="vendor/pdfjs/pdf.min.js"></script>
+  <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline.
+       defer: don't block parsing; runs before the (also deferred) app.js. -->
+  <script defer src="vendor/pdfjs/pdf.min.js"></script>
 </head>
 <body>
   <header>
@@ -73,6 +74,6 @@
     </span>
   </div>
 
-  <script src="app.js"></script>
+  <script defer src="app.js"></script>
 </body>
 </html>

@@ -21,6 +21,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.gzip import GZipMiddleware
 
 from .. import config
 from ..core.project import Project
@@ -144,12 +145,23 @@ def create_app(project: Project | None = None) -> FastAPI:
     proj = project or Project.find()
     app = FastAPI(title="MonalLab", version="0.0.1")
 
+    # Compress text responses (the 1.1 MB PDF.js worker and 320 KB main build
+    # shrink several-fold); already-compressed PDFs/images gain little but stay
+    # correct (the browser transparently decompresses).
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+
     @app.middleware("http")
-    async def no_store(request, call_next):
-        # Single-user local dev server: never let the browser cache stale JS or
-        # API JSON (a cached has_pdf=false once made a paper look PDF-less).
+    async def cache_control(request, call_next):
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        if request.url.path.startswith("/vendor/"):
+            # Vendored PDF.js is large and effectively static — cache it hard so
+            # it isn't re-downloaded on every open. (Bump the path on upgrade, or
+            # hard-refresh, to bust it.)
+            response.headers["Cache-Control"] = "public, max-age=31536000"
+        else:
+            # Single-user dev server: never cache our own JS/CSS/HTML or API JSON
+            # (a cached has_pdf=false once made a paper look PDF-less).
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/api/papers")

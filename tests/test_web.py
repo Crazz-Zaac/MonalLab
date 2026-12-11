@@ -121,3 +121,15 @@ def test_vision_page_served(tmp_path):
     # The reader links to it, and it links back.
     assert 'href="vision/"' in client.get("/").text
     assert 'href="../"' in r.text
+
+
+def test_cache_headers(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    # Our own JS/CSS/HTML and API JSON must never be cached (stale-state bugs).
+    assert client.get("/api/papers").headers["cache-control"] == "no-store"
+    assert client.get("/").headers["cache-control"] == "no-store"
+
+    # Vendored PDF.js is large and effectively static — cache it hard.
+    cc = client.get("/vendor/pdfjs/NOTICE.md").headers["cache-control"]
+    assert "max-age=31536000" in cc and "no-store" not in cc
