@@ -165,7 +165,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
     if (state.fitWidth) state.scale = fitScale(base);
 
     state.io = new IntersectionObserver(onIntersect, {
-      root: pagesEl, rootMargin: "200% 0px", threshold: [0, 0.5, 1],
+      root: pagesEl, rootMargin: "100% 0px", threshold: [0, 0.5, 1],
     });
     state.pages = [];
     for (let num = 1; num <= pdf.numPages; num++) {
@@ -173,7 +173,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
       div.dataset.page = String(num);
       sizePage(div, base);
       pagesEl.appendChild(div);
-      const entry = { num, div, base, rendered: false, hlLayer: null };
+      const entry = { num, div, base, rendered: false, rendering: false, hlLayer: null };
       state.pages.push(entry);
       state.io.observe(div);
     }
@@ -209,19 +209,39 @@ function sizePage(div, base) {
 }
 
 function onIntersect(entries) {
-  // Render pages that come near the viewport; track the most-visible page.
+  // Render pages near the viewport, free pages that scroll far away (so a long
+  // PDF doesn't keep all pages' canvases in memory), and track the most-visible
+  // page. With rootMargin 100%, "not intersecting" means >1 viewport away.
   let best = null;
   for (const e of entries) {
     const p = state.pages[Number(e.target.dataset.page) - 1];
-    if (e.isIntersecting && p && !p.rendered) renderPage(p);
-    if (e.isIntersecting && (!best || e.intersectionRatio > best.intersectionRatio)) best = e;
+    if (!p) continue;
+    if (e.isIntersecting) {
+      if (!p.rendered) renderPage(p);
+      if (!best || e.intersectionRatio > best.intersectionRatio) best = e;
+    } else if (p.rendered) {
+      freePage(p);
+    }
   }
   if (best) setCurrentPage(Number(best.target.dataset.page));
 }
 
+// Release a far-off-screen page's memory. The div keeps its explicit
+// width/height (set at render time), so scroll position stays put; the page
+// re-renders from scratch when it scrolls back into view.
+function freePage(p) {
+  const canvas = p.div.querySelector("canvas");
+  if (canvas) { canvas.width = 0; canvas.height = 0; } // drop the backing store
+  p.div.innerHTML = "";
+  p.hlLayer = null;
+  p.rendered = false;
+}
+
 async function renderPage(p) {
-  if (p.rendered || !state.pdfDoc) return;
-  p.rendered = true;
+  // `rendering` guards against a double-start; `rendered` is set only once the
+  // page is actually on screen, so onIntersect never frees a page mid-render.
+  if (p.rendered || p.rendering || !state.pdfDoc) return;
+  p.rendering = true;
   try {
     const page = await state.pdfDoc.getPage(p.num);
     const viewport = page.getViewport({ scale: state.scale });
@@ -260,6 +280,7 @@ async function renderPage(p) {
     const textContent = await page.getTextContent();
     pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
     drawPageHighlights(p);
+    p.rendered = true;
   } catch (e) {
     // A render failure on the raw file is the real broken-xref signal (metadata
     // reads fine, content doesn't) — repair the whole document and reload once.
@@ -267,6 +288,9 @@ async function renderPage(p) {
     // Already on the repaired copy: isolate this one page, keep the rest.
     p.div.innerHTML = "";
     p.div.appendChild(el("div", "pagefail", `Page ${p.num} could not be rendered`));
+    p.rendered = true; // a known-bad page: don't keep retrying on every scroll
+  } finally {
+    p.rendering = false;
   }
 }
 
@@ -294,6 +318,8 @@ function applyScale(newScale, keepFit) {
     // Drop rendered pixels so they re-render crisply at the new scale.
     p.div.innerHTML = "";
     p.rendered = false;
+    p.rendering = false;
+    p.hlLayer = null;
   }
   updateZoomLabel();
   // Re-render whatever is currently on screen, then keep our place.
