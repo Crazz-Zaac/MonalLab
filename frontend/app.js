@@ -212,21 +212,43 @@ function sizePage(div, base) {
 }
 
 function onIntersect(entries) {
-  // Render pages near the viewport, free pages that scroll far away (so a long
-  // PDF doesn't keep all pages' canvases in memory), and track the most-visible
-  // page. With rootMargin 100%, "not intersecting" means >1 viewport away.
-  let best = null;
+  // Render pages near the viewport and free pages that scroll far away (so a
+  // long PDF doesn't keep all pages' canvases in memory). With rootMargin 100%,
+  // "not intersecting" means >1 viewport away. The current page is derived from
+  // the scroll position, not from these entries (which only report the pages
+  // whose visibility just crossed a threshold — unreliable for a page counter).
   for (const e of entries) {
     const p = state.pages[Number(e.target.dataset.page) - 1];
     if (!p) continue;
     if (e.isIntersecting) {
       if (!p.rendered) renderPage(p);
-      if (!best || e.intersectionRatio > best.intersectionRatio) best = e;
     } else if (p.rendered) {
       freePage(p);
     }
   }
-  if (best) setCurrentPage(Number(best.target.dataset.page));
+  scheduleCurrentPageUpdate();
+}
+
+// The current page is the one crossing a "reading line" just below the top of
+// the viewport — robust regardless of which pages the observer just reported.
+let pageUpdateScheduled = false;
+function scheduleCurrentPageUpdate() {
+  if (pageUpdateScheduled) return;
+  pageUpdateScheduled = true;
+  requestAnimationFrame(() => {
+    pageUpdateScheduled = false;
+    updateCurrentPageFromScroll();
+  });
+}
+
+function updateCurrentPageFromScroll() {
+  if (!state.pages.length) return;
+  const rootRect = $("#pages").getBoundingClientRect();
+  const line = rootRect.top + Math.min(rootRect.height * 0.25, 120);
+  for (const p of state.pages) {
+    const r = p.div.getBoundingClientRect();
+    if (r.top <= line && r.bottom >= line) { setCurrentPage(p.num); return; }
+  }
 }
 
 // Release a far-off-screen page's memory. The div keeps its explicit
@@ -577,6 +599,9 @@ $("#pages").addEventListener("wheel", (e) => {
   e.preventDefault();
   zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
 }, { passive: false });
+
+// Keep the page counter in sync with the scroll position (rAF-throttled).
+$("#pages").addEventListener("scroll", scheduleCurrentPageUpdate, { passive: true });
 
 let resizeTimer = null;
 window.addEventListener("resize", () => {
