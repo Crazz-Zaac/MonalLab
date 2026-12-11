@@ -266,7 +266,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 
 <div id="lib">
   <div class="bar">
-    <input type="search" id="q" placeholder="Search" title="Search name or folder" style="width:120px">
+    <input type="search" id="q" placeholder="Search" aria-label="Search name or folder" title="Search name or folder" style="width:120px">
     <select id="fext" title="File type"></select>
     <select id="filt" title="Filter">
       <option value="all">All files</option><option value="flag">Flagged</option><option value="ann">Annotated</option><option value="sel">Selected</option>
@@ -342,14 +342,14 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   </div>
   <div class="vbody">
     <button type="button" aria-label="Show the image list" class="rail" id="sideRail" hidden title="Show the image list (L)"><b>»</b><span>Images</span></button>
-    <div id="side"><div class="sh"><input type="search" id="q2" placeholder="Search"><button type="button" aria-label="Collapse the image list" id="bHide" title="Collapse the list (L)">«</button></div><div id="ctsec"><div class="cth" id="ctHead" title="Show or hide the folder tree"><span class="cr" id="ctTog">▾</span><span class="ttl">Folders</span><span class="tc" id="ctCur"></span><button type="button" aria-label="Expand all folders" class="tb" id="ctAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="ctNone" title="Collapse all folders">⊟</button></div><div id="ctlist"></div></div><div id="slist"></div></div>
+    <div id="side"><div class="sh"><input type="search" id="q2" placeholder="Search" aria-label="Search images"><button type="button" aria-label="Collapse the image list" id="bHide" title="Collapse the list (L)">«</button></div><div id="ctsec"><div class="cth" id="ctHead" title="Show or hide the folder tree"><span class="cr" id="ctTog">▾</span><span class="ttl">Folders</span><span class="tc" id="ctCur"></span><button type="button" aria-label="Expand all folders" class="tb" id="ctAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="ctNone" title="Collapse all folders">⊟</button></div><div id="ctlist"></div></div><div id="slist"></div></div>
     <div id="panes"></div>
   </div>
 </div>
 
 <div id="vid" hidden>
   <div class="bar">
-    <input type="search" id="vq" placeholder="Search videos" style="width:150px">
+    <input type="search" id="vq" placeholder="Search videos" aria-label="Search videos" style="width:150px">
     <select id="vfilt" title="Filter">
       <option value="all">All videos</option><option value="new">Not watched</option><option value="seen">Watched</option><option value="flag">Flagged</option>
       <option value="grab">With grabbed frames</option><option value="bad">Can't play here</option>
@@ -489,7 +489,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <p class="mut" id="xWhat" style="margin-top:0"></p>
   <div id="xRecent"></div>
   <div class="xrow"><button type="button" id="xPick" class="pri">Choose a folder…</button></div>
-  <div class="xrow" id="xNewRow"><span>New folder in <b id="xBase"></b></span><input type="text" id="xNew" placeholder="e.g. good" spellcheck="false"><button type="button" id="xNewGo">Create and use</button></div>
+  <div class="xrow" id="xNewRow"><span>New folder in <b id="xBase"></b></span><input type="text" id="xNew" placeholder="e.g. good" aria-label="New folder name" spellcheck="false"><button type="button" id="xNewGo">Create and use</button></div>
   <label class="ck">If the name already exists there <select id="xConf"><option value="keep">keep both (adds -2)</option><option value="skip">skip that file</option><option value="replace">replace it</option></select></label>
   <div id="xProg" hidden><div class="mut" id="xProgT"></div><progress id="xBar" max="1" value="0" style="width:100%"></progress></div>
   <div class="acts"><button type="button" id="xCancel">Cancel</button></div>
@@ -904,8 +904,8 @@ function skBar(){const c=$('#skChips');c.textContent='';for(const[k,x]of skUsed(
     b.innerHTML='<kbd></kbd><span></span><i></i>';b.children[0].textContent=k;b.children[1].textContent=skLabel(x);b.children[2].textContent=SK.count[k]?SK.count[k]:'';c.append(b)}}
 function skSet(on){SK.on=on;$('#sortBar').hidden=!on;$('#bSortK').classList.toggle('on2',on);skBar();refreshView();refreshVids()}
 function skDialog(){const box=$('#skRows');box.textContent='';
-  SK.slots.forEach((x,i)=>{const k=document.createElement('kbd');k.textContent=i+1;const inp=document.createElement('input');inp.type='text';inp.placeholder=x.handle?'':'(off)';inp.value=x.handle?'':x.name;inp.spellcheck=false;
-    const fx=document.createElement('span');fx.className='fx';const ch=document.createElement('button');ch.textContent='Choose…';ch.title='Use one fixed folder for this key';
+  SK.slots.forEach((x,i)=>{const k=document.createElement('kbd');k.textContent=i+1;const inp=document.createElement('input');inp.type='text';inp.placeholder=x.handle?'':'(off)';inp.value=x.handle?'':x.name;inp.spellcheck=false;inp.setAttribute('aria-label','Folder name for key '+(i+1));
+    const fx=document.createElement('span');fx.className='fx';const ch=document.createElement('button');ch.type='button';ch.textContent='Choose…';ch.title='Use one fixed folder for this key';
     const paint=()=>{fx.textContent=x.handle?'📁 '+x.handle.name:'subfolder next to file';inp.disabled=!!x.handle;ch.textContent=x.handle?'Clear':'Choose…'};
     inp.oninput=()=>{x.name=inp.value.trim().replace(/[\\/:*?"<>|]/g,'_')};
     ch.onclick=async()=>{if(x.handle){x.handle=null;x.path=null;paint();return}try{const h=await showDirectoryPicker({id:'monallab-sort',mode:'readwrite'});x.handle=h;x.name=h.name;paint()}catch(e){}};
