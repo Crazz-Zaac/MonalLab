@@ -13,6 +13,7 @@ Design notes:
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,22 @@ from .. import config
 from ..core.project import Project
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
 
-STATIC_DIR = Path(__file__).parent / "static"
+
+def _frontend_dir() -> Path:
+    """Locate the web UI, now a top-level ``frontend/`` beside ``src/``.
+
+    The UI lives outside the Python package (clean backend/frontend split), so
+    we resolve it relative to the repo root: app.py is at
+    ``<root>/src/monallab/web/app.py`` → ``parents[3]`` is the repo root.
+    ``MONAL_FRONTEND_DIR`` overrides this (e.g. a packaged/installed layout).
+    """
+    env = os.environ.get("MONAL_FRONTEND_DIR")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[3] / "frontend"
+
+
+STATIC_DIR = _frontend_dir()
 
 
 class Rect(BaseModel):
