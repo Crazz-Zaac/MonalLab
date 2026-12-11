@@ -243,25 +243,25 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 <div class="bar" id="top">
   <a class="brand" href="../" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""><span>MonalLab</span></a>
   <nav class="apptabs" aria-label="Tools"><a class="apptab" href="../" title="Read papers and highlight">Reader</a><a class="apptab on" href="./" aria-current="page" title="Compare images, review videos, grab frames">Vision</a></nav>
-  <div class="tabs"><button id="tLib" class="on" title="Library (G)">Library</button><button id="tCmp" title="Compare (C)">Compare</button><button id="tVid" title="Videos">Videos</button></div>
-  <button id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
-  <button id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
+  <div class="tabs"><button type="button" id="tLib" class="on" title="Library (G)">Library</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
+  <button type="button" id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
+  <button type="button" id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
   <label class="fb">Add files<input type="file" id="fi" multiple accept="image/*,video/*"></label>
   <span id="folders"></span>
-  <button id="bSortK" title="Sort mode: press 1–9 to move the current file into a folder">⇄ Sort</button>
-  <span id="syncBox" hidden><button id="bRescan" title="Check opened folders for new, changed or deleted files">↻ Sync</button> <label class="ck" id="autoL" title="Pick up new, changed and deleted files automatically"><input type="checkbox" id="autoSync"> Auto</label></span>
+  <button type="button" id="bSortK" title="Sort mode: press 1–9 to move the current file into a folder">⇄ Sort</button>
+  <span id="syncBox" hidden><button type="button" id="bRescan" title="Check opened folders for new, changed or deleted files">↻ Sync</button> <label class="ck" id="autoL" title="Pick up new, changed and deleted files automatically"><input type="checkbox" id="autoSync"> Auto</label></span>
   <span class="sp"></span>
   <span id="busy" hidden><i class="spin"></i><span id="busyT"></span></span>
   <span class="mut" id="count"></span>
-  <button id="bHelp" title="Shortcuts and help">?</button>
-  <button id="bTheme">Theme</button>
+  <button type="button" aria-label="Help and shortcuts" id="bHelp" title="Shortcuts and help">?</button>
+  <button type="button" aria-label="Switch light or dark theme" id="bTheme">Theme</button>
 </div>
 
 <div id="sortBar" hidden>
   <b>Sort mode</b><span class="mut">press a number to move the file and go to the next</span>
   <span id="skChips"></span><span class="sp"></span>
   <span class="mut" id="skHint">Sorted files are hidden · Ctrl+Z undoes</span>
-  <button id="skEdit">Edit keys…</button><button id="skExit" title="Leave sort mode (Esc)">Exit</button>
+  <button type="button" id="skEdit">Edit keys…</button><button type="button" id="skExit" title="Leave sort mode (Esc)">Exit</button>
 </div>
 
 <div id="lib">
@@ -275,18 +275,18 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <select id="sort" title="Sort">
       <option value="name">Sort: name</option><option value="date">Sort: date</option><option value="size">Sort: size</option><option value="rating">Sort: rating</option>
     </select>
-    <label class="mut" title="Zoom (Ctrl+wheel over the grid, or + and −). 100% is the default tile size; all the way right fills the width with one tile"><input type="range" id="ts" min="0" max="100" step="any" value="21" style="width:84px;vertical-align:middle"><span id="tsv" style="display:inline-block;width:52px;font-size:11px;text-align:right;font-variant-numeric:tabular-nums">100%</span></label>
+    <label class="mut" title="Zoom (Ctrl+wheel over the grid, or + and −). 100% is the default tile size; all the way right fills the width with one tile"><input type="range" id="ts" min="0" max="100" step="any" value="21" aria-label="Thumbnail zoom" style="width:84px;vertical-align:middle"><span id="tsv" style="display:inline-block;width:52px;font-size:11px;text-align:right;font-variant-numeric:tabular-nums">100%</span></label>
     <span class="sp"></span>
     <span id="selInfo" class="mut"></span>
-    <button id="bOpen" disabled title="Open the selected images in Compare, or a selected video in the Videos tab (Enter)">Open</button>
-    <button id="bCopy" disabled title="Copy the selected files to another folder">Copy to…</button>
-    <button id="bMove" disabled title="Move the selected files to another folder">Move to…</button>
-    <button id="bDel" disabled class="danger" title="Move the selected files to the trash (Shift+Delete). Undo with Ctrl+Z; empty the trash from More ▾">Delete</button>
-    <button id="bLMore" class="more" title="More actions">More ▾</button>
+    <button type="button" id="bOpen" disabled title="Open the selected images in Compare, or a selected video in the Videos tab (Enter)">Open</button>
+    <button type="button" id="bCopy" disabled title="Copy the selected files to another folder">Copy to…</button>
+    <button type="button" id="bMove" disabled title="Move the selected files to another folder">Move to…</button>
+    <button type="button" id="bDel" disabled class="danger" title="Move the selected files to the trash (Shift+Delete). Undo with Ctrl+Z; empty the trash from More ▾">Delete</button>
+    <button type="button" id="bLMore" class="more" title="More actions">More ▾</button>
   </div>
   <div class="vbody">
-  <button class="rail" id="ltRail" hidden title="Show the folder tree"><b>»</b><span>Folders</span></button>
-  <div id="ltree"><div class="sh"><span class="ttl">Folders</span><button class="tb" id="ltAll" title="Expand all folders">⊞</button><button class="tb" id="ltNone" title="Collapse all folders">⊟</button><button id="ltHide" title="Collapse the panel">«</button></div><div id="ltlist"></div></div>
+  <button type="button" aria-label="Show the folders panel" class="rail" id="ltRail" hidden title="Show the folder tree"><b>»</b><span>Folders</span></button>
+  <div id="ltree"><div class="sh"><span class="ttl">Folders</span><button type="button" aria-label="Expand all folders" class="tb" id="ltAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="ltNone" title="Collapse all folders">⊟</button><button type="button" aria-label="Collapse the folders panel" id="ltHide" title="Collapse the panel">«</button></div><div id="ltlist"></div></div>
   <div id="grid">
     <div id="welcome"><div>
       <h2>Drop images, videos or a folder anywhere</h2>
@@ -300,49 +300,49 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 <div id="cmp" hidden>
   <div class="bar">
     <select id="npanes" title="Number of panes"></select>
-    <button id="bStack" title="Stack panes vertically">Stack</button>
+    <button type="button" id="bStack" title="Stack panes vertically">Stack</button>
     <select id="cmode" title="Compare mode">
       <option value="grid">Side by side</option><option value="swipe">Swipe 1 | 2</option><option value="blend">Blend 1 + 2</option>
       <option value="blink">Blink 1 / 2</option><option value="diff">Difference</option><option value="map">Difference map</option>
     </select>
-    <span id="mixBox" hidden><input type="range" id="mix" min="0" max="1" step="0.01" value="0.5"> <span id="mixLbl" class="mut"></span></span>
+    <span id="mixBox" hidden><input type="range" id="mix" min="0" max="1" step="0.01" value="0.5" aria-label="Blend / swipe mix"> <span id="mixLbl" class="mut"></span></span>
     <span class="sep"></span>
-    <button id="bSync" class="on" title="Link zoom and pan across panes (S)">Sync</button>
+    <button type="button" id="bSync" class="on" title="Link zoom and pan across panes (S)">Sync</button>
     <select id="stepm" title="What the arrow keys move">
       <option value="all">←/→ move all panes</option><option value="one">←/→ move active pane</option><option value="match">←/→ match names across folders</option>
     </select>
     <span class="sep"></span>
-    <button id="bFit" title="Fit (F)">Fit</button>
-    <button id="bOne" title="Actual pixels (Z)">1:1</button>
+    <button type="button" id="bFit" title="Fit (F)">Fit</button>
+    <button type="button" id="bOne" title="Actual pixels (Z)">1:1</button>
     <span id="zl" class="mut" style="min-width:44px;text-align:right"></span>
-    <button id="bView" class="more" title="Crosshair, pixels, adjust, export">View ▾</button>
+    <button type="button" id="bView" class="more" title="Crosshair, pixels, adjust, export">View ▾</button>
     <span class="sp"></span>
-    <button id="bFull" title="Fullscreen (Shift+F)">Fullscreen</button>
+    <button type="button" id="bFull" title="Fullscreen (Shift+F)">Fullscreen</button>
   </div>
   <div class="bar" id="tools" hidden>
     <span class="mut">Annotate</span>
-    <button data-t="pan" class="on" title="Pan (V)">Pan</button>
-    <button data-t="rect" title="Box (R)">Box</button>
-    <button data-t="ell" title="Ellipse (O)">Ellipse</button>
-    <button data-t="arrow" title="Arrow (A)">Arrow</button>
-    <button data-t="pen" title="Freehand (D)">Draw</button>
-    <button data-t="text" title="Text (T)">Text</button>
-    <button data-t="mark" title="Numbered marker (M)">Marker</button>
-    <button data-t="erase" title="Erase: click an annotation (E)">Erase</button>
+    <button type="button" data-t="pan" class="on" title="Pan (V)">Pan</button>
+    <button type="button" data-t="rect" title="Box (R)">Box</button>
+    <button type="button" data-t="ell" title="Ellipse (O)">Ellipse</button>
+    <button type="button" data-t="arrow" title="Arrow (A)">Arrow</button>
+    <button type="button" data-t="pen" title="Freehand (D)">Draw</button>
+    <button type="button" data-t="text" title="Text (T)">Text</button>
+    <button type="button" data-t="mark" title="Numbered marker (M)">Marker</button>
+    <button type="button" data-t="erase" title="Erase: click an annotation (E)">Erase</button>
     <span class="sep"></span>
     <span id="swatches"></span>
     <label class="mut">Width <input type="range" id="lw" min="1" max="10" value="3" style="width:70px"></label>
     <label class="ck" title="Draw on every pane at the same relative position"><input type="checkbox" id="mirror"> On all panes</label>
     <span class="sep"></span>
-    <button id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
-    <button id="bClr" class="danger" title="Clear annotations on the active pane's image">Clear</button>
-    <button id="bSaveA" class="pri" title="Save the active pane's image with its annotations (Ctrl+S)">Save annotated…</button>
+    <button type="button" id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
+    <button type="button" id="bClr" class="danger" title="Clear annotations on the active pane's image">Clear</button>
+    <button type="button" id="bSaveA" class="pri" title="Save the active pane's image with its annotations (Ctrl+S)">Save annotated…</button>
     <span class="sp"></span>
     <span id="diffStat" class="mut"></span>
   </div>
   <div class="vbody">
-    <button class="rail" id="sideRail" hidden title="Show the image list (L)"><b>»</b><span>Images</span></button>
-    <div id="side"><div class="sh"><input type="search" id="q2" placeholder="Search"><button id="bHide" title="Collapse the list (L)">«</button></div><div id="ctsec"><div class="cth" id="ctHead" title="Show or hide the folder tree"><span class="cr" id="ctTog">▾</span><span class="ttl">Folders</span><span class="tc" id="ctCur"></span><button class="tb" id="ctAll" title="Expand all folders">⊞</button><button class="tb" id="ctNone" title="Collapse all folders">⊟</button></div><div id="ctlist"></div></div><div id="slist"></div></div>
+    <button type="button" aria-label="Show the image list" class="rail" id="sideRail" hidden title="Show the image list (L)"><b>»</b><span>Images</span></button>
+    <div id="side"><div class="sh"><input type="search" id="q2" placeholder="Search"><button type="button" aria-label="Collapse the image list" id="bHide" title="Collapse the list (L)">«</button></div><div id="ctsec"><div class="cth" id="ctHead" title="Show or hide the folder tree"><span class="cr" id="ctTog">▾</span><span class="ttl">Folders</span><span class="tc" id="ctCur"></span><button type="button" aria-label="Expand all folders" class="tb" id="ctAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="ctNone" title="Collapse all folders">⊟</button></div><div id="ctlist"></div></div><div id="slist"></div></div>
     <div id="panes"></div>
   </div>
 </div>
@@ -362,24 +362,24 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <select id="vRate" title="Speed ([ slower, ] faster, = normal)"></select>
     <select id="vFps" title="Frame rate used for frame stepping and frame numbers. Auto measures it while the video plays"></select>
     <span class="sep"></span>
-    <button id="vGrabSet" title="Where grabbed frames are saved, image format and file name pattern">📷 Grab settings</button>
-    <button id="vExtract" title="Save frames at an interval or on scene changes, from one video or many">⏬ Extract…</button>
-    <button id="vSideBy" title="Show a second video next to this one, playing in sync">⧉ Side by side</button>
-    <button id="vVMore" class="more" title="Player options">More ▾</button>
-    <button id="vLink" hidden title="Linked: play, pause, seek, speed and frame steps move both videos. Unlink to move one pane on its own (e.g. to line up two cameras), then link again to keep that offset">🔗 Linked</button>
+    <button type="button" id="vGrabSet" title="Where grabbed frames are saved, image format and file name pattern">📷 Grab settings</button>
+    <button type="button" id="vExtract" title="Save frames at an interval or on scene changes, from one video or many">⏬ Extract…</button>
+    <button type="button" id="vSideBy" title="Show a second video next to this one, playing in sync">⧉ Side by side</button>
+    <button type="button" id="vVMore" class="more" title="Player options">More ▾</button>
+    <button type="button" id="vLink" hidden title="Linked: play, pause, seek, speed and frame steps move both videos. Unlink to move one pane on its own (e.g. to line up two cameras), then link again to keep that offset">🔗 Linked</button>
     <span class="sp"></span>
     <span class="mut" id="vcount"></span>
   </div>
   <div class="vbody">
-    <button class="rail" id="vRail" hidden title="Show the video list"><b>»</b><span>Videos</span></button>
-    <div id="vside"><div class="sh"><span class="ttl">Videos</span><button class="tb" id="vtAll" title="Expand all folders">⊞</button><button class="tb" id="vtNone" title="Collapse all folders">⊟</button><button id="vHide" title="Collapse the list">«</button></div><div id="vlist"></div></div>
+    <button type="button" aria-label="Show the video list" class="rail" id="vRail" hidden title="Show the video list"><b>»</b><span>Videos</span></button>
+    <div id="vside"><div class="sh"><span class="ttl">Videos</span><button type="button" aria-label="Expand all folders" class="tb" id="vtAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="vtNone" title="Collapse all folders">⊟</button><button type="button" aria-label="Collapse the video list" id="vHide" title="Collapse the list">«</button></div><div id="vlist"></div></div>
     <div id="vmain"><div id="vbox">
       <div class="ph">
         <span class="pn" id="vname">No video</span><span class="mut" id="vmeta"></span>
-        <button id="vFlag" class="flag" title="Flag (X)">⚑</button>
+        <button type="button" aria-label="Flag this video" id="vFlag" class="flag" title="Flag (X)">⚑</button>
         <span class="stars" id="vStars" title="Rate (1–5, 0 clears)"><i data-r="1">★</i><i data-r="2">★</i><i data-r="3">★</i><i data-r="4">★</i><i data-r="5">★</i></span>
-        <button id="vSeen" title="Mark watched / not watched (W)">✓ Watched</button>
-        <button id="vDel" class="danger" title="Move this video to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button>
+        <button type="button" id="vSeen" title="Mark watched / not watched (W)">✓ Watched</button>
+        <button type="button" aria-label="Move this video to the trash" id="vDel" class="danger" title="Move this video to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button>
       </div>
       <div id="vpair">
       <div id="vstage">
@@ -396,20 +396,20 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
       </div>
       </div>
       <div id="vctl">
-        <div id="vseekw"><input type="range" id="vseek" min="0" max="1" step="any" value="0"><div id="vticks"></div><div id="vtip" hidden><canvas width="160" height="90"></canvas><span></span></div></div>
+        <div id="vseekw"><input type="range" id="vseek" min="0" max="1" step="any" value="0" aria-label="Seek video"><div id="vticks"></div><div id="vtip" hidden><canvas width="160" height="90"></canvas><span></span></div></div>
         <div class="vrow">
-          <button id="vPrev" title="Previous video (P or ↑)">⏮ Prev</button>
-          <button id="vBack" title="Back 5 s (←; Shift+← 30 s; J 10 s)">−5s</button>
-          <button id="vFb" title="Previous frame (,)">◀|</button>
-          <button id="vPlay" class="pri" title="Play / pause (Space or K, or click the video)" style="min-width:42px">▶</button>
-          <button id="vFf" title="Next frame (.)">|▶</button>
-          <button id="vFwd" title="Forward 5 s (→; Shift+→ 30 s; L 10 s)">+5s</button>
-          <button id="vNext" title="Next video (N or ↓)">Next ⏭</button>
+          <button type="button" id="vPrev" title="Previous video (P or ↑)">⏮ Prev</button>
+          <button type="button" id="vBack" title="Back 5 s (←; Shift+← 30 s; J 10 s)">−5s</button>
+          <button type="button" aria-label="Previous frame" id="vFb" title="Previous frame (,)">◀|</button>
+          <button type="button" aria-label="Play or pause" id="vPlay" class="pri" title="Play / pause (Space or K, or click the video)" style="min-width:42px">▶</button>
+          <button type="button" aria-label="Next frame" id="vFf" title="Next frame (.)">|▶</button>
+          <button type="button" id="vFwd" title="Forward 5 s (→; Shift+→ 30 s; L 10 s)">+5s</button>
+          <button type="button" id="vNext" title="Next video (N or ↓)">Next ⏭</button>
           <span id="vtime"></span>
           <span class="sp"></span>
-          <button id="vMute" title="Mute (M)">🔊</button>
-          <button id="vFullB" title="Fullscreen (F or double-click the video)">⛶</button>
-          <button id="vGrab" class="pri" title="Save the current frame at full resolution (S)">📷 Grab</button>
+          <button type="button" aria-label="Mute or unmute" id="vMute" title="Mute (M)">🔊</button>
+          <button type="button" aria-label="Fullscreen" id="vFullB" title="Fullscreen (F or double-click the video)">⛶</button>
+          <button type="button" id="vGrab" class="pri" title="Save the current frame at full resolution (S)">📷 Grab</button>
         </div>
       </div>
     </div></div>
@@ -421,49 +421,49 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <label>Save to <select id="vDest">
     <option value="frames">frames/ next to the video</option><option value="per">frames/&lt;video name&gt;/ next to the video</option>
     <option value="pick">A folder I choose</option><option value="dl">Downloads (the browser may ask each time)</option></select></label>
-  <label id="vPickRow">Folder <span><span id="vPickName" class="mut">none chosen</span> <button id="vPickB">Choose…</button></span></label>
-  <label>Shortcut <span style="display:flex;align-items:center;gap:6px"><button id="vKeyRec" title="Click, then press the key you want for grabbing">S</button><span class="mut" style="font-size:11px">or Enter · right-click · hold for a burst</span></span></label>
+  <label id="vPickRow">Folder <span><span id="vPickName" class="mut">none chosen</span> <button type="button" id="vPickB">Choose…</button></span></label>
+  <label>Shortcut <span style="display:flex;align-items:center;gap:6px"><button type="button" aria-label="Grab shortcut key" id="vKeyRec" title="Click, then press the key you want for grabbing">S</button><span class="mut" style="font-size:11px">or Enter · right-click · hold for a burst</span></span></label>
   <label>Format <select id="vFmt"><option value="png">PNG (lossless)</option><option value="jpg">JPEG (smaller)</option></select></label>
   <label>File name <input type="text" id="vPat" spellcheck="false"></label>
-  <div id="vTok" class="mut" style="font-size:11px">Insert: <button data-k="{video}" title="Video file name without extension">{video}</button><button data-k="{time}" title="Position in the video, HH-MM-SS.mmm">{time}</button><button data-k="{frame}" title="Frame number, 6 digits">{frame}</button><button data-k="{ms}" title="Position in milliseconds, 8 digits">{ms}</button><button data-k="{folder}" title="Name of the folder the video is in">{folder}</button><button data-k="{n}" title="Running count of grabs from this video, 3 digits">{n}</button></div>
+  <div id="vTok" class="mut" style="font-size:11px">Insert: <button type="button" data-k="{video}" title="Video file name without extension">{video}</button><button type="button" data-k="{time}" title="Position in the video, HH-MM-SS.mmm">{time}</button><button type="button" data-k="{frame}" title="Frame number, 6 digits">{frame}</button><button type="button" data-k="{ms}" title="Position in milliseconds, 8 digits">{ms}</button><button type="button" data-k="{folder}" title="Name of the folder the video is in">{folder}</button><button type="button" data-k="{n}" title="Running count of grabs from this video, 3 digits">{n}</button></div>
   <div id="vPatPrev"></div>
-  <div style="display:flex;gap:6px;justify-content:space-between;align-items:center"><span class="mut" style="font-size:11px">Existing names get -2, -3… instead of being overwritten.</span><button id="vPatReset">Default</button></div>
+  <div style="display:flex;gap:6px;justify-content:space-between;align-items:center"><span class="mut" style="font-size:11px">Existing names get -2, -3… instead of being overwritten.</span><button type="button" id="vPatReset">Default</button></div>
 </div>
 <div class="pop menu" id="popLMore" hidden>
-  <button id="bAll">Select all<kbd>Ctrl+A</kbd></button>
-  <button id="bRen" disabled>Rename in viewer…</button>
-  <button id="bSave" disabled title="Download selected with their current names">Download selected</button>
-  <button id="bLExt" title="Save frames from the selected videos at an interval or on scene changes">⏬ Extract frames from selected videos…</button>
+  <button type="button" id="bAll">Select all<kbd>Ctrl+A</kbd></button>
+  <button type="button" id="bRen" disabled>Rename in viewer…</button>
+  <button type="button" id="bSave" disabled title="Download selected with their current names">Download selected</button>
+  <button type="button" id="bLExt" title="Save frames from the selected videos at an interval or on scene changes">⏬ Extract frames from selected videos…</button>
   <hr>
-  <button id="bRem" disabled title="Take the selected files out of view (files on disk untouched)">Remove from view<kbd>Delete</kbd></button>
-  <button id="bTrash" class="danger" title="Permanently delete what is in the trash of the opened folders">Empty trash…</button>
+  <button type="button" id="bRem" disabled title="Take the selected files out of view (files on disk untouched)">Remove from view<kbd>Delete</kbd></button>
+  <button type="button" id="bTrash" class="danger" title="Permanently delete what is in the trash of the opened folders">Empty trash…</button>
 </div>
 <div class="pop menu" id="popVMore" hidden>
   <label class="ck" title="Start the next video when one ends (unplayable files are skipped)"><input type="checkbox" id="vAuto"> Auto-next</label>
   <label class="ck" title="Continue each video where you stopped last time"><input type="checkbox" id="vResume"> Resume where I stopped</label>
   <hr>
-  <button id="vTrash" class="danger">Empty trash…</button>
+  <button type="button" id="vTrash" class="danger">Empty trash…</button>
 </div>
 <div class="pop menu" id="popView" hidden>
-  <button id="bCross" title="Crosshair and pixel values">Crosshair<kbd>H</kbd></button>
-  <button id="bPx" title="Sharp pixels when zoomed in">Pixelated</button>
+  <button type="button" id="bCross" title="Crosshair and pixel values">Crosshair<kbd>H</kbd></button>
+  <button type="button" id="bPx" title="Sharp pixels when zoomed in">Pixelated</button>
   <hr>
-  <button id="bAdj">Adjust…</button>
-  <button id="bExp">Export…</button>
+  <button type="button" id="bAdj">Adjust…</button>
+  <button type="button" id="bExp">Export…</button>
 </div>
 <div class="pop" id="popAdj" hidden>
   <label>Brightness <input type="range" data-f="0" min="0" max="300" value="100"></label>
   <label>Contrast <input type="range" data-f="1" min="0" max="300" value="100"></label>
   <label>Saturation <input type="range" data-f="2" min="0" max="300" value="100"></label>
   <label>Invert <input type="range" data-f="3" min="0" max="100" value="0"></label>
-  <button id="bAdjR">Reset</button>
+  <button type="button" id="bAdjR">Reset</button>
 </div>
 <div class="pop" id="popExp" hidden>
-  <button data-x="pane">Active image + annotations (PNG, full size)</button>
-  <button data-x="view">Compare view as shown (PNG)</button>
-  <button data-x="json">Annotations, flags, ratings (JSON)</button>
+  <button type="button" data-x="pane">Active image + annotations (PNG, full size)</button>
+  <button type="button" data-x="view">Compare view as shown (PNG)</button>
+  <button type="button" data-x="json">Annotations, flags, ratings (JSON)</button>
   <label class="fb">Import JSON…<input type="file" id="fj" accept=".json,application/json"></label>
-  <button data-x="csv">Flags and ratings list (CSV)</button>
+  <button type="button" data-x="csv">Flags and ratings list (CSV)</button>
 </div>
 
 <dialog id="dRen">
@@ -473,7 +473,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <p class="mut" id="rHint">Tokens: {n} number · {n:03} padded · {name} original name</p>
   <label id="rStartL">Start at <input type="number" id="rStart" value="1" min="0" style="width:80px"></label>
   <p id="rPrev" style="font-family:ui-monospace,Consolas,monospace;font-size:12px"></p>
-  <div class="acts"><button id="rCancel">Cancel</button><button id="rOk" class="on">Rename</button></div>
+  <div class="acts"><button type="button" id="rCancel">Cancel</button><button type="button" id="rOk" class="on">Rename</button></div>
 </dialog>
 
 <dialog id="dDel">
@@ -481,25 +481,25 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <p id="delMsg" style="margin-top:0"></p>
   <div id="delList"></div>
   <p class="mut" id="delNote"></p>
-  <div class="acts"><button id="delCancel">Cancel</button><button id="delOk" class="kill">Delete files</button></div>
+  <div class="acts"><button type="button" id="delCancel">Cancel</button><button type="button" id="delOk" class="kill">Delete files</button></div>
 </dialog>
 
 <dialog id="dXfer">
   <h3 id="xTitle">Copy files</h3>
   <p class="mut" id="xWhat" style="margin-top:0"></p>
   <div id="xRecent"></div>
-  <div class="xrow"><button id="xPick" class="pri">Choose a folder…</button></div>
-  <div class="xrow" id="xNewRow"><span>New folder in <b id="xBase"></b></span><input type="text" id="xNew" placeholder="e.g. good" spellcheck="false"><button id="xNewGo">Create and use</button></div>
+  <div class="xrow"><button type="button" id="xPick" class="pri">Choose a folder…</button></div>
+  <div class="xrow" id="xNewRow"><span>New folder in <b id="xBase"></b></span><input type="text" id="xNew" placeholder="e.g. good" spellcheck="false"><button type="button" id="xNewGo">Create and use</button></div>
   <label class="ck">If the name already exists there <select id="xConf"><option value="keep">keep both (adds -2)</option><option value="skip">skip that file</option><option value="replace">replace it</option></select></label>
   <div id="xProg" hidden><div class="mut" id="xProgT"></div><progress id="xBar" max="1" value="0" style="width:100%"></progress></div>
-  <div class="acts"><button id="xCancel">Cancel</button></div>
+  <div class="acts"><button type="button" id="xCancel">Cancel</button></div>
 </dialog>
 
 <dialog id="dSortK">
   <h3>Sort keys</h3>
   <p class="mut" style="margin-top:0">Each number key moves the current file into a folder. Leave a name empty to turn that key off. A name like <b>good</b> makes a subfolder next to each file (e.g. day1/good); <b>Choose…</b> uses one fixed folder for everything.</p>
   <div id="skRows"></div>
-  <div class="acts"><button id="skCancel">Cancel</button><button id="skDone" class="pri">Start sorting</button></div>
+  <div class="acts"><button type="button" id="skCancel">Cancel</button><button type="button" id="skDone" class="pri">Start sorting</button></div>
 </dialog>
 
 <dialog id="dExt">
@@ -513,7 +513,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   </div>
   <p class="mut" id="exEst"></p>
   <div id="exProg" hidden><div class="mut" id="exProgT"></div><progress id="exBar" max="1" value="0" style="width:100%"></progress></div>
-  <div class="acts"><button id="exCancel">Cancel</button><button id="exGo" class="pri">Extract</button></div>
+  <div class="acts"><button type="button" id="exCancel">Cancel</button><button type="button" id="exGo" class="pri">Extract</button></div>
 </dialog>
 
 <dialog id="dSaveA">
@@ -523,15 +523,15 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <b>Save as a new file</b>
     <p class="mut" id="saWhere" style="margin:4px 0 8px"></p>
     <input type="text" id="saName" spellcheck="false" style="width:100%;box-sizing:border-box;margin-bottom:8px">
-    <button id="saNew" class="pri">Save new file</button>
+    <button type="button" id="saNew" class="pri">Save new file</button>
   </div>
   <div style="border:1px solid var(--line);border-radius:8px;padding:10px">
     <b>Overwrite the original</b>
     <p class="mut" id="saOvNote" style="margin:4px 0 8px"></p>
     <label class="ck" id="saOvL" style="display:block;margin-bottom:8px"><input type="checkbox" id="saOvOk"> I understand the original image will be replaced permanently</label>
-    <button id="saOv" class="kill" disabled>Overwrite original</button>
+    <button type="button" id="saOv" class="kill" disabled>Overwrite original</button>
   </div>
-  <div class="acts"><button id="saCancel">Cancel</button></div>
+  <div class="acts"><button type="button" id="saCancel">Cancel</button></div>
 </dialog>
 
 <dialog id="dHelp">
@@ -578,7 +578,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <tr><td>Hover the timeline</td><td>Thumbnail of that moment</td></tr>
   </table>
   <p class="mut">Thumbnails, flags, ratings and annotations are remembered in this browser, so reopening the same folder is fast and restores your marks. In Chrome and Edge, opened folders are remembered too and reopen on your next visit.</p>
-  <div class="acts"><button id="bWipe" class="danger">Clear saved thumbnails</button><button id="hClose" class="on">Close</button></div>
+  <div class="acts"><button type="button" id="bWipe" class="danger">Clear saved thumbnails</button><button type="button" id="hClose" class="on">Close</button></div>
 </dialog>
 <div id="toasts"></div>
 
@@ -1030,7 +1030,7 @@ const logical=()=>panes.slice(0,S.n);
 const vis=()=>panes.filter(P=>!P.el.hidden);
 function mkPane(i){
   const el=document.createElement('div');el.className='pane';
-  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button data-a="next" title="Next">▶</button><button data-a="flag" class="flag" title="Flag (P)">⚑</button><button data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><img class="ia" alt="" draggable="false"><img class="ib" alt="" draggable="false" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty">Click an image in the list,<br>or drop images here</div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
+  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><img class="ia" alt="" draggable="false"><img class="ib" alt="" draggable="false" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty">Click an image in the list,<br>or drop images here</div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
   const P={i,el,id:null,dir:null,url:null,w:0,h:0,g:null,view:{z:1,cx:.5,cy:.5},vp:$('.vp',el),stage:$('.stage',el),ia:$('.ia',el),ib:$('.ib',el),dcv:$('.dcv',el),ov:$('.ov',el),
     swl:$('.swl',el),cx:$('.cx',el),cy:$('.cy',el),empty:$('.empty',el),pn:$('.pn',el),tag:$('.tag',el),im:$('.im',el),rd:$('.rd',el),flagB:$('.flag',el),stars:$('.stars',el)};
   panes.push(P);const vp=P.vp;
@@ -1691,7 +1691,7 @@ function popup(btn,pop){const open=pop.hidden;$$('.pop').forEach(p=>p.hidden=tru
 function init(){
   const host=$('#panes');for(let i=0;i<9;i++)host.append(mkPane(i));panes[0].el.classList.add('act');
   $('#npanes').innerHTML=[1,2,3,4,5,6,7,8,9].map(n=>`<option value="${n}">${n} pane${n>1?'s':''}</option>`).join('');$('#npanes').value=2;
-  $('#swatches').innerHTML=INK.map((c,i)=>`<button class="sw${i?'':' on'}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join(' ');
+  $('#swatches').innerHTML=INK.map((c,i)=>`<button type="button" aria-label="Drawing colour" class="sw${i?'':' on'}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join(' ');
   new ResizeObserver(requestPlace).observe(host);
   $('#tLib').onclick=()=>setMode('lib');$('#tCmp').onclick=()=>setMode('cmp');$('#tVid').onclick=()=>setMode('vid');initVideo();
   $('#fo').onchange=$('#fi').onchange=e=>{if(e.target.id==='fo'){S.pickedFolder=true;if(!S.foAdd)closeAll(null);syncUI()}addFiles([...e.target.files]);e.target.value=''};
