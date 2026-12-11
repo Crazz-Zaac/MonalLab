@@ -87,11 +87,18 @@ def test_pdf_repair_endpoint_caches_rewrite(tmp_path):
     client = TestClient(create_app(proj))
     assert client.get("/api/papers/demo2020/pdf").status_code == 200
 
+    # No repaired copy yet, so the meta endpoint doesn't ask the client to use one.
+    assert client.get("/api/papers/demo2020").json()["pdf_repaired"] is False
+
     r = client.get("/api/papers/demo2020/pdf", params={"repair": "1"})
     assert r.status_code == 200
     assert r.content[:5] == b"%PDF-"
     cached = proj.root / ".monal" / "pdfcache" / "demo2020.pdf"
     assert cached.exists()  # repaired copy lives in the rebuildable cache
+
+    # Now that a fresh repaired copy exists, meta reports it so the next open
+    # loads it directly (one fetch) instead of failing on the original first.
+    assert client.get("/api/papers/demo2020").json()["pdf_repaired"] is True
 
 
 def test_unknown_paper_and_empty_highlight(tmp_path):

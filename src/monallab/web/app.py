@@ -79,6 +79,22 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
     }
 
 
+def _repaired_cache_path(project: Project, paper_id: str) -> Path:
+    """Where the PDF.js-friendly rewrite of ``paper_id`` lives (may not exist)."""
+    return project.root / config.INDEX_DIR / "pdfcache" / f"{paper_id}.pdf"
+
+
+def _has_fresh_repair(project: Project, paper_id: str, src: Path) -> bool:
+    """True if a repaired copy exists and is at least as new as the source.
+
+    Its presence is how we *remember* that this PDF needed repairing, so the
+    client can request the repaired copy up front instead of downloading the
+    broken original, failing, and downloading again.
+    """
+    cached = _repaired_cache_path(project, paper_id)
+    return cached.exists() and src.exists() and cached.stat().st_mtime >= src.stat().st_mtime
+
+
 def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
     """Return a path to a PDF.js-friendly copy of ``src``.
 
@@ -90,9 +106,8 @@ def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
     """
     from pypdf import PdfReader, PdfWriter
 
-    cache_dir = project.root / config.INDEX_DIR / "pdfcache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cached = cache_dir / f"{paper_id}.pdf"
+    cached = _repaired_cache_path(project, paper_id)
+    cached.parent.mkdir(parents=True, exist_ok=True)
     if cached.exists() and cached.stat().st_mtime >= src.stat().st_mtime:
         return cached
     try:
@@ -136,9 +151,13 @@ def create_app(project: Project | None = None) -> FastAPI:
     @app.get("/api/papers/{paper_id}")
     def get_paper(paper_id: str) -> dict[str, Any]:
         sc, tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
         data = paper.to_dict()
         data["tier"] = tier
-        data["has_pdf"] = sc.with_suffix(".pdf").exists()
+        data["has_pdf"] = pdf.exists()
+        # Tells the client to load the repaired copy up front (one fetch) when we
+        # already know this PDF needed repairing on a previous open.
+        data["pdf_repaired"] = _has_fresh_repair(proj, paper_id, pdf)
         return data
 
     @app.get("/api/papers/{paper_id}/pdf")
