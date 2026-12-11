@@ -28,10 +28,13 @@ button.kill{background:var(--warn);border-color:var(--warn);color:#fff}
 #recent{margin-top:14px}#recent button{margin:0 4px 4px 0}
 input[type=range]{accent-color:var(--acc);width:110px;vertical-align:middle}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--bd);flex:none}
-.bar h1{font-size:15px;margin:0 6px 0 0;letter-spacing:-.01em}
-.bar h1 b{color:var(--acc)}
-.navback{color:var(--mut);text-decoration:none;font-size:12px;padding:0 4px}
-.navback:hover{color:var(--acc)}
+.brand{display:flex;align-items:center;gap:7px;text-decoration:none;color:var(--tx);font-size:15px;font-weight:700;letter-spacing:-.01em;margin-right:4px}
+.brand-logo{height:20px;width:auto;display:block}
+.apptabs{display:flex;border:1px solid var(--bd);border-radius:7px;overflow:hidden}
+.apptab{font-size:12px;padding:5px 12px;color:var(--mut);text-decoration:none;background:var(--panel2);border-right:1px solid var(--bd)}
+.apptab:last-child{border-right:0}
+.apptab:hover{color:var(--acc)}
+.apptab.on{background:var(--acc);color:#fff}
 .sp{flex:1}
 .sep{width:1px;height:20px;background:var(--bd);margin:0 2px}
 .mut{color:var(--mut)}
@@ -237,8 +240,8 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </head>
 <body>
 <div class="bar" id="top">
-  <a class="navback" href="../" title="Back to the MonalLab reading UI">&larr; Reader</a>
-  <h1 title="MonalLab Vision: compare images, review videos, grab frames">MonalLab <b>Vision</b></h1>
+  <a class="brand" href="../" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""><span>MonalLab</span></a>
+  <nav class="apptabs" aria-label="Tools"><a class="apptab" href="../" title="Read papers and highlight">Reader</a><a class="apptab on" href="./" aria-current="page" title="Compare images, review videos, grab frames">Vision</a></nav>
   <div class="tabs"><button id="tLib" class="on" title="Library (G)">Library</button><button id="tCmp" title="Compare (C)">Compare</button><button id="tVid" title="Videos">Videos</button></div>
   <button id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
   <button id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>

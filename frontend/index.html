@@ -11,9 +11,14 @@
 </head>
 <body>
   <header>
-    <h1 class="brand">MonalLab</h1>
-    <span class="tag">local reading + highlights</span>
-    <a class="navlink" href="vision/" title="Compare images, review videos, grab frames">Vision &rarr;</a>
+    <a class="brand" href="./" aria-label="MonalLab home">
+      <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
+      <span>MonalLab</span>
+    </a>
+    <nav class="apptabs" aria-label="Tools">
+      <a class="apptab on" href="./" aria-current="page" title="Read papers and highlight">Reader</a>
+      <a class="apptab" href="vision/" title="Compare images, review videos, grab frames">Vision</a>
+    </nav>
     <span class="spacer"></span>
     <button id="reindex" title="Rebuild the semantic index from sidecars">Reindex</button>
     <span id="status" class="status"></span>
