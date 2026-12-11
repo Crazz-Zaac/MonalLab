@@ -137,6 +137,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .pop.menu{padding:5px;gap:1px;min-width:230px}
 .pop.menu button{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;border:0;background:none;padding:0 10px;height:30px;border-radius:6px}
 .pop.menu button:hover:not(:disabled){background:var(--panel2)}
+.pop.menu button.on{color:var(--acc);font-weight:600}
 .pop.menu kbd{font:11px ui-monospace,Consolas,monospace;color:var(--mut)}
 .pop.menu label{justify-content:flex-start;padding:5px 10px}
 .pop.menu hr{border:0;border-top:1px solid var(--bd);margin:4px 2px}
@@ -314,14 +315,11 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <button id="bFit" title="Fit (F)">Fit</button>
     <button id="bOne" title="Actual pixels (Z)">1:1</button>
     <span id="zl" class="mut" style="min-width:44px;text-align:right"></span>
-    <button id="bCross" title="Crosshair and pixel values (H)">Crosshair</button>
-    <button id="bPx" title="Sharp pixels when zoomed in">Pixelated</button>
-    <button id="bAdj">Adjust</button>
+    <button id="bView" class="more" title="Crosshair, pixels, adjust, export">View ▾</button>
     <span class="sp"></span>
-    <button id="bExp">Export</button>
     <button id="bFull" title="Fullscreen (Shift+F)">Fullscreen</button>
   </div>
-  <div class="bar" id="tools">
+  <div class="bar" id="tools" hidden>
     <span class="mut">Annotate</span>
     <button data-t="pan" class="on" title="Pan (V)">Pan</button>
     <button data-t="rect" title="Box (R)">Box</button>
@@ -445,6 +443,13 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <label class="ck" title="Continue each video where you stopped last time"><input type="checkbox" id="vResume"> Resume where I stopped</label>
   <hr>
   <button id="vTrash" class="danger">Empty trash…</button>
+</div>
+<div class="pop menu" id="popView" hidden>
+  <button id="bCross" title="Crosshair and pixel values">Crosshair<kbd>H</kbd></button>
+  <button id="bPx" title="Sharp pixels when zoomed in">Pixelated</button>
+  <hr>
+  <button id="bAdj">Adjust…</button>
+  <button id="bExp">Export…</button>
 </div>
 <div class="pop" id="popAdj" hidden>
   <label>Brightness <input type="range" data-f="0" min="0" max="300" value="100"></label>
@@ -1071,14 +1076,17 @@ function setActive(i){if(S.active===i)return;S.active=i;panes.forEach(P=>P.el.cl
 function setPane(P,id){
   if(P.url){URL.revokeObjectURL(P.url);P.url=null}
   const o=id==null?null:S.byId.get(id);P.id=o?o.id:null;P.w=P.h=0;P.g=null;
-  if(!o){P.ia.removeAttribute('src');P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='Click an image in the list,<br>or drop images here';drawOv(P);hdr(P);syncRows();if(S.cmp!=='grid')applyMode();return}
+  if(!o){P.ia.removeAttribute('src');P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='Click an image in the list,<br>or drop images here';drawOv(P);hdr(P);syncRows();updateTools();if(S.cmp!=='grid')applyMode();return}
   P.dir=o.dir;const url=P.url=URL.createObjectURL(o.file),im=P.ia;
   im.onload=()=>{if(P.url!==url)return;P.w=o.w=im.naturalWidth||300;P.h=o.h=im.naturalHeight||300;
     P.stage.style.width=P.w+'px';P.stage.style.height=P.h+'px';P.stage.hidden=false;P.empty.hidden=true;
     if(!S.sync)P.view={z:1,cx:.5,cy:.5};hdr(P);if(S.cmp!=='grid'&&P.i<2)applyMode();else place(P)};
   im.onerror=()=>{if(P.url!==url)return;P.stage.hidden=true;P.empty.hidden=false;P.empty.textContent='This browser cannot display '+o.name};
-  im.src=url;hdr(P);syncRows()}
+  im.src=url;hdr(P);syncRows();updateTools()}
 function syncRows(){sideV.each(markRow)}
+/* The Annotate toolbar is only useful with an image open, so keep it hidden
+   until a pane has one. */
+function updateTools(){$('#tools').hidden=!panes.some(P=>P.id!=null)}
 function hdr(P){const o=S.byId.get(P.id),ovl=S.cmp!=='grid'&&P.i===0,B=S.byId.get(panes[1].id);
   P.pn.textContent=o?(ovl&&B?label(o)+'  ⇄  '+label(B):label(o)):'Empty';P.pn.title=o?o.path:'';
   P.flagB.classList.toggle('on',!!(o&&o.flag));[...P.stars.children].forEach((s,k)=>s.classList.toggle('on',!!o&&k<o.rating));
@@ -1676,7 +1684,7 @@ function setMode(m){if(S.mode==='vid'&&m!=='vid')vv().pause();document.body.clas
   S.mode=m;$('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
   $('#tLib').classList.toggle('on',m==='lib');$('#tCmp').classList.toggle('on',m==='cmp');$('#tVid').classList.toggle('on',m==='vid');
   if(m==='vid'){if(!V.cur&&V.view.length)openVid(V.view.find(o=>!o.bad)||V.view[0],false);else revealCur();return}
-  if(m==='cmp'){if(logical().every(P=>P.id==null)&&S.view.length)logical().forEach((P,i)=>S.view[i]&&setPane(P,S.view[i].id));applyMode()}}
+  if(m==='cmp'){if(logical().every(P=>P.id==null)&&S.view.length)logical().forEach((P,i)=>S.view[i]&&setPane(P,S.view[i].id));applyMode();updateTools()}}
 function setTheme(t){document.documentElement.dataset.theme=t;$('#bTheme').textContent='◐';$('#bTheme').title=t==='dark'?'Switch to the light theme':'Switch to the dark theme';try{localStorage.setItem('lc-theme',t)}catch(e){}}
 function popup(btn,pop){const open=pop.hidden;$$('.pop').forEach(p=>p.hidden=true);if(!open)return;pop.hidden=false;const r=btn.getBoundingClientRect();
   pop.style.top=r.bottom+4+'px';pop.style.left=Math.max(6,Math.min(r.left,innerWidth-pop.offsetWidth-6))+'px'}
@@ -1775,7 +1783,9 @@ function init(){
   $('#bFit').onclick=fit;$('#bOne').onclick=oneToOne;
   const cross=()=>{S.cross=!S.cross;$('#bCross').classList.toggle('on',S.cross);drawHover()};$('#bCross').onclick=cross;
   $('#bPx').onclick=e=>{S.px=!S.px;e.target.classList.toggle('on',S.px);$('#panes').classList.toggle('px',S.px)};
-  $('#bAdj').onclick=e=>popup(e.target,$('#popAdj'));$('#bExp').onclick=e=>popup(e.target,$('#popExp'));
+  $('#bView').onclick=e=>popup(e.currentTarget,$('#popView'));
+  // Anchor to the View button, not the menu item (which is hidden as the menu closes).
+  $('#bAdj').onclick=()=>popup($('#bView'),$('#popAdj'));$('#bExp').onclick=()=>popup($('#bView'),$('#popExp'));
   $$('#popAdj input').forEach(r=>r.oninput=()=>{S.adj[+r.dataset.f]=+r.value;applyMode()});
   $('#bAdjR').onclick=()=>{S.adj=[100,100,100,0];$$('#popAdj input').forEach(r=>r.value=S.adj[+r.dataset.f]);applyMode()};
   $('#popExp').addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.x;if(!k)return;$('#popExp').hidden=true;({pane:exportPane,view:exportView,json:exportJSON,csv:exportCSV})[k]()});
