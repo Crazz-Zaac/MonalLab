@@ -122,6 +122,22 @@ Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
 a matching highlight. PDF.js is **vendored locally** (not a CDN), so rendering
 works fully offline.
 
+## Vision tool (optional)
+
+The same server also hosts **MonalLab Vision** at
+`http://127.0.0.1:8787/vision/`: a browser-only tool for reviewing computer
+vision outputs. It compares images side by side, reviews videos and extracts
+frames, and saves annotated images. It reads folders straight from disk through
+the browser's File System Access API (Chromium-based browsers; others fall back
+to a folder upload). Nothing is uploaded to the server: the page is static and
+makes no network calls.
+
+```bash
+monal serve --open --vision   # opens /vision/ directly
+```
+
+Each UI has a link in its header to the other.
+
 ## What to look for (the actual experiment)
 
 Spend a week reading in this, then ask yourself:
@@ -163,13 +179,17 @@ src/monallab/
     embeddings.py      # local Ollama embeddings (stdlib only)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
-  web/                 # Phase-1 local reading + highlighter UI (FastAPI)
-    app.py             #   thin HTTP layer over the package (no new logic)
-    static/            #   PDF.js frontend (served at /)
+  web/                 # Phase-1 reading + highlighter backend (FastAPI)
+    app.py             #   thin HTTP layer over the package; serves ../../frontend
   data/seed/           # bundled sample papers for `monal seed`
   cli.py               # the `monal` command
+frontend/              # web UI, served by `monal serve` (not bundled in the wheel)
+  index.html  app.js  style.css
+  assets/              #   MonalLab logos
+  vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
+  vision/index.html    #   MonalLab Vision: self-contained image/video review (/vision/)
 tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid
-  test_web.py          # web API: list/get papers, add/delete highlights
+  test_web.py          # web API: list/get papers, add/delete highlights; static pages
 ```

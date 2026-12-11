@@ -108,3 +108,16 @@ def test_unknown_paper_and_empty_highlight(tmp_path):
     assert client.get("/api/papers/nope/pdf").status_code == 404
     assert client.post("/api/papers/demo2020/highlights", json={"text": "  "}).status_code == 400
     assert client.delete("/api/papers/demo2020/highlights/h_9999").status_code == 404
+
+
+def test_vision_page_served(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    r = client.get("/vision/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "MonalLab <b>Vision</b>" in r.text
+
+    # The reader links to it, and it links back.
+    assert 'href="vision/"' in client.get("/").text
+    assert 'href="../"' in r.text
