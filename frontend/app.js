@@ -494,6 +494,17 @@ async function makeHighlight(color) {
 
 // ---- Highlights panel ------------------------------------------------------
 
+// Clean PDF line-break artifacts for display. New highlights are already
+// cleaned server-side; this also tidies ones saved before that (and is
+// idempotent). Real hyphens are kept — only hyphen-before-newline is joined.
+function cleanHighlightText(s) {
+  return (s || "")
+    .replace(/-[ \t]*\n[ \t]*/g, "")   // "bench-\nmark" -> "benchmark"
+    .replace(/[ \t]*\n[ \t]*/g, " ")    // other newlines -> single space
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 function renderHighlights() {
   const box = $("#highlights");
   box.innerHTML = "";
@@ -506,7 +517,8 @@ function renderHighlights() {
   for (const h of hls) {
     const card = el("div", "hl");
     if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
-    card.append(el("div", "htext", h.text || h.note));
+    const htext = el("div", "htext clamped", cleanHighlightText(h.text || h.note));
+    card.append(htext);
     const meta = el("div", "hmeta");
     meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
     if (h.tags && h.tags.length) meta.append(el("span", null, h.tags.join(", ")));
@@ -516,7 +528,20 @@ function renderHighlights() {
     card.append(meta);
     if (h.page) card.addEventListener("click", () => gotoPage(h.page));
     box.appendChild(card);
+    addMoreToggle(card, htext); // after insertion so overflow can be measured
   }
+}
+
+// Show a "more"/"less" toggle only when the (clamped) text actually overflows.
+function addMoreToggle(card, htext) {
+  if (htext.scrollHeight - htext.clientHeight <= 2) return; // fits in the clamp
+  const toggle = el("button", "more", "more");
+  toggle.addEventListener("click", (ev) => {
+    ev.stopPropagation(); // don't trigger the card's jump-to-page
+    const clamped = htext.classList.toggle("clamped");
+    toggle.textContent = clamped ? "more" : "less";
+  });
+  card.insertBefore(toggle, card.querySelector(".hmeta"));
 }
 
 async function deleteHighlight(hid) {

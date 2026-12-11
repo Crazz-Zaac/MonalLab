@@ -126,6 +126,15 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
   border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px;
 }
 .hl .htext { font-size: 13px; }
+/* Clamp long highlights to ~4 lines; the "more" button removes the clamp. */
+.hl .htext.clamped {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.hl .more {
+  margin-top: 4px; padding: 0 6px; font-size: 11px;
+  background: none; border: none; color: var(--accent); cursor: pointer;
+}
 .hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
 .hl .del { margin-left: auto; color: #f0a0a0; border-color: #553; padding: 1px 7px; }
 
