@@ -123,6 +123,23 @@ def test_vision_page_served(tmp_path):
     assert 'href="../"' in r.text
 
 
+def test_highlight_text_is_dehyphenated(tmp_path):
+    proj = _project_with_paper(tmp_path)
+    client = TestClient(create_app(proj))
+
+    r = client.post(
+        "/api/papers/demo2020/highlights",
+        json={"text": "we present a bench-\nmark on medium-scale\ndata with self-attention"},
+    )
+    assert r.status_code == 200
+
+    from monallab.schemas import load_sidecar
+
+    h = load_sidecar(proj.open_access / "demo2020.json").highlights[-1]
+    # hyphen-at-linebreak joined; other newline -> space; real hyphens kept.
+    assert h.text == "we present a benchmark on medium-scale data with self-attention"
+
+
 def test_cache_headers(tmp_path):
     client = TestClient(create_app(_project_with_paper(tmp_path)))
 

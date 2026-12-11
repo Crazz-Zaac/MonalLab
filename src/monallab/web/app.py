@@ -14,6 +14,7 @@ Design notes:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,21 @@ from starlette.middleware.gzip import GZipMiddleware
 from .. import config
 from ..core.project import Project
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
+
+
+def dehyphenate(text: str) -> str:
+    """Clean PDF line-break artifacts out of selected text.
+
+    A selection copied from a PDF carries the layout's line breaks: words split
+    across lines ("bench-\\nmark") and mid-sentence newlines. Join hyphenated
+    splits and fold the remaining newlines to spaces so the stored text — and
+    its embedding — read naturally. Real hyphens ("self-attention") are kept:
+    only a hyphen immediately before a line break is removed.
+    """
+    text = re.sub(r"-[ \t]*\n[ \t]*", "", text)   # "bench-\nmark" -> "benchmark"
+    text = re.sub(r"[ \t]*\n[ \t]*", " ", text)    # other newlines -> single space
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text.strip()
 
 
 def _frontend_dir() -> Path:
@@ -208,7 +224,7 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         h = Highlight(
             id=paper.next_highlight_id(),
-            text=body.text,
+            text=dehyphenate(body.text),
             page=body.page,
             note=body.note,
             color=body.color,
