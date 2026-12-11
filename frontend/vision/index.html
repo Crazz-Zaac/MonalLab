@@ -86,7 +86,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 #welcome h2{margin:0 0 8px;font-size:18px}
 #welcome p{color:var(--mut);margin:0 0 16px}
 /* compare */
-.body{flex:1;min-height:0;display:flex}
+.vbody{flex:1;min-height:0;display:flex}
 #side{width:220px;flex:none;border-right:1px solid var(--bd);background:var(--panel);display:flex;flex-direction:column}
 .sh{display:flex;gap:4px;padding:6px}.sh input{flex:1;min-width:0}.sh button{padding:0 8px}
 #slist{flex:1;min-height:0;overflow-y:auto;position:relative}
@@ -280,7 +280,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <button id="bDel" disabled class="danger" title="Move the selected files to the trash (Shift+Delete). Undo with Ctrl+Z; empty the trash from More ▾">Delete</button>
     <button id="bLMore" class="more" title="More actions">More ▾</button>
   </div>
-  <div class="body">
+  <div class="vbody">
   <button class="rail" id="ltRail" hidden title="Show the folder tree"><b>»</b><span>Folders</span></button>
   <div id="ltree"><div class="sh"><span class="ttl">Folders</span><button class="tb" id="ltAll" title="Expand all folders">⊞</button><button class="tb" id="ltNone" title="Collapse all folders">⊟</button><button id="ltHide" title="Collapse the panel">«</button></div><div id="ltlist"></div></div>
   <div id="grid">
@@ -339,7 +339,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <span class="sp"></span>
     <span id="diffStat" class="mut"></span>
   </div>
-  <div class="body">
+  <div class="vbody">
     <button class="rail" id="sideRail" hidden title="Show the image list (L)"><b>»</b><span>Images</span></button>
     <div id="side"><div class="sh"><input type="search" id="q2" placeholder="Search"><button id="bHide" title="Collapse the list (L)">«</button></div><div id="ctsec"><div class="cth" id="ctHead" title="Show or hide the folder tree"><span class="cr" id="ctTog">▾</span><span class="ttl">Folders</span><span class="tc" id="ctCur"></span><button class="tb" id="ctAll" title="Expand all folders">⊞</button><button class="tb" id="ctNone" title="Collapse all folders">⊟</button></div><div id="ctlist"></div></div><div id="slist"></div></div>
     <div id="panes"></div>
@@ -369,7 +369,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <span class="sp"></span>
     <span class="mut" id="vcount"></span>
   </div>
-  <div class="body">
+  <div class="vbody">
     <button class="rail" id="vRail" hidden title="Show the video list"><b>»</b><span>Videos</span></button>
     <div id="vside"><div class="sh"><span class="ttl">Videos</span><button class="tb" id="vtAll" title="Expand all folders">⊞</button><button class="tb" id="vtNone" title="Collapse all folders">⊟</button><button id="vHide" title="Collapse the list">«</button></div><div id="vlist"></div></div>
     <div id="vmain"><div id="vbox">
