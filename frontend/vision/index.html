@@ -126,6 +126,9 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .cx,.cy{position:absolute;pointer-events:none;background:var(--warn);opacity:.75}
 .cx{width:1px;top:0;bottom:0}.cy{height:1px;left:0;right:0}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);padding:16px;pointer-events:none}
+/* Dashed drop-zone card, so the Compare and Videos empty states match the
+   Library welcome card instead of showing bare grey text. */
+.dz{box-sizing:border-box;max-width:min(420px,88%);border:2px dashed var(--bd);border-radius:14px;padding:22px 20px;background:var(--panel);line-height:1.5}
 .info{display:flex;gap:10px;font-size:11px;color:var(--mut);padding:3px 7px;border-top:1px solid var(--bd);flex:none;white-space:nowrap;overflow:hidden}
 .info .im{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .info .rd{font-family:ui-monospace,Consolas,monospace;color:var(--tx)}
@@ -386,13 +389,13 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
         <video id="vv" playsinline preload="auto"></video>
         <div class="vlab" id="vlabA" hidden></div>
         <div id="vflash"></div><div id="vnote"></div>
-        <div class="empty" id="vempty">Open a folder with videos, or drop video files here.<br>This browser plays MP4 (H.264), WebM and AV1; H.265 only if the system has a working HEVC decoder.</div>
+        <div class="empty" id="vempty"><div class="dz">Open a folder with videos, or drop video files here.<br>This browser plays MP4 (H.264), WebM and AV1; H.265 only if the system has a working HEVC decoder.</div></div>
         <div id="vmsg" hidden><div><b>This browser can't play this file.</b><br><span id="vmsgT"></span></div></div>
       </div>
       <div id="vstageB" hidden>
         <video id="vvB" playsinline preload="auto" muted></video>
         <div id="vflashB"></div><div class="vlab" id="vlabB"></div>
-        <div class="empty" id="vemptyB">Click here, then pick a video in the list (or press N / P) to show it in pane B.</div>
+        <div class="empty" id="vemptyB"><div class="dz">Click here, then pick a video in the list (or press N / P) to show it in pane B.</div></div>
       </div>
       </div>
       <div id="vctl">
@@ -1030,7 +1033,7 @@ const logical=()=>panes.slice(0,S.n);
 const vis=()=>panes.filter(P=>!P.el.hidden);
 function mkPane(i){
   const el=document.createElement('div');el.className='pane';
-  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><img class="ia" alt="" draggable="false"><img class="ib" alt="" draggable="false" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty">Click an image in the list,<br>or drop images here</div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
+  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><img class="ia" alt="" draggable="false"><img class="ib" alt="" draggable="false" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty"><div class="dz">Click an image in the list,<br>or drop images here</div></div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
   const P={i,el,id:null,dir:null,url:null,w:0,h:0,g:null,view:{z:1,cx:.5,cy:.5},vp:$('.vp',el),stage:$('.stage',el),ia:$('.ia',el),ib:$('.ib',el),dcv:$('.dcv',el),ov:$('.ov',el),
     swl:$('.swl',el),cx:$('.cx',el),cy:$('.cy',el),empty:$('.empty',el),pn:$('.pn',el),tag:$('.tag',el),im:$('.im',el),rd:$('.rd',el),flagB:$('.flag',el),stars:$('.stars',el)};
   panes.push(P);const vp=P.vp;
@@ -1076,7 +1079,7 @@ function setActive(i){if(S.active===i)return;S.active=i;panes.forEach(P=>P.el.cl
 function setPane(P,id){
   if(P.url){URL.revokeObjectURL(P.url);P.url=null}
   const o=id==null?null:S.byId.get(id);P.id=o?o.id:null;P.w=P.h=0;P.g=null;
-  if(!o){P.ia.removeAttribute('src');P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='Click an image in the list,<br>or drop images here';drawOv(P);hdr(P);syncRows();updateTools();if(S.cmp!=='grid')applyMode();return}
+  if(!o){P.ia.removeAttribute('src');P.stage.hidden=true;P.empty.hidden=false;P.empty.innerHTML='<div class="dz">Click an image in the list,<br>or drop images here</div>';drawOv(P);hdr(P);syncRows();updateTools();if(S.cmp!=='grid')applyMode();return}
   P.dir=o.dir;const url=P.url=URL.createObjectURL(o.file),im=P.ia;
   im.onload=()=>{if(P.url!==url)return;P.w=o.w=im.naturalWidth||300;P.h=o.h=im.naturalHeight||300;
     P.stage.style.width=P.w+'px';P.stage.style.height=P.h+'px';P.stage.hidden=false;P.empty.hidden=true;
