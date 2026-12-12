@@ -31,7 +31,10 @@
       <a class="apptab" href="vision/" title="Compare images, review videos, grab frames">Vision</a>
     </nav>
     <span class="spacer"></span>
-    <button id="theme" title="Switch theme (light / dark / night)" aria-label="Switch theme">☾ Dark</button>
+    <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
+         setTheme() keeps it current. An aria-label that omitted it would break
+         voice control (WCAG 2.5.3). -->
+    <button id="theme" title="Switch theme (light / dark / night)">☾ Dark</button>
     <button id="reindex" title="Rebuild the semantic index from sidecars">Reindex</button>
     <span id="status" class="status"></span>
   </header>
