@@ -38,8 +38,13 @@ _HEADING = re.compile(
 # Entry markers: "[12] ..." or "12. ..." at the start of a line.
 _BRACKET_MARKER = re.compile(r"(?m)^[ \t]*\[(\d{1,3})\][ \t]*")
 _DOTTED_MARKER = re.compile(r"(?m)^[ \t]*(\d{1,3})\.[ \t]+(?=[A-Z\"'(])")
-# A 4-digit year that looks like a publication year.
-_YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
+# A 4-digit publication year, optionally with a disambiguating letter
+# ("2019c"), but not part of an arXiv id ("2002.09405"), DOI or ISSN.
+# The old ``\b2019\b`` missed "2019c." — such an entry never closed and
+# swallowed the next one.
+_YEAR = re.compile(r"(?<![\d.:/-])(19[5-9]\d|20[0-4]\d)([a-z]?)(?![\d]|\.\d)")
+# A bare page number, alone on its line between entries.
+_PAGE_NUMBER_LINE = re.compile(r"^\d{1,4}$")
 
 MIN_ENTRIES = 3  # below this, a split is more likely a false positive than a parse
 MAX_QUERY = 300  # a reference string longer than this adds noise, not signal
@@ -153,8 +158,17 @@ def _lead_surname(raw: str) -> str:
     return words[-1].lower() if words else "ref"
 
 
+def _last_year(raw: str) -> re.Match[str] | None:
+    """The publication year: the *last* year-like token, since venue names
+    ("Proceedings of the 2014 conference …") and arXiv ids come before it."""
+    last = None
+    for last in _YEAR.finditer(raw):  # noqa: B007 — we want the final match
+        pass
+    return last
+
+
 def _authors_and_year(raw: str) -> tuple[list[str], int | None]:
-    year_match = _YEAR.search(raw)
+    year_match = _last_year(raw)
     year = int(year_match.group(1)) if year_match else None
     # Only the first author is parsed reliably; the old capitalised-word scrape
     # returned first names and title words ("Albert", "Emergence", "Science").
@@ -207,7 +221,9 @@ def _split_author_year(text: str) -> list[BibEntry]:
         if len(raw) < MIN_RAW:
             return
         e = _entry("", raw)
-        e.key = f"{_lead_surname(raw)}{e.year or ''}"
+        ym = _last_year(e.raw)
+        # Keep the letter: "Maron 2019b" and "Maron 2019c" are different works.
+        e.key = f"{_lead_surname(e.raw)}{ym.group(1) + ym.group(2) if ym else ''}"
         out.append(e)
 
     for line in text.splitlines():
@@ -235,6 +251,37 @@ def _plausible(entries: list[BibEntry]) -> bool:
     return with_year >= len(entries) * 0.6 and long_enough >= len(entries) * 0.6
 
 
+def _drop_running_headers(text: str) -> str:
+    """Remove page furniture that extraction interleaves with references.
+
+    Running headers ("Dwivedi, Joshi, Luu, … and Bresson", "Benchmarking
+    Graph Neural Networks") and bare page numbers otherwise get glued onto the
+    next entry ("41 Dwivedi, … Bresson Dominique Beaini, …"), giving it the
+    wrong first author. A header repeats on every page; a reference line does
+    not, and almost every reference line carries a year or ends a sentence.
+    """
+    lines = text.splitlines()
+    shape = [re.sub(r"\d+", "#", ln.strip()) for ln in lines]
+    counts: dict[str, int] = {}
+    for sh in shape:
+        if sh:
+            counts[sh] = counts.get(sh, 0) + 1
+    kept = []
+    for ln, sh in zip(lines, shape):
+        stripped = ln.strip()
+        if _PAGE_NUMBER_LINE.match(stripped):
+            continue
+        if (
+            counts.get(sh, 0) >= 2
+            and len(stripped) <= 90
+            and not _YEAR.search(stripped)
+            and not re.search(r"[.?!]$", stripped)
+        ):
+            continue
+        kept.append(ln)
+    return "\n".join(kept)
+
+
 def parse_entries(refs_text: str) -> dict[str, Any]:
     """Parse a references block into ``{"style": ..., "entries": [...]}``.
 
@@ -242,6 +289,7 @@ def parse_entries(refs_text: str) -> dict[str, Any]:
     first because their markers are unambiguous; the unmarked split is the
     fallback, and anything implausible comes back as "none".
     """
+    refs_text = _drop_running_headers(_norm(refs_text))
     if refs_text.strip():
         for style, entries in (
             ("numeric", _split_on(_BRACKET_MARKER, refs_text)),
@@ -356,7 +404,7 @@ def _verify(raw: str, cand: dict[str, Any]) -> bool:
     lead = _lead_surname(raw)
     authors = [_norm(a).lower() for a in cand.get("authors") or []]
     author_ok = bool(authors) and lead != "ref" and lead in authors[0]
-    year_m = _YEAR.search(raw)
+    year_m = _last_year(raw)
     year_ok = bool(year_m and cand.get("year")) and (
         abs(int(year_m.group(1)) - int(cand["year"])) <= 1
     )

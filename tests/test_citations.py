@@ -390,3 +390,55 @@ def test_trailing_page_number_is_stripped_from_the_last_entry():
            "[3] M. Zitnik. Modeling polypharmacy. Bioinformatics, 34(13):i457–i466, 2018. 12\n"
     entries = citations.parse_entries(text)["entries"]
     assert entries[-1]["raw"].endswith("2018.")
+
+
+# --- author-year bibliography from "Benchmarking Graph Neural Networks" -------
+# Real extraction shape: year-letter suffixes, a page number and a running
+# header between entries, and an arXiv id that looks like a year.
+BENCH_REFS = """References
+Haggai Maron, Heli Ben-Hamu, Nadav Shamir, and Yaron Lipman. Invariant and equivariant
+graph networks. International Conference on Learning Representations, 2019b.
+45
+Dwivedi, Joshi, Luu, Laurent, Bengio and Bresson
+Haggai Maron, Ethan Fetaya, Nimrod Segol, and Yaron Lipman. On the universality of
+invariant networks. International Conference on Machine Learning, 2019c.
+Péter Mernyei and Cătălina Cangea. Wiki-cs: A wikipedia-based benchmark for graph neural
+networks. arXiv preprint arXiv:2007.02901, 2020.
+46
+Benchmarking Graph Neural Networks
+Alvaro Sanchez-Gonzalez, Jonathan Godwin, Tobias Pfaff, Rex Ying, Jure Leskovec, and
+Peter W. Battaglia. Learning to simulate complex physics with graph networks. arXiv
+preprint arXiv:2002.09405, 2020.
+47
+Dwivedi, Joshi, Luu, Laurent, Bengio and Bresson
+Oriol Vinyals, Meire Fortunato, and Navdeep Jaitly. Pointer networks. In Advances in
+Neural Information Processing Systems, pages 2692–2700, 2015.
+48
+Benchmarking Graph Neural Networks
+Mikhail Belkin and Partha Niyogi. Laplacian eigenmaps for dimensionality reduction and
+data representation. Neural computation, 15(6):1373–1396, 2003.
+"""
+
+
+def test_author_year_keys_on_a_real_bibliography():
+    parsed = citations.parse_entries(BENCH_REFS)
+    assert parsed["style"] == "author-year"
+    keys = [e["key"] for e in parsed["entries"]]
+    assert keys == [
+        "maron2019b",  # suffix kept; entry closes on "2019b."
+        "maron2019c",
+        "mernyei2020",  # no longer swallowed by the Maron entry
+        "sanchez-gonzalez2020",  # not 2002 from arXiv:2002.09405
+        "vinyals2015",  # running header + page number not glued on
+        "belkin2003",  # first author, not "niyogi"
+    ]
+    for e in parsed["entries"]:
+        assert "Dwivedi, Joshi" not in e["raw"]
+        assert "Benchmarking Graph Neural Networks" not in e["raw"]
+
+
+def test_running_headers_and_page_numbers_are_dropped_but_references_kept():
+    text = citations._drop_running_headers(BENCH_REFS)
+    assert "\n45\n" not in text
+    assert "Dwivedi, Joshi, Luu" not in text
+    assert "Pointer networks." in text

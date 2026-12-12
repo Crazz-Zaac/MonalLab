@@ -544,11 +544,36 @@ function redrawAllHighlights() {
 // Numeric in-text markers: [12], [1, 2], [1-3], [4–6].
 // Whitespace is allowed inside the brackets: PDF.js often emits "[ 26 , 51 ]".
 const CITE_NUMERIC = /\[\s*(\d{1,3}(?:\s*[,;]\s*\d{1,3}|\s*[-–—]\s*\d{1,3})*)\s*\]/g;
-// Author–year: "Abbe (2017)", "Kipf and Welling (2017)", "Achanta et al. (2012)".
+// Author–year, narrative: "Abbe (2017)", "Kipf and Welling (2017)",
+// "Achanta et al. (2012)", "Maron et al. (2019c)".
 const CITE_NARRATIVE =
-  /([A-Z][A-Za-z’'-]{2,})(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z’'-]{2,}|&\s*[A-Z][A-Za-z’'-]{2,}))?[,\s]*\((\d{4})[a-z]?\)/g;
-// Parenthetical author–year: "(Abbe, 2017)", "(Kipf & Welling, 2017)".
-const CITE_PAREN = /\(([A-Z][A-Za-z’'-]{2,})[^)]{0,40}?,\s*(\d{4})[a-z]?\)/g;
+  /([A-Z][A-Za-zÀ-ÿ’'-]{2,})(?:\s+(?:et\s*al\.?|and\s+[A-Z][A-Za-zÀ-ÿ’'-]{2,}|&\s*[A-Z][A-Za-zÀ-ÿ’'-]{2,}))?[,\s]*\((\d{4})([a-z]?)\)/g;
+// Author–year, parenthetical: any "( … )" group is split on ";" and each part
+// checked on its own, so "(Cranmer et al., 2019; Sanchez-Gonzalez et al., 2020)"
+// gives one marker per work. A single regex for the whole group missed these.
+const CITE_GROUP = /\(([^()]{4,400})\)/g;
+const CITE_NAME = "[A-Z][A-Za-zÀ-ÿ’'-]+";
+const CITE_PART = new RegExp(
+  "^(?:(?:e\\.g\\.|i\\.e\\.|see|cf\\.)\\s*,?\\s*)?" + // "e.g., Kipf …"
+  "(" + CITE_NAME + ")" + // first author's surname
+  "(?:\\s+(?:et\\s*al\\.?|and\\s+" + CITE_NAME + "|&\\s*" + CITE_NAME + "))?" +
+  "\\s*,?\\s*((?:19|20)\\d\\d)([a-z]?)$"
+);
+
+// The bibliography key an in-text "surname + year (+ letter)" refers to.
+// Exact first; then the same work without the letter (the bibliography may not
+// print it); then a key that ends with it, for PDFs whose extraction lost the
+// spaces in author names ("AhmedAAElhag" -> "ahmedaaelhag2022").
+function resolveAuthorYearKey(surname, year, letter) {
+  const byKey = state.cites && state.cites.byKey;
+  if (!byKey) return null;
+  const base = surname.toLowerCase() + year;
+  if (letter && byKey.has(base + letter)) return base + letter;
+  if (byKey.has(base)) return base;
+  for (const k of byKey.keys()) if (k.startsWith(base) && /^[a-z]?$/.test(k.slice(base.length))) return k;
+  for (const k of byKey.keys()) if (k.endsWith(base) || (letter && k.endsWith(base + letter))) return k;
+  return null;
+}
 
 // Expand "1-3" / "1,2" into the individual entry keys it refers to.
 function expandNumericKeys(body) {
@@ -578,8 +603,25 @@ function citationMatches(text, style) {
   if (style === "numeric") {
     for (const m of text.matchAll(CITE_NUMERIC)) push(m, expandNumericKeys(m[1]));
   } else if (style === "author-year") {
-    for (const re of [CITE_NARRATIVE, CITE_PAREN]) {
-      for (const m of text.matchAll(re)) push(m, [m[1].toLowerCase() + m[2]]);
+    const add = (start, end, surname, year, letter) => {
+      const key = resolveAuthorYearKey(surname, year, letter);
+      if (key) out.push({ start, end, keys: [key] });
+    };
+    for (const m of text.matchAll(CITE_NARRATIVE)) {
+      add(m.index, m.index + m[0].length, m[1], m[2], m[3]);
+    }
+    for (const g of text.matchAll(CITE_GROUP)) {
+      let offset = g.index + 1; // just past "("
+      for (const part of g[1].split(";")) {
+        const lead = part.length - part.trimStart().length;
+        const trimmed = part.trim();
+        const m = trimmed.match(CITE_PART);
+        if (m) {
+          const start = offset + lead;
+          add(start, start + trimmed.length, m[1], m[2], m[3]);
+        }
+        offset += part.length + 1; // the part and its ";"
+      }
     }
     // Two patterns can cover the same span; keep one marker per region.
     out.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -597,8 +639,16 @@ function citationMatches(text, style) {
 function textLayerIndex(textLayer) {
   const nodes = [];
   let text = "";
-  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(
+    textLayer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+  );
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // PDF.js ends each line with a <br>: count it as a space, or "Monti" at the
+    // end of one line and "et al., 2019" on the next would read "Montiet al.".
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.nodeName === "BR" && text && !/\s$/.test(text)) text += " ";
+      continue;
+    }
     const value = node.nodeValue || "";
     if (!value) continue;
     nodes.push({ node, start: text.length });
@@ -618,7 +668,8 @@ function locate(index, pos, end) {
     else hi = mid - 1;
   }
   const n = nodes[lo];
-  return { node: n.node, offset: pos - n.start };
+  // A position on an inserted line-break space maps to the end of that node.
+  return { node: n.node, offset: Math.min(pos - n.start, n.node.nodeValue.length) };
 }
 
 // One box (as fractions of the page) around text[start:end] on its first line.
