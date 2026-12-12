@@ -1,0 +1,302 @@
+"""Tests for bibliography parsing and citation resolution (#56).
+
+The parsing half is pure string work, so it is tested without any PDF. The
+resolve half is tested with a stubbed OpenAlex so nothing touches the network.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from monallab.core.project import Project
+from monallab.ingest import citations
+
+NUMERIC_REFS = """
+References
+
+[1] A. Vaswani, N. Shazeer, and N. Parmar. Attention is all you need. In
+NeurIPS, 2017.
+[2] T. N. Kipf and M. Welling. Semi-supervised classification with graph con-
+volutional networks. In ICLR, 2017.
+[3] V. P. Dwivedi and X. Bresson. Benchmarking graph neural networks.
+arXiv, 2020.
+"""
+
+DOTTED_REFS = """
+REFERENCES
+
+1. Vaswani, A. Attention is all you need. NeurIPS, 2017.
+2. Kipf, T. N. Semi-supervised classification with graph networks. ICLR, 2017.
+3. Dwivedi, V. P. Benchmarking graph neural networks. arXiv, 2020.
+"""
+
+AUTHOR_YEAR_REFS = """
+References
+
+Kipf, T. N., & Welling, M. (2017). Semi-supervised classification with graph
+convolutional networks. ICLR.
+Vaswani, A., Shazeer, N. (2017). Attention is all you need. NeurIPS.
+Dwivedi, V. P. (2020). Benchmarking graph neural networks. arXiv preprint.
+"""
+
+
+def test_parses_bracketed_numeric_entries():
+    out = citations.parse_entries(NUMERIC_REFS)
+
+    assert out["style"] == "numeric"
+    keys = [e["key"] for e in out["entries"]]
+    assert keys == ["1", "2", "3"]
+
+    first = out["entries"][0]
+    assert "Attention is all you need" in first["raw"]
+    assert first["year"] == 2017
+    # The hyphenated line break in entry 2 is joined, not left split.
+    assert "convolutional networks" in out["entries"][1]["raw"]
+    assert "con- volutional" not in out["entries"][1]["raw"]
+
+
+def test_parses_dotted_numeric_entries():
+    out = citations.parse_entries(DOTTED_REFS)
+
+    assert out["style"] == "numeric"
+    assert [e["key"] for e in out["entries"]] == ["1", "2", "3"]
+
+
+def test_parses_author_year_entries():
+    out = citations.parse_entries(AUTHOR_YEAR_REFS)
+
+    assert out["style"] == "author-year"
+    keys = [e["key"] for e in out["entries"]]
+    assert keys == ["kipf2017", "vaswani2017", "dwivedi2020"]
+
+
+# Real shape from literature/open_access/dwivedi2020benchmarking.pdf: author–year
+# in "Firstname Lastname." order, wrapped lines, and a reference that trails its
+# year with an ISSN — which used to swallow the following entry.
+NAME_FIRST_REFS = """
+References
+
+Emmanuel Abbe. Community detection and stochastic block models: recent developments.
+The Journal of Machine Learning Research, 18(1):6446-6531, 2017.
+Radhakrishna Achanta, Appu Shaji, Kevin Smith, Aurelien Lucchi, Pascal Fua, and Sabine
+Susstrunk. Slic superpixels compared to state-of-the-art superpixel methods. IEEE Trans.
+Pattern Anal. Mach. Intell., 34(11):2274-2282, November 2012. ISSN 0162-8828.
+David Applegate, Ribert Bixby, Vasek Chvatal, and William Cook. Concorde tsp solver,
+2006.
+"""
+
+
+def test_parses_name_first_author_year_without_merging_entries():
+    out = citations.parse_entries(NAME_FIRST_REFS)
+
+    assert out["style"] == "author-year"
+    # Surname is taken from the words before the first comma/period, so it works
+    # for "Emmanuel Abbe." as well as "Kipf, T. N.".
+    assert [e["key"] for e in out["entries"]] == ["abbe2017", "achanta2012", "applegate2006"]
+    # The ISSN after the year must not merge Achanta into Applegate.
+    assert "Concorde" not in out["entries"][1]["raw"]
+    assert "Concorde tsp solver" in out["entries"][2]["raw"]
+
+
+def test_short_fragments_are_not_emitted_as_entries():
+    # A stray page number between entries must not become a citation.
+    text = NAME_FIRST_REFS.replace("2006.\n", "2006.\n17\n")
+    keys = [e["key"] for e in citations.parse_entries(text)["entries"]]
+
+    assert keys == ["abbe2017", "achanta2012", "applegate2006"]
+
+
+def test_no_references_section_is_not_an_error():
+    assert citations.parse_entries("") == {"style": "none", "entries": []}
+    assert citations.parse_entries("Some body text, no bibliography here.") == {
+        "style": "none",
+        "entries": [],
+    }
+
+
+def test_too_few_markers_is_not_treated_as_numeric():
+    # "[1]"/"[2]" inside prose must not be mistaken for a bibliography.
+    text = "References\n[1] only one real entry here.\n"
+    assert citations.parse_entries(text)["style"] == "none"
+
+
+def _project(tmp_path):
+    proj = Project(tmp_path)
+    proj.init()
+    return proj
+
+
+def test_resolve_caches_hits_and_skips_the_network_next_time(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    calls = []
+
+    def fake_search(query, limit=5, oa_only=True, venue=None):
+        calls.append(query)
+        return [{
+            "paper_id": "kipf2017semi", "title": "Semi-supervised classification",
+            "authors": ["Thomas Kipf"], "year": 2017, "venue": "ICLR",
+            "doi": "10.1/x", "abstract": "We present...", "is_oa": True,
+            "pdf_url": "", "oa_url": "https://example.org/p",
+        }]
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", fake_search)
+
+    first = citations.resolve(proj, "Kipf and Welling. Semi-supervised. ICLR 2017.")
+    assert first["found"] is True
+    assert first["title"] == "Semi-supervised classification"
+    assert first["cached"] is False
+
+    second = citations.resolve(proj, "Kipf and Welling. Semi-supervised. ICLR 2017.")
+    assert second["found"] is True
+    assert second["cached"] is True
+    assert len(calls) == 1, "a resolved citation must not hit the network twice"
+
+
+def test_resolve_caches_a_definitive_miss_but_not_a_network_error(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [])
+    assert citations.resolve(proj, "nothing matches this")["found"] is False
+    # A real "no match" is remembered.
+    assert citations.resolve(proj, "nothing matches this")["cached"] is True
+
+    from monallab.ingest import openalex
+
+    def boom(*a, **k):
+        raise openalex.OpenAlexError("offline")
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", boom)
+    out = citations.resolve(proj, "a different query")
+    assert out["found"] is False and "offline" in out["error"]
+    # Transient failures are NOT cached, so it can succeed once back online.
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [
+        {"paper_id": "x2020y", "title": "Later success", "authors": [], "year": 2020,
+         "venue": "", "doi": "", "abstract": "", "is_oa": False, "pdf_url": "",
+         "oa_url": ""}
+    ])
+    assert citations.resolve(proj, "a different query")["found"] is True
+
+
+def test_resolve_cached_only_never_calls_the_network(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+
+    def boom(*a, **k):
+        raise AssertionError("cached_only must not reach the network")
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", boom)
+    out = citations.resolve(proj, "unseen", allow_network=False)
+    assert out["found"] is False
+
+
+def test_to_bibtex_escapes_and_includes_the_key():
+    entry = citations.to_bibtex({
+        "paper_id": "dwivedi2020benchmarking",
+        "title": "Benchmarking GNNs & more",
+        "authors": ["V. Dwivedi", "X. Bresson"],
+        "year": 2020, "venue": "arXiv", "doi": "10.1/abc", "oa_url": "",
+    })
+
+    assert entry.startswith("@article{dwivedi2020benchmarking,")
+    assert r"Benchmarking GNNs \& more" in entry
+    assert "author = {V. Dwivedi and X. Bresson}" in entry
+    assert "year = {2020}" in entry
+    assert entry.rstrip().endswith("}")
+
+
+def test_abstract_is_rebuilt_from_the_inverted_index():
+    from monallab.ingest.openalex import _abstract
+
+    assert _abstract({"abstract_inverted_index": {"graph": [1], "We": [0], "nets": [2]}}) == (
+        "We graph nets"
+    )
+    assert _abstract({}) == ""
+
+
+# --- API routes --------------------------------------------------------------
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from monallab.schemas import Paper, save_sidecar  # noqa: E402
+from monallab.web import create_app  # noqa: E402
+
+
+def _project_with_paper(tmp_path):
+    proj = _project(tmp_path)
+    save_sidecar(
+        Paper(paper_id="demo2020", title="Demo", access_tier="open_access"),
+        proj.open_access / "demo2020.json",
+    )
+    return proj
+
+
+def test_citations_endpoint_is_empty_without_a_pdf(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    r = client.get("/api/papers/demo2020/citations")
+    assert r.status_code == 200
+    assert r.json() == {"style": "none", "entries": []}
+    assert client.get("/api/papers/nope/citations").status_code == 404
+
+
+def test_resolve_endpoint_reports_library_membership(tmp_path, monkeypatch):
+    proj = _project_with_paper(tmp_path)
+    client = TestClient(create_app(proj))
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [
+        {"paper_id": "demo2020", "title": "Demo", "authors": ["A"], "year": 2020,
+         "venue": "arXiv", "doi": "", "abstract": "", "is_oa": True,
+         "pdf_url": "", "oa_url": ""}
+    ])
+
+    got = client.post("/api/citations/resolve", json={"query": "Demo 2020"}).json()
+    assert got["found"] is True
+    # demo2020 is already a sidecar in this project.
+    assert got["in_library"] is True
+    assert got["bibtex"].startswith("@article{demo2020,")
+
+
+def test_resolve_endpoint_stays_200_when_offline(tmp_path, monkeypatch):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+
+    from monallab.ingest import openalex
+
+    def boom(*a, **k):
+        raise openalex.OpenAlexError("network down")
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", boom)
+
+    r = client.post("/api/citations/resolve", json={"query": "anything"})
+    assert r.status_code == 200, "reading must not break when a lookup fails"
+    assert r.json()["found"] is False
+
+
+def test_add_citation_creates_a_paper(tmp_path, monkeypatch):
+    proj = _project_with_paper(tmp_path)
+    client = TestClient(create_app(proj))
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [
+        {"paper_id": "kipf2017semi", "title": "Semi-supervised", "authors": ["T. Kipf"],
+         "year": 2017, "venue": "ICLR", "doi": "10.1/k", "abstract": "",
+         "is_oa": True, "pdf_url": "", "oa_url": ""}
+    ])
+
+    r = client.post("/api/citations/add", json={"query": "Kipf 2017"})
+    assert r.status_code == 200
+    assert r.json()["paper_id"] == "kipf2017semi"
+
+    sidecar = proj.open_access / "kipf2017semi.json"
+    assert sidecar.exists()
+    assert json.loads(sidecar.read_text())["title"] == "Semi-supervised"
+    # It shows up in the library listing without a restart.
+    assert "kipf2017semi" in [p["paper_id"] for p in client.get("/api/papers").json()]
+
+
+def test_add_citation_404s_when_unresolvable(tmp_path, monkeypatch):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [])
+
+    assert client.post("/api/citations/add", json={"query": "???"}).status_code == 404

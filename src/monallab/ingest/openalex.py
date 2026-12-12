@@ -40,6 +40,22 @@ def _slug(title: str, authors: list[str], year: int | None) -> str:
     return f"{last}{yr}{kw}"
 
 
+def _abstract(work: dict[str, Any]) -> str:
+    """Rebuild the abstract from OpenAlex's inverted index.
+
+    OpenAlex ships abstracts as {word: [positions]}; invert it back to prose.
+    """
+    inverted = work.get("abstract_inverted_index") or {}
+    if not inverted:
+        return ""
+    at: dict[int, str] = {}
+    for word, positions in inverted.items():
+        for pos in positions or []:
+            if isinstance(pos, int):
+                at[pos] = word
+    return " ".join(at[i] for i in sorted(at))
+
+
 def _normalize(work: dict[str, Any]) -> dict[str, Any]:
     authors = [
         (a.get("author") or {}).get("display_name", "")
@@ -57,6 +73,7 @@ def _normalize(work: dict[str, Any]) -> dict[str, Any]:
         "year": work.get("publication_year"),
         "doi": doi,
         "venue": venue,
+        "abstract": _abstract(work),
         "is_oa": bool(open_access.get("is_oa")),
         "pdf_url": best_oa.get("pdf_url") or "",
         "oa_url": open_access.get("oa_url") or best_oa.get("landing_page_url") or "",

@@ -14,7 +14,6 @@ Design notes:
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from typing import Any
 
@@ -26,22 +25,8 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from .. import config
 from ..core.project import Project
+from ..core.text import dehyphenate
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
-
-
-def dehyphenate(text: str) -> str:
-    """Clean PDF line-break artifacts out of selected text.
-
-    A selection copied from a PDF carries the layout's line breaks: words split
-    across lines ("bench-\\nmark") and mid-sentence newlines. Join hyphenated
-    splits and fold the remaining newlines to spaces so the stored text — and
-    its embedding — read naturally. Real hyphens ("self-attention") are kept:
-    only a hyphen immediately before a line break is removed.
-    """
-    text = re.sub(r"-[ \t]*\n[ \t]*", "", text)   # "bench-\nmark" -> "benchmark"
-    text = re.sub(r"[ \t]*\n[ \t]*", " ", text)    # other newlines -> single space
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    return text.strip()
 
 
 def _frontend_dir() -> Path:
@@ -75,6 +60,14 @@ class HighlightIn(BaseModel):
     color: str = "yellow"
     tags: list[str] = []
     rects: list[Rect] = []
+
+
+class CitationQuery(BaseModel):
+    """A reference string to resolve (usually a raw bibliography entry)."""
+
+    query: str
+    # True restricts the lookup to the on-disk cache (no network at all).
+    cached_only: bool = False
 
 
 def _paper_map(project: Project) -> dict[str, tuple[Path, str]]:
@@ -248,6 +241,75 @@ def create_app(project: Project | None = None) -> FastAPI:
         if repair:
             pdf = _repaired_pdf(proj, paper_id, pdf)
         return FileResponse(str(pdf), media_type="application/pdf")
+
+    @app.get("/api/papers/{paper_id}/citations")
+    def get_citations(paper_id: str) -> dict[str, Any]:
+        """Parsed bibliography, for mapping in-text markers to entries.
+
+        Cached against the PDF's mtime, so the parse cost is paid once.
+        """
+        from ..ingest import citations
+
+        sc, _tier, _paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if not pdf.exists():
+            return {"style": "none", "entries": []}
+        return citations.bibliography(proj, paper_id, pdf)
+
+    @app.post("/api/citations/resolve")
+    def resolve_citation(body: CitationQuery) -> dict[str, Any]:
+        """Look a reference string up in OpenAlex (disk-cached).
+
+        Always 200: the reader must never block on the network, so a failure
+        comes back as found=false and the card falls back to the raw string.
+        """
+        from ..ingest import citations
+
+        rec = citations.resolve(proj, body.query, allow_network=not body.cached_only)
+        if rec.get("found"):
+            rec["in_library"] = rec.get("paper_id") in _paper_map(proj)
+            rec["bibtex"] = citations.to_bibtex(rec)
+        return rec
+
+    @app.post("/api/citations/add")
+    def add_citation(body: CitationQuery) -> dict[str, Any]:
+        """Add a resolved citation to the library (the `monal fetch` path).
+
+        Open-access tier only, like the CLI: never writes into private/.
+        """
+        from ..ingest import citations, openalex
+
+        rec = citations.resolve(proj, body.query)
+        if not rec.get("found"):
+            raise HTTPException(status_code=404, detail="could not resolve this citation")
+
+        pid = rec["paper_id"]
+        proj.open_access.mkdir(parents=True, exist_ok=True)
+        sc_dest = proj.open_access / f"{pid}.json"
+        pdf_dest = proj.open_access / f"{pid}.pdf"
+
+        # Preserve highlights if this paper is somehow already present.
+        paper = load_sidecar(sc_dest) if sc_dest.exists() else Paper(paper_id=pid)
+        paper.title = rec.get("title") or paper.title
+        paper.authors = rec.get("authors") or paper.authors
+        paper.year = rec.get("year") or paper.year
+        paper.doi = rec.get("doi") or paper.doi
+        paper.venue = rec.get("venue") or paper.venue
+        paper.access_tier = config.TIER_OPEN
+
+        pdf_note = "metadata only"
+        url = rec.get("pdf_url") or rec.get("oa_url")
+        if url and not pdf_dest.exists():
+            try:
+                # Saved to disk as untrusted data; never executed.
+                openalex.download_pdf(url, pdf_dest)
+                paper.source_pdf = pdf_dest.name
+                pdf_note = f"pdf -> {pdf_dest.name}"
+            except openalex.OpenAlexError as e:
+                pdf_note = f"no pdf ({e})"
+        save_sidecar(paper, sc_dest)
+        return {"paper_id": pid, "title": paper.title, "pdf": pdf_note,
+                "has_pdf": pdf_dest.exists()}
 
     @app.post("/api/papers/{paper_id}/highlights")
     def add_highlight(paper_id: str, body: HighlightIn) -> dict[str, Any]:
