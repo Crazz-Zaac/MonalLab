@@ -45,6 +45,7 @@ const state = {
   repaired: false, // currently showing the server-repaired copy?
   repairTried: false, // have we already attempted a repair for this paper?
   hlColor: "yellow", // color the next highlight is saved with
+  cites: null, // { style, byKey: Map } parsed bibliography for the open paper
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -73,106 +74,614 @@ async function api(path, opts) {
   return res.status === 204 ? null : res.json();
 }
 
-// ---- Papers list -----------------------------------------------------------
+// ---- Library data (shared by Home, Papers, Highlights) ---------------------
 
-async function loadPapers() {
-  const papers = await api("/api/papers");
-  const ul = $("#papers");
-  ul.innerHTML = "";
-  if (!papers.length) {
-    ul.appendChild(el("li", "empty", "No papers. Add some under literature/ or `monal fetch`."));
-    return;
-  }
-  for (const p of papers) {
-    const li = el("li");
-    li.dataset.id = p.paper_id;
-    if (!p.has_pdf) li.classList.add("nopdf");
-    li.appendChild(el("div", "ptitle", p.title || p.paper_id));
-    const meta = el("div", "pmeta");
-    const byline = (p.authors && p.authors.length)
-      ? p.authors[0] + (p.authors.length > 1 ? " et al." : "") : "?";
-    meta.append(`${byline}${p.year ? ", " + p.year : ""} · ${p.n_highlights} hl `);
-    meta.append(el("span", "pill" + (p.tier === "private" ? " private" : ""), p.tier));
-    if (!p.has_pdf) meta.append(el("span", "pill", "no pdf"));
-    li.appendChild(meta);
-    li.addEventListener("click", () => openPaper(p.paper_id));
-    ul.appendChild(li);
-  }
+const lib = {
+  papers: [], // /api/papers summaries
+  byId: new Map(),
+  highlights: null, // /api/highlights, fetched on first need
+};
+
+async function refreshLibrary() {
+  lib.papers = await api("/api/papers");
+  lib.byId = new Map(lib.papers.map((p) => [p.paper_id, p]));
+  lib.highlights = null; // counts may have changed; refetch lazily
+  const total = lib.papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
+  $("#nav-papers").textContent = lib.papers.length || "";
+  $("#nav-highlights").textContent = total || "";
+  if (currentView && currentView !== "reader") renderCurrentView();
 }
 
-function markActive(paperId) {
-  document.querySelectorAll("#papers li").forEach((li) => {
-    li.classList.toggle("active", li.dataset.id === paperId);
-  });
-}
-
-// ---- Empty state -----------------------------------------------------------
-
-// Fill the blank viewer (before any paper is opened) with recent highlights
-// and papers, so the first screen is a useful jumping-off point.
-async function showWelcome() {
-  if (state.paperId) return; // a paper is open — leave it be
-  let data;
+async function ensureHighlights() {
+  if (lib.highlights) return lib.highlights;
   try {
-    data = await api("/api/recent");
+    lib.highlights = await api("/api/highlights");
   } catch (e) {
-    return; // keep the plain empty viewer on error
+    // An older server (started before /api/highlights existed) still serves
+    // every paper; assemble the list from those so the page never goes blank.
+    const withHl = lib.papers.filter((p) => p.n_highlights);
+    const full = await Promise.all(withHl.map((p) => api(`/api/papers/${encodeURIComponent(p.paper_id)}`)));
+    lib.highlights = full.flatMap((p) => (p.highlights || []).map((h) => ({
+      ...h, paper_id: p.paper_id, title: p.title, authors: p.authors, year: p.year, tier: p.tier,
+    }))).sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+    setStatus("restart `monal serve` to finish the update");
   }
-  if (state.paperId) return; // a paper opened while we were fetching
+  return lib.highlights;
+}
 
-  const pagesEl = $("#pages");
-  pagesEl.innerHTML = "";
-  const w = el("div", "welcome");
-  const papers = data.papers || [];
-  const hls = data.highlights || [];
+const byline = (p) => {
+  const a = (p && p.authors) || [];
+  const who = a.length ? a[0].split(/\s+/).pop() + (a.length > 1 ? " et al." : "") : "Unknown authors";
+  return who + (p && p.year ? " · " + p.year : "");
+};
 
-  if (!papers.length) {
-    w.append(el("p", "welcome-empty",
-      "No papers yet. Add PDFs under literature/ (or run `monal fetch`), then reload."));
-    pagesEl.appendChild(w);
+function timeAgo(ms) {
+  if (!ms) return "Never";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  if (d === 1) return "Yesterday";
+  if (d < 30) return `${d} days ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+// Where you stopped in each paper, kept in this browser only (per-viewer
+// convenience, not library data — the sidecars stay the source of truth).
+const READING_KEY = "monal-reading";
+function readingMemory() {
+  try { return JSON.parse(localStorage.getItem(READING_KEY)) || {}; } catch (e) { return {}; }
+}
+function rememberReading(paperId, page, pages) {
+  if (!paperId) return;
+  const m = readingMemory();
+  m[paperId] = { page: page || 1, pages: pages || (m[paperId] && m[paperId].pages) || null, t: Date.now() };
+  try { localStorage.setItem(READING_KEY, JSON.stringify(m)); } catch (e) { /* storage blocked */ }
+}
+function lastReadPaper() {
+  const m = readingMemory();
+  let best = null;
+  for (const [id, r] of Object.entries(m)) if (!best || r.t > m[best].t) best = id;
+  return best;
+}
+
+// ---- Router -----------------------------------------------------------------
+// #/home · #/papers · #/highlights?q=&paper= · #/paper/<id>?page=N
+
+const VIEWS = ["home", "papers", "highlights", "reader"];
+let currentView = null;
+let readerNeedsRefit = false;
+let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
+
+function parseRoute() {
+  const raw = location.hash.replace(/^#\/?/, "");
+  const [path, qs] = raw.split("?");
+  const parts = path.split("/").filter(Boolean);
+  const params = new URLSearchParams(qs || "");
+  if (parts[0] === "paper" && parts[1]) {
+    return { view: "reader", paperId: decodeURIComponent(parts[1]), page: Number(params.get("page")) || undefined, params };
+  }
+  return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
+}
+
+function showView(view) {
+  if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
+  const wasHidden = currentView !== "reader";
+  currentView = view;
+  for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
+  if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
+  document.querySelectorAll(".navlink[data-view]").forEach((a) => {
+    if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  if (view !== "reader") {
+    $("#floating").hidden = true;
+    hideCiteCard();
+  } else if (readerNeedsRefit && state.pages.length) {
+    // The window was resized while the reader was hidden (0 px wide), so the
+    // fit was skipped then; redo it now that the pages have a real width.
+    readerNeedsRefit = false;
+    if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
+  }
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", reader: (state.paper && state.paper.title) || "Reader" };
+  document.title = `${titles[view]} · MonalLab`;
+}
+
+async function route() {
+  const r = parseRoute();
+  if (r.view === "reader" && !r.paperId) {
+    const id = state.paperId || lastReadPaper();
+    location.replace(id ? "#/paper/" + encodeURIComponent(id) : "#/papers");
     return;
   }
+  showView(r.view);
+  if (r.view === "highlights") {
+    hlsView.q = r.params.get("q") || "";
+    hlsView.paper = r.params.get("paper") || null;
+    hlsView.tag = r.params.get("tag") || null;
+    $("#hls-q").value = hlsView.q;
+  } else if (r.view === "papers") {
+    papersView.show = r.params.get("show") || "all";
+  }
+  if (r.view === "reader") {
+    if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
+    else if (r.page) gotoPage(r.page);
+    return;
+  }
+  renderCurrentView();
+}
 
-  if (hls.length) {
-    w.append(el("h3", "welcome-h", "Recent highlights"));
-    const hb = el("div", "welcome-hls");
-    for (const h of hls) {
-      const card = el("button", "welcome-hl");
-      if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
-      card.append(el("div", "welcome-hl-text", cleanHighlightText(h.text)));
-      card.append(el("div", "welcome-hl-meta",
-        `${h.title || h.paper_id}${h.page ? " · p." + h.page : ""}`));
-      card.addEventListener("click", () => openPaper(h.paper_id, h.page || undefined));
-      hb.appendChild(card);
+function renderCurrentView() {
+  if (currentView === "home") renderHome();
+  else if (currentView === "papers") renderPapers();
+  else if (currentView === "highlights") renderHighlightsView();
+}
+
+// A link to the route we're already on doesn't fire hashchange; re-run it so
+// e.g. "Open at p.5" still jumps when that paper is already open.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (a && a.getAttribute("href") === location.hash) { e.preventDefault(); route(); }
+});
+
+// ---- Shared highlight card ---------------------------------------------------
+
+function highlightCard(h, { showPaper = true, compact = false, score = null } = {}) {
+  const card = el("article", "hlc" + (compact ? " compact" : ""));
+  card.style.borderLeftColor = HL_SOLID[h.color] || HL_SOLID.yellow;
+  const text = el("p", "hlc-text clamped", cleanHighlightText(h.text || h.note));
+  card.append(text);
+  if (!compact && h.note && h.text) card.append(el("p", "hlc-note", h.note));
+  const meta = el("div", "hlc-meta");
+  if (showPaper) {
+    const p = lib.byId.get(h.paper_id);
+    meta.append(el("span", "hlc-paper", (p && p.title) || h.title || h.paper_id), el("span", null, "·"));
+  }
+  meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
+  for (const t of h.tags || []) meta.append(el("span", "tag", t));
+  if (score != null) meta.append(el("span", "score", score.toFixed(2)));
+  if (!compact) {
+    const actions = el("span", "hlc-actions");
+    const copy = el("button", null, "Copy as quote");
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(quoteFor(h));
+        copy.textContent = "Copied ✓";
+        setTimeout(() => { copy.textContent = "Copy as quote"; }, 1200);
+      } catch (e) { setStatus("clipboard blocked", "error"); }
+    });
+    const open = el("a", "open", h.page ? `Open at p.${h.page}` : "Open");
+    open.href = `#/paper/${encodeURIComponent(h.paper_id)}${h.page ? "?page=" + h.page : ""}`;
+    actions.append(copy, open);
+    meta.append(actions);
+    card.append(meta);
+  } else {
+    card.append(meta);
+    const link = el("a", "stretched");
+    link.href = `#/paper/${encodeURIComponent(h.paper_id)}${h.page ? "?page=" + h.page : ""}`;
+    link.setAttribute("aria-label", `Open ${cleanHighlightText(h.text || h.note).slice(0, 60)} at page ${h.page || "?"}`);
+    card.append(link);
+  }
+  return card;
+}
+
+function quoteFor(h) {
+  const p = lib.byId.get(h.paper_id) || {};
+  const src = [byline(p), p.title || h.title, h.page ? "p. " + h.page : ""].filter(Boolean).join(", ");
+  return `> ${cleanHighlightText(h.text || h.note)}\n> — ${src}\n`;
+}
+
+// ---- Home ---------------------------------------------------------------------
+
+async function renderHome() {
+  const papers = lib.papers;
+  const mem = readingMemory();
+  const total = papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
+  const notStarted = papers.filter((p) => !p.n_highlights && !mem[p.paper_id]).length;
+  const missing = papers.filter((p) => !p.has_pdf).length;
+
+  const stats = $("#home-stats");
+  stats.innerHTML = "";
+  const tile = (n, label, sub, href) => {
+    const a = el("a", "stat");
+    a.href = href;
+    a.append(el("span", "stat-n", String(n)), el("span", "stat-l", label), el("span", "stat-s", sub));
+    stats.append(a);
+  };
+  tile(papers.length, "Papers", "in your library", "#/papers");
+  tile(total, "Highlights", `across ${papers.filter((p) => p.n_highlights).length} papers`, "#/highlights");
+  tile(notStarted, "Not started", "no highlights, never opened", "#/papers?show=nohl");
+  tile(missing, "Missing PDF", "metadata only", "#/papers?show=nopdf");
+
+  // Continue reading: where you stopped, most recent first.
+  const cont = $("#home-continue");
+  cont.innerHTML = "";
+  const recent = Object.entries(mem)
+    .filter(([id]) => lib.byId.has(id))
+    .sort((a, b) => b[1].t - a[1].t)
+    .slice(0, 4);
+  if (!recent.length) {
+    cont.append(el("p", "muted", papers.length
+      ? "Open a paper and it shows up here, with the page you reached."
+      : "No papers yet — see “Add to your library”."));
+  }
+  for (const [id, r] of recent) {
+    const p = lib.byId.get(id);
+    const a = el("a", "cont");
+    a.href = `#/paper/${encodeURIComponent(id)}${r.page > 1 ? "?page=" + r.page : ""}`;
+    a.append(el("span", "cont-title", p.title || id), el("span", "cont-meta", byline(p)));
+    const bar = el("span", "bar");
+    const fill = el("span", "bar-fill");
+    fill.style.width = r.pages ? Math.max(3, Math.round((100 * r.page) / r.pages)) + "%" : "3%";
+    bar.append(fill);
+    a.append(bar, el("span", "cont-foot",
+      `${r.pages ? `Page ${r.page} of ${r.pages}` : `Page ${r.page}`} · ${timeAgo(r.t)}`));
+    cont.append(a);
+  }
+
+  const hbox = $("#home-highlights");
+  const pbox = $("#home-papers");
+  try {
+    const [hls, rec] = await Promise.all([ensureHighlights(), api("/api/recent?papers=6&highlights=0")]);
+    if (currentView !== "home") return;
+    hbox.innerHTML = "";
+    if (!hls.length) hbox.append(el("p", "muted", "Select text in a paper and click “+ Highlight”."));
+    for (const h of hls.slice(0, 6)) hbox.append(highlightCard(h, { compact: true }));
+    pbox.innerHTML = "";
+    for (const p of rec.papers || []) {
+      const a = el("a", "mini" + (p.has_pdf ? "" : " nopdf"));
+      a.href = `#/paper/${encodeURIComponent(p.paper_id)}`;
+      a.append(el("span", "mini-title", p.title || p.paper_id),
+        el("span", "mini-meta", `${byline(p)} · ${p.n_highlights} highlight${p.n_highlights === 1 ? "" : "s"}${p.has_pdf ? "" : " · no PDF"}`));
+      pbox.append(a);
     }
-    w.append(hb);
+  } catch (e) {
+    hbox.innerHTML = "";
+    hbox.append(el("p", "muted", "Could not load highlights: " + e.message));
+  }
+}
+
+// ---- Papers ---------------------------------------------------------------------
+
+const papersView = { q: "", show: "all", sort: "opened" };
+const PAPER_FILTERS = [
+  ["all", "All", () => true],
+  ["hl", "With highlights", (p) => p.n_highlights > 0],
+  ["nohl", "No highlights", (p) => !p.n_highlights],
+  ["nopdf", "Missing PDF", (p) => !p.has_pdf],
+];
+
+function renderPapers() {
+  const mem = readingMemory();
+  const q = papersView.q.toLowerCase();
+  const chips = $("#papers-chips");
+  chips.innerHTML = "";
+  for (const [id, label, fn] of PAPER_FILTERS) {
+    const b = el("button", "chip");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(papersView.show === id));
+    b.append(label + " ", el("span", "chip-n", String(lib.papers.filter(fn).length)));
+    b.addEventListener("click", () => {
+      papersView.show = id;
+      history.replaceState(null, "", id === "all" ? "#/papers" : "#/papers?show=" + id);
+      renderPapers();
+    });
+    chips.append(b);
+  }
+  const keep = (PAPER_FILTERS.find((f) => f[0] === papersView.show) || PAPER_FILTERS[0])[2];
+  let rows = lib.papers.filter(keep).filter((p) => !q || [p.title, (p.authors || []).join(" "), p.venue, String(p.year || "")]
+    .join(" ").toLowerCase().includes(q));
+  const opened = (p) => (mem[p.paper_id] && mem[p.paper_id].t) || 0;
+  const cmp = {
+    opened: (a, b) => opened(b) - opened(a) || (a.title || "").localeCompare(b.title || ""),
+    title: (a, b) => (a.title || a.paper_id).localeCompare(b.title || b.paper_id),
+    year: (a, b) => (b.year || 0) - (a.year || 0),
+    highlights: (a, b) => (b.n_highlights || 0) - (a.n_highlights || 0),
+  }[papersView.sort];
+  rows = rows.slice().sort(cmp);
+  $("#papers-count").textContent = `${rows.length} of ${lib.papers.length}`;
+
+  const body = $("#papers-rows");
+  body.innerHTML = "";
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
+    td.colSpan = 6;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const p of rows) {
+    const tr = el("tr", p.has_pdf ? "" : "nopdf");
+    const t = el("td");
+    const a = el("a", "ptitle", p.title || p.paper_id);
+    a.href = `#/paper/${encodeURIComponent(p.paper_id)}`;
+    t.append(a);
+    const sub = el("div", "pauthors", (p.authors || []).length > 4
+      ? p.authors.slice(0, 3).join(", ") + ", … " + p.authors[p.authors.length - 1]
+      : (p.authors || []).join(", ") || "Unknown authors");
+    if (p.tier === "private") sub.append(" ", el("span", "pill private", "private"));
+    t.append(sub);
+    const hl = el("td", "num");
+    if (p.n_highlights) {
+      const ha = el("a", null, String(p.n_highlights));
+      ha.href = "#/highlights?paper=" + encodeURIComponent(p.paper_id);
+      ha.setAttribute("aria-label", `${p.n_highlights} highlights in ${p.title || p.paper_id}`);
+      hl.append(ha);
+    } else hl.append(el("span", "muted", "0"));
+    tr.append(t, el("td", "num", p.year ? String(p.year) : "—"), el("td", null, p.venue || "—"), hl,
+      el("td", p.has_pdf ? "ok" : "warn", p.has_pdf ? "On disk" : "Missing"),
+      el("td", "muted nowrap", timeAgo(opened(p))));
+    body.append(tr);
+  }
+}
+
+// ---- Highlights ---------------------------------------------------------------
+
+const hlsView = { q: "", mode: "semantic", group: "paper", color: "all", paper: null, tag: null, results: null, resultsKey: "", error: "" };
+const HL_ORDER = ["yellow", "green", "blue", "pink", "orange"];
+
+const hlKey = (h) => `${h.paper_id}|${h.page || ""}|${cleanHighlightText(h.text || h.note).slice(0, 80)}`;
+
+async function runHighlightSearch() {
+  const key = hlsView.mode + ":" + hlsView.q;
+  if (!hlsView.q) { hlsView.results = null; hlsView.resultsKey = ""; hlsView.error = ""; return; }
+  if (key === hlsView.resultsKey) return;
+  const all = await ensureHighlights();
+  const byKey = new Map(all.map((h) => [hlKey(h), h]));
+  try {
+    const rows = await api(`/api/search?q=${encodeURIComponent(hlsView.q)}&mode=${hlsView.mode}&k=100`);
+    // Search returns index rows; map them back to full highlights (colour, id,
+    // tags) so results render and filter like the rest of the page.
+    const seen = new Set();
+    hlsView.results = [];
+    for (const r of rows) {
+      const h = byKey.get(hlKey(r));
+      const item = h ? { ...h, score: r.score } : { ...r, color: "yellow", score: r.score };
+      const k = hlKey(item);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      hlsView.results.push(item);
+    }
+    hlsView.error = "";
+  } catch (e) {
+    hlsView.results = [];
+    hlsView.error = hlsView.mode === "semantic"
+      ? `Semantic search is unavailable (${e.message}). Is Ollama running? Keyword search still works.`
+      : "Search failed: " + e.message;
+  }
+  hlsView.resultsKey = key;
+}
+
+async function renderHighlightsView() {
+  const list = $("#hls-list");
+  let all;
+  try {
+    all = await ensureHighlights();
+    await runHighlightSearch();
+  } catch (e) {
+    list.innerHTML = "";
+    list.append(el("p", "muted", "Could not load highlights: " + e.message));
+    return;
+  }
+  if (currentView !== "highlights") return;
+  const searching = !!hlsView.q;
+  const base = searching ? hlsView.results : all;
+  const byColorTag = base.filter((h) => (hlsView.color === "all" || h.color === hlsView.color)
+    && (!hlsView.tag || (h.tags || []).includes(hlsView.tag)));
+  const shown = byColorTag.filter((h) => !hlsView.paper || h.paper_id === hlsView.paper);
+  hlsView.shown = shown;
+
+  $("#hls-count").textContent = searching
+    ? `${shown.length} match${shown.length === 1 ? "" : "es"}`
+    : `${shown.length} of ${all.length}`;
+  document.querySelectorAll("#hls-group button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.group === hlsView.group)));
+
+  // Colour chips (counts reflect the other active filters).
+  const colors = $("#hls-colors");
+  colors.innerHTML = "";
+  const pool = base.filter((h) => (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
+    && (!hlsView.paper || h.paper_id === hlsView.paper));
+  for (const c of ["all", ...HL_ORDER]) {
+    const n = c === "all" ? pool.length : pool.filter((h) => h.color === c).length;
+    if (c !== "all" && !n && hlsView.color !== c) continue;
+    const b = el("button", "chip");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(hlsView.color === c));
+    if (c !== "all") { const d = el("span", "dot"); d.style.background = HL_SOLID[c]; b.append(d); }
+    b.append((c === "all" ? "All colours" : c[0].toUpperCase() + c.slice(1)) + " ", el("span", "chip-n", String(n)));
+    b.addEventListener("click", () => { hlsView.color = c; renderHighlightsView(); });
+    colors.append(b);
   }
 
-  w.append(el("h3", "welcome-h", "Papers"));
-  const pb = el("div", "welcome-papers");
-  for (const p of papers) {
-    const card = el("button", "welcome-paper" + (p.has_pdf ? "" : " nopdf"));
-    card.append(el("div", "welcome-paper-title", p.title || p.paper_id));
-    const by = (p.authors && p.authors.length)
-      ? p.authors[0] + (p.authors.length > 1 ? " et al." : "") : "?";
-    card.append(el("div", "welcome-paper-meta",
-      `${by}${p.year ? ", " + p.year : ""} · ${p.n_highlights} hl`));
-    card.addEventListener("click", () => openPaper(p.paper_id));
-    pb.appendChild(card);
+  // Active paper/tag filters, removable.
+  const active = $("#hls-active");
+  active.innerHTML = "";
+  const addActive = (label, clear) => {
+    const b = el("button", "chip removable");
+    b.type = "button";
+    b.append(label + " ", el("span", null, "×"));
+    b.setAttribute("aria-label", `Remove filter: ${label}`);
+    b.addEventListener("click", clear);
+    active.append(b);
+  };
+  if (hlsView.paper) {
+    const p = lib.byId.get(hlsView.paper);
+    addActive("Paper: " + ((p && p.title) || hlsView.paper), () => { hlsView.paper = null; syncHlsHash(); renderHighlightsView(); });
   }
-  w.append(pb);
-  pagesEl.appendChild(w);
+  if (hlsView.tag) addActive("Tag: " + hlsView.tag, () => { hlsView.tag = null; syncHlsHash(); renderHighlightsView(); });
+
+  list.innerHTML = "";
+  if (hlsView.error) list.append(el("p", "notice", hlsView.error));
+  if (!shown.length && !hlsView.error) {
+    list.append(el("p", "muted", all.length
+      ? (searching ? "No highlights match this search." : "No highlights match these filters.")
+      : "No highlights yet. Open a paper, select text and click “+ Highlight”."));
+  }
+  const cards = [];
+  if (hlsView.group === "paper") {
+    const groups = new Map();
+    for (const h of shown) {
+      if (!groups.has(h.paper_id)) groups.set(h.paper_id, []);
+      groups.get(h.paper_id).push(h);
+    }
+    for (const [pid, items] of groups) {
+      const sec = el("section", "hl-group");
+      const head = el("h2", "hl-group-h");
+      const p = lib.byId.get(pid);
+      const a = el("a", null, (p && p.title) || items[0].title || pid);
+      a.href = `#/paper/${encodeURIComponent(pid)}`;
+      head.append(a, el("span", "muted", `${items.length} highlight${items.length === 1 ? "" : "s"}`));
+      sec.append(head);
+      if (!searching) items.sort((x, y) => (x.page || 0) - (y.page || 0));
+      for (const h of items) { const c = highlightCard(h, { showPaper: false, score: searching ? h.score : null }); sec.append(c); cards.push(c); }
+      list.append(sec);
+    }
+  } else {
+    for (const h of shown) { const c = highlightCard(h, { score: searching ? h.score : null }); list.append(c); cards.push(c); }
+  }
+  for (const c of cards) addMoreToggle(c, c.querySelector(".hlc-text"), ".hlc-meta");
+
+  // Side panel: counts per paper and the tag cloud.
+  const side = $("#hls-bypaper");
+  side.innerHTML = "";
+  const counts = new Map();
+  for (const h of byColorTag) counts.set(h.paper_id, (counts.get(h.paper_id) || 0) + 1);
+  for (const [pid, n] of [...counts].sort((a, b) => b[1] - a[1])) {
+    const p = lib.byId.get(pid);
+    const b = el("button", "bp");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(hlsView.paper === pid));
+    b.append(el("span", "bp-title", (p && p.title) || pid), el("span", "chip-n", String(n)));
+    b.addEventListener("click", () => {
+      hlsView.paper = hlsView.paper === pid ? null : pid;
+      syncHlsHash();
+      renderHighlightsView();
+    });
+    side.append(b);
+  }
+  if (!counts.size) side.append(el("p", "muted small", "—"));
+  const tags = [...new Set(all.flatMap((h) => h.tags || []))].sort();
+  $("#hls-tags-wrap").hidden = !tags.length;
+  const tbox = $("#hls-tags");
+  tbox.innerHTML = "";
+  for (const t of tags) {
+    const b = el("button", "chip");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(hlsView.tag === t));
+    b.textContent = t;
+    b.addEventListener("click", () => { hlsView.tag = hlsView.tag === t ? null : t; syncHlsHash(); renderHighlightsView(); });
+    tbox.append(b);
+  }
+}
+
+function syncHlsHash() {
+  const p = new URLSearchParams();
+  if (hlsView.q) p.set("q", hlsView.q);
+  if (hlsView.paper) p.set("paper", hlsView.paper);
+  if (hlsView.tag) p.set("tag", hlsView.tag);
+  const qs = p.toString();
+  history.replaceState(null, "", "#/highlights" + (qs ? "?" + qs : ""));
+}
+
+function exportHighlightsMarkdown() {
+  const shown = hlsView.shown || [];
+  if (!shown.length) { setStatus("nothing to export"); return; }
+  const groups = new Map();
+  for (const h of shown) {
+    if (!groups.has(h.paper_id)) groups.set(h.paper_id, []);
+    groups.get(h.paper_id).push(h);
+  }
+  let md = `# Highlights\n\n_Exported from MonalLab, ${new Date().toISOString().slice(0, 10)}_\n`;
+  for (const [pid, items] of groups) {
+    const p = lib.byId.get(pid) || {};
+    md += `\n## ${p.title || pid}\n\n${byline(p)}${p.venue ? " · " + p.venue : ""}\n\n`;
+    for (const h of items) {
+      md += `> ${cleanHighlightText(h.text || h.note)}\n\np. ${h.page || "?"}${(h.tags || []).length ? " · " + h.tags.map((t) => "#" + t).join(" ") : ""}\n`;
+      if (h.note && h.text) md += `\nNote: ${h.note}\n`;
+      md += "\n";
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+  a.download = "monallab-highlights.md";
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+}
+
+// ---- Reader: Info tab -----------------------------------------------------------
+
+function renderPaperInfo() {
+  const dl = $("#paper-info");
+  dl.innerHTML = "";
+  const p = state.paper;
+  if (!p) return;
+  const row = (k, v) => { dl.append(el("dt", null, k)); const dd = el("dd"); if (v instanceof Node) dd.append(v); else dd.textContent = v; dl.append(dd); };
+  row("Title", p.title || p.paper_id);
+  row("Authors", (p.authors || []).join(", ") || "—");
+  row("Year", p.year ? String(p.year) : "—");
+  row("Venue", p.venue || "—");
+  if (p.doi) {
+    const a = el("a", null, p.doi);
+    a.href = "https://doi.org/" + p.doi;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    row("DOI", a);
+  }
+  row("Library", p.tier === "private" ? "Private" : "Open access");
+  row("PDF", p.has_pdf ? "On disk" : "Missing");
+  row("Highlights", String((p.highlights || []).length));
+  const c = state.cites;
+  row("References", c && c.byKey.size ? `${c.byKey.size} parsed (${c.style === "numeric" ? "numbered" : "author–year"})` : "None parsed");
+  row("Paper ID", p.paper_id);
+}
+
+function selectTab(which) {
+  for (const [tab, panel] of [["#tab-hl", "#tabpanel-hl"], ["#tab-info", "#tabpanel-info"]]) {
+    const on = tab === which;
+    $(tab).setAttribute("aria-selected", String(on));
+    $(tab).tabIndex = on ? 0 : -1;
+    $(panel).hidden = !on;
+  }
 }
 
 // ---- Open a paper ----------------------------------------------------------
 
 async function openPaper(paperId, jumpPage) {
   state.paperId = paperId;
-  markActive(paperId);
-  const paper = await api(`/api/papers/${encodeURIComponent(paperId)}`);
+  state.paper = null;
+  $("#nav-reader").href = "#/paper/" + encodeURIComponent(paperId);
+  let paper;
+  try {
+    paper = await api(`/api/papers/${encodeURIComponent(paperId)}`);
+  } catch (e) {
+    teardownPdf();
+    resetToolbar();
+    $("#paper-title").textContent = "Paper not found";
+    $("#pages").innerHTML = "";
+    $("#pages").appendChild(el("div", "empty", `Could not open “${paperId}”: ${e.message}`));
+    $("#highlights").innerHTML = "";
+    $("#paper-info").innerHTML = "";
+    return;
+  }
+  if (state.paperId !== paperId) return; // another paper was opened meanwhile
   state.paper = paper;
   $("#paper-title").textContent = paper.title || paper.paper_id;
+  if (currentView === "reader") document.title = `${paper.title || paper.paper_id} · MonalLab`;
+  // Resume where you stopped unless the link names a page.
+  const mem = readingMemory()[paperId];
+  if (!jumpPage && mem && mem.page > 1) jumpPage = mem.page;
+  rememberReading(paperId, jumpPage || 1);
   renderHighlights();
+  renderPaperInfo();
+  hideCiteCard();
+  // Parsed in the background: the first call pays the PDF parse, and markers
+  // appear once it lands. Never block opening the paper on it.
+  loadCitations(paperId);
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error. If the
@@ -240,7 +749,9 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
       div.dataset.page = String(num);
       sizePage(div, base);
       pagesEl.appendChild(div);
-      const entry = { num, div, base, rendered: false, rendering: false, hlLayer: null };
+      const entry = {
+        num, div, base, rendered: false, rendering: false, hlLayer: null, citeLayer: null,
+      };
       state.pages.push(entry);
       state.io.observe(div);
     }
@@ -331,6 +842,9 @@ function pageAtReadingLine() {
 }
 
 function updateCurrentPageFromScroll() {
+  // A hidden reader reports every page at 0,0, which reads as "page 1" and
+  // would overwrite where you actually stopped.
+  if (currentView !== "reader") return;
   const p = pageAtReadingLine();
   if (p) setCurrentPage(p.num);
 }
@@ -343,6 +857,7 @@ function freePage(p) {
   if (canvas) { canvas.width = 0; canvas.height = 0; } // drop the backing store
   p.div.innerHTML = "";
   p.hlLayer = null;
+  p.citeLayer = null;
   p.rendered = false;
 }
 
@@ -376,9 +891,17 @@ async function renderPage(p) {
     // without this the invisible selection layer is mis-scaled and selection
     // lands on the wrong glyphs (it even logs a --scale-factor error).
     textLayer.style.setProperty("--scale-factor", String(viewport.scale));
+
+    // Citation markers sit *above* the text layer so they can be hovered,
+    // clicked and tab-focused (like PDF.js's own annotation layer). The layer
+    // itself is pointer-transparent; only the small markers take events.
+    const citeLayer = el("div", "cite-layer");
+    p.citeLayer = citeLayer;
+
     p.div.appendChild(canvas);
     p.div.appendChild(hlLayer);
     p.div.appendChild(textLayer);
+    p.div.appendChild(citeLayer);
 
     await page.render({
       canvasContext: canvas.getContext("2d"),
@@ -387,8 +910,18 @@ async function renderPage(p) {
     }).promise;
 
     const textContent = await page.getTextContent();
-    pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
+    // Await the text layer: the citation scan reads its spans, so it has to
+    // exist first (highlights don't depend on it).
+    const textTask = pdfjsLib.renderTextLayer({
+      textContent, container: textLayer, viewport, textDivs: [],
+    });
     drawPageHighlights(p);
+    try {
+      await textTask.promise;
+    } catch (e) {
+      // A cancelled text layer (page freed mid-render) is not a render failure.
+    }
+    if (p.citeLayer === citeLayer) drawPageCitations(p);
     p.rendered = true;
   } catch (e) {
     // A render failure on the raw file is the real broken-xref signal (metadata
@@ -406,6 +939,7 @@ async function renderPage(p) {
 function setCurrentPage(num) {
   if (num === state.currentPage) return;
   state.currentPage = num;
+  rememberReading(state.paperId, num, state.pages.length);
   const input = $("#pg-num");
   if (document.activeElement !== input) input.value = num;
 }
@@ -450,7 +984,9 @@ function applyScale(newScale, keepFit) {
     p.rendered = false;
     p.rendering = false;
     p.hlLayer = null;
+    p.citeLayer = null;
   }
+  hideCiteCard(); // its marker is gone; the card would dangle
   updateZoomLabel();
 
   // Restore the reading position with an instant scroll on whichever element
@@ -509,6 +1045,470 @@ function drawPageHighlights(p) {
 
 function redrawAllHighlights() {
   for (const p of state.pages) if (p.rendered) drawPageHighlights(p);
+}
+
+// ---- Citation markers → hover cards (#56) ----------------------------------
+
+// Numeric in-text markers: [12], [1, 2], [1-3], [4–6].
+// Whitespace is allowed inside the brackets: PDF.js often emits "[ 26 , 51 ]".
+const CITE_NUMERIC = /\[\s*(\d{1,3}(?:\s*[,;]\s*\d{1,3}|\s*[-–—]\s*\d{1,3})*)\s*\]/g;
+// Author–year, narrative: "Abbe (2017)", "Kipf and Welling (2017)",
+// "Achanta et al. (2012)", "Maron et al. (2019c)".
+const CITE_NARRATIVE =
+  /([A-Z][A-Za-zÀ-ÿ’'-]{2,})(?:\s+(?:et\s*al\.?|and\s+[A-Z][A-Za-zÀ-ÿ’'-]{2,}|&\s*[A-Z][A-Za-zÀ-ÿ’'-]{2,}))?[,\s]*\((\d{4})([a-z]?)\)/g;
+// Author–year, parenthetical: any "( … )" group is split on ";" and each part
+// checked on its own, so "(Cranmer et al., 2019; Sanchez-Gonzalez et al., 2020)"
+// gives one marker per work. A single regex for the whole group missed these.
+const CITE_GROUP = /\(([^()]{4,400})\)/g;
+const CITE_NAME = "[A-Z][A-Za-zÀ-ÿ’'-]+";
+const CITE_PART = new RegExp(
+  "^(?:(?:e\\.g\\.|i\\.e\\.|see|cf\\.)\\s*,?\\s*)?" + // "e.g., Kipf …"
+  "(" + CITE_NAME + ")" + // first author's surname
+  "(?:\\s+(?:et\\s*al\\.?|and\\s+" + CITE_NAME + "|&\\s*" + CITE_NAME + "))?" +
+  "\\s*,?\\s*((?:19|20)\\d\\d)([a-z]?)$"
+);
+
+// The bibliography key an in-text "surname + year (+ letter)" refers to.
+// Exact first; then the same work without the letter (the bibliography may not
+// print it); then a key that ends with it, for PDFs whose extraction lost the
+// spaces in author names ("AhmedAAElhag" -> "ahmedaaelhag2022").
+function resolveAuthorYearKey(surname, year, letter) {
+  const byKey = state.cites && state.cites.byKey;
+  if (!byKey) return null;
+  const base = surname.toLowerCase() + year;
+  if (letter && byKey.has(base + letter)) return base + letter;
+  if (byKey.has(base)) return base;
+  for (const k of byKey.keys()) if (k.startsWith(base) && /^[a-z]?$/.test(k.slice(base.length))) return k;
+  for (const k of byKey.keys()) if (k.endsWith(base) || (letter && k.endsWith(base + letter))) return k;
+  return null;
+}
+
+// Expand "1-3" / "1,2" into the individual entry keys it refers to.
+function expandNumericKeys(body) {
+  const keys = [];
+  for (const part of body.split(/\s*[,;]\s*/)) {
+    const span = part.match(/^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/);
+    if (span) {
+      const from = Number(span[1]), to = Number(span[2]);
+      // Guard against a reversed or absurd range (e.g. a page range).
+      if (to >= from && to - from <= 40) {
+        for (let n = from; n <= to; n++) keys.push(String(n));
+      }
+    } else if (/^\d{1,3}$/.test(part.trim())) {
+      keys.push(part.trim());
+    }
+  }
+  return keys;
+}
+
+// Every citation marker in one text run, as {start, end, keys}. The style comes
+// from the parsed bibliography, so we only look for markers we could resolve.
+function citationMatches(text, style) {
+  const out = [];
+  const push = (m, keys) => {
+    if (keys.length) out.push({ start: m.index, end: m.index + m[0].length, keys });
+  };
+  if (style === "numeric") {
+    for (const m of text.matchAll(CITE_NUMERIC)) push(m, expandNumericKeys(m[1]));
+  } else if (style === "author-year") {
+    const add = (start, end, surname, year, letter) => {
+      const key = resolveAuthorYearKey(surname, year, letter);
+      if (key) out.push({ start, end, keys: [key] });
+    };
+    for (const m of text.matchAll(CITE_NARRATIVE)) {
+      add(m.index, m.index + m[0].length, m[1], m[2], m[3]);
+    }
+    for (const g of text.matchAll(CITE_GROUP)) {
+      let offset = g.index + 1; // just past "("
+      for (const part of g[1].split(";")) {
+        const lead = part.length - part.trimStart().length;
+        const trimmed = part.trim();
+        const m = trimmed.match(CITE_PART);
+        if (m) {
+          const start = offset + lead;
+          add(start, start + trimmed.length, m[1], m[2], m[3]);
+        }
+        offset += part.length + 1; // the part and its ";"
+      }
+    }
+    // Two patterns can cover the same span; keep one marker per region.
+    out.sort((a, b) => a.start - b.start || b.end - a.end);
+    let last = -1;
+    return out.filter((m) => (m.start >= last ? ((last = m.end), true) : false));
+  }
+  return out;
+}
+
+// The text layer as one string, with a map back to its text nodes. Citations
+// are matched on this joined string, not per node: in PDFs with hyperlinked
+// citations (most LaTeX/hyperref papers) PDF.js puts "[", "26", "," and "]"
+// in separate spans, so a per-node scan finds only the few markers that happen
+// to sit in a single span.
+function textLayerIndex(textLayer) {
+  const nodes = [];
+  let text = "";
+  const walker = document.createTreeWalker(
+    textLayer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+  );
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // PDF.js ends each line with a <br>: count it as a space, or "Monti" at the
+    // end of one line and "et al., 2019" on the next would read "Montiet al.".
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.nodeName === "BR" && text && !/\s$/.test(text)) text += " ";
+      continue;
+    }
+    const value = node.nodeValue || "";
+    if (!value) continue;
+    nodes.push({ node, start: text.length });
+    text += value;
+  }
+  return { text, nodes };
+}
+
+// Map an offset in the joined string to {node, offset}. `end` resolves to the
+// end of the previous node rather than the start of the next one.
+function locate(index, pos, end) {
+  const { nodes } = index;
+  let lo = 0, hi = nodes.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (nodes[mid].start < pos || (!end && nodes[mid].start === pos)) lo = mid;
+    else hi = mid - 1;
+  }
+  const n = nodes[lo];
+  // A position on an inserted line-break space maps to the end of that node.
+  return { node: n.node, offset: Math.min(pos - n.start, n.node.nodeValue.length) };
+}
+
+// One box (as fractions of the page) around text[start:end] on its first line.
+// A marker split across spans yields one client rect per span; merge them.
+function matchBox(index, start, end, box) {
+  const a = locate(index, start, false);
+  const b = locate(index, end, true);
+  const range = document.createRange();
+  try {
+    range.setStart(a.node, a.offset);
+    range.setEnd(b.node, b.offset);
+  } catch (e) {
+    return null;
+  }
+  const rects = [...range.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1);
+  if (!rects.length) return null;
+  const first = rects[0];
+  const line = rects.filter((r) => Math.abs(r.top - first.top) < first.height / 2);
+  const left = Math.min(...line.map((r) => r.left));
+  const right = Math.max(...line.map((r) => r.right));
+  const top = Math.min(...line.map((r) => r.top));
+  const bottom = Math.max(...line.map((r) => r.bottom));
+  return {
+    x: (left - box.left) / box.width,
+    y: (top - box.top) / box.height,
+    w: (right - left) / box.width,
+    h: (bottom - top) / box.height,
+  };
+}
+
+// Place a focusable button over each in-text citation. This is an overlay, not
+// a rewrite of the PDF.js text layer: touching that layer's DOM would disturb
+// text selection (and therefore highlighting), and plain hover targets could
+// not be reached by keyboard.
+function drawPageCitations(p) {
+  if (!p || !p.citeLayer) return;
+  p.citeLayer.innerHTML = "";
+  const cites = state.cites;
+  if (!cites || !cites.byKey.size) return;
+  const textLayer = p.div.querySelector(".textLayer");
+  if (!textLayer) return;
+  const box = p.div.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+
+  const index = textLayerIndex(textLayer);
+  if (!index.nodes.length) return;
+  for (const m of citationMatches(index.text, cites.style)) {
+    // Only mark it if it resolves to a real bibliography entry — that filter
+    // is what keeps "[5]" in a table or a bare "(2017)" from becoming a card.
+    const keys = m.keys.filter((k) => cites.byKey.has(k));
+    if (!keys.length) continue;
+    const r = matchBox(index, m.start, m.end, box);
+    if (!r) continue;
+    const b = el("button", "cite-marker");
+    b.type = "button";
+    b.style.left = (r.x * 100) + "%";
+    b.style.top = (r.y * 100) + "%";
+    b.style.width = (r.w * 100) + "%";
+    b.style.height = (r.h * 100) + "%";
+    b.dataset.keys = keys.join("|");
+    // "[ 26 , 51 ]" -> "[26, 51]" for screen readers.
+    const label = index.text.slice(m.start, m.end)
+      .replace(/\s+/g, " ").replace(/\[\s*/, "[").replace(/\s*\]/, "]").replace(/\s*([,;])\s*/g, "$1 ");
+    b.setAttribute("aria-label", `Citation ${label} — show reference`);
+    p.citeLayer.appendChild(b);
+  }
+}
+
+function redrawAllCitations() {
+  for (const p of state.pages) if (p.rendered) drawPageCitations(p);
+}
+
+async function loadCitations(paperId) {
+  state.cites = null;
+  try {
+    const data = await api(`/api/papers/${encodeURIComponent(paperId)}/citations`);
+    if (state.paperId !== paperId) return; // user moved on while we parsed
+    const byKey = new Map();
+    for (const e of data.entries || []) byKey.set(e.key, e);
+    state.cites = { style: data.style, byKey };
+    redrawAllCitations();
+    renderPaperInfo();
+  } catch (e) {
+    // Citations are an enhancement; reading must work without them.
+  }
+}
+
+// ---- Citation card ---------------------------------------------------------
+
+const citeResolved = new Map(); // query -> resolved record (per session)
+let citeHideTimer = null;
+let citeShowToken = 0;
+
+function hideCiteCard() {
+  clearTimeout(citeHideTimer);
+  $("#cite-card").hidden = true;
+}
+
+function scheduleHideCiteCard() {
+  clearTimeout(citeHideTimer);
+  // A grace period so the pointer can travel from the marker into the card.
+  citeHideTimer = setTimeout(hideCiteCard, 220);
+}
+
+async function resolveCite(entry, force) {
+  const query = entry.raw;
+  if (!force && citeResolved.has(query)) return citeResolved.get(query);
+  const rec = await api("/api/citations/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  // Remember answers, not network failures, so hovering again retries once
+  // the machine is back online (the server caches the same way).
+  if (rec.found || !rec.error) citeResolved.set(query, rec);
+  return rec;
+}
+
+// The always-available part of a card: the raw bibliography string. Shown
+// immediately (it needs no network) and kept as the fallback if lookup fails.
+function citeBlock(entry) {
+  const box = el("div", "cite-entry");
+  box.dataset.key = entry.key;
+  box.append(el("div", "cite-key", entry.key));
+  box.append(el("div", "cite-raw", entry.raw));
+  box.append(el("div", "cite-state", "looking up…"));
+  return box;
+}
+
+function citeActions(box, rec, entry) {
+  const row = el("div", "cite-actions");
+
+  if (rec.in_library) {
+    row.append(el("span", "cite-inlib", "✓ In library"));
+  } else {
+    const add = el("button", "cite-act", "+ Add to library");
+    add.type = "button";
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      add.textContent = "adding…";
+      try {
+        const out = await api("/api/citations/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: entry.raw }),
+        });
+        citeResolved.set(entry.raw, { ...rec, in_library: true });
+        add.replaceWith(el("span", "cite-inlib", "✓ In library"));
+        await refreshLibrary(); // appears in Papers without a reload
+        setStatus(`added ${out.paper_id}`);
+      } catch (e) {
+        add.disabled = false;
+        add.textContent = "+ Add to library";
+        setStatus("add failed: " + e.message, "error");
+      }
+    });
+    row.append(add);
+  }
+
+  const url = rec.oa_url || (rec.doi ? `https://doi.org/${rec.doi}` : "");
+  if (url) {
+    const open = el("a", "cite-act", "Open ↗");
+    open.href = url;
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    row.append(open);
+  }
+
+  if (rec.bibtex) {
+    const cp = el("button", "cite-act", "Copy BibTeX");
+    cp.type = "button";
+    cp.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(rec.bibtex);
+        cp.textContent = "copied ✓";
+        setTimeout(() => { cp.textContent = "Copy BibTeX"; }, 1200);
+      } catch (e) {
+        setStatus("clipboard blocked", "error");
+      }
+    });
+    row.append(cp);
+  }
+  box.append(row);
+}
+
+// Best-effort title from "Authors. Title. Venue, year." — the same heuristic as
+// the server's extract_title, used only to make the search links sharper.
+function referenceTitle(raw) {
+  const s = (raw || "").normalize("NFKC");
+  const m = s.match(/(?:(?<=[a-z\u00df-\u00ff]{2})|(?<=\)))\.\s+(?=[A-Z0-9"“‘'])/);
+  if (!m) return null;
+  const rest = s.slice(m.index + m[0].length);
+  const e = rest.match(/[.?!](?=\s+[A-Z(]|\s*$)/);
+  const title = (e ? rest.slice(0, e.index + (/[?!]/.test(e[0]) ? 1 : 0)) : rest)
+    .replace(/([’”'"])(?=\w)/g, "$1 ").replace(/[“”‘’"]/g, "").trim();
+  return title.length >= 12 ? title : null;
+}
+
+// When OpenAlex has no (verified) match, the card still helps: say why, and
+// offer the searches a researcher would run next, plus any DOI/arXiv id that
+// the reference itself carries.
+function citeFallback(box, rec, entry) {
+  const stateEl = box.querySelector(".cite-state");
+  const offline = rec && rec.error && rec.error !== "not cached";
+  if (stateEl) {
+    stateEl.textContent = offline
+      ? "Couldn’t reach OpenAlex — showing the reference as printed."
+      : "No confident match on OpenAlex. Try:";
+  }
+  const title = referenceTitle(entry.raw);
+  const q = encodeURIComponent(title || entry.raw.slice(0, 200));
+  const row = el("div", "cite-actions");
+  const link = (label, href, hint) => {
+    const a = el("a", "cite-act", label);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    if (hint) a.title = hint;
+    row.append(a);
+  };
+  const doi = entry.raw.match(/\b(10\.\d{4,9}\/[^\s"<>,;]+[^\s"<>,;.)])/);
+  const arxiv = entry.raw.match(/arXiv:?\s*(\d{4}\.\d{4,5})(v\d+)?/i);
+  if (doi) link("DOI ↗", "https://doi.org/" + doi[1], doi[1]);
+  if (arxiv) link("arXiv ↗", "https://arxiv.org/abs/" + arxiv[1], "arXiv:" + arxiv[1]);
+  link("Google Scholar ↗", "https://scholar.google.com/scholar?q=" + q, "Search Google Scholar");
+  link("Semantic Scholar ↗", "https://www.semanticscholar.org/search?q=" + q, "Search Semantic Scholar");
+  if (title && !arxiv) link("arXiv search ↗", "https://arxiv.org/search/?searchtype=title&query=" + q, "Search arXiv titles");
+  link("Google ↗", "https://www.google.com/search?q=" + q, "Search the web");
+
+  const copy = el("button", "cite-act", "Copy reference");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(entry.raw);
+      copy.textContent = "copied ✓";
+      setTimeout(() => { copy.textContent = "Copy reference"; }, 1200);
+    } catch (e) { setStatus("clipboard blocked", "error"); }
+  });
+  row.append(copy);
+  if (offline) {
+    const retry = el("button", "cite-act", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      retry.textContent = "retrying…";
+      let again;
+      try { again = await resolveCite(entry, true); } catch (e) { again = { found: false, error: e.message }; }
+      const fresh = citeBlock(entry);
+      box.replaceWith(fresh);
+      fillCiteBlock(fresh, again, entry, true);
+    });
+    row.append(retry);
+  }
+  box.append(row);
+}
+
+function fillCiteBlock(box, rec, entry, single) {
+  const state_el = box.querySelector(".cite-state");
+  if (!rec || !rec.found) {
+    // Degrade to the raw reference, plus ways to find the work elsewhere.
+    citeFallback(box, rec, entry);
+    return;
+  }
+  if (state_el) state_el.remove();
+  box.querySelector(".cite-raw").classList.add("cite-raw-dim");
+
+  const head = el("div", "cite-title", rec.title || entry.raw);
+  box.insertBefore(head, box.querySelector(".cite-raw"));
+
+  const bits = [];
+  if (rec.authors && rec.authors.length) {
+    bits.push(rec.authors[0] + (rec.authors.length > 1 ? " et al." : ""));
+  }
+  if (rec.year) bits.push(String(rec.year));
+  if (rec.venue) bits.push(rec.venue);
+  if (bits.length) box.insertBefore(el("div", "cite-meta", bits.join(" · ")), box.querySelector(".cite-raw"));
+
+  // Abstracts are long; only worth the space when the marker is a single cite.
+  if (single && rec.abstract) {
+    box.append(el("div", "cite-abstract", rec.abstract));
+  }
+  citeActions(box, rec, entry);
+}
+
+function positionCiteCard(card, marker) {
+  card.style.left = "0px";
+  card.style.top = "0px";
+  const m = marker.getBoundingClientRect();
+  const c = card.getBoundingClientRect();
+  const pad = 8;
+  let left = m.left + m.width / 2 - c.width / 2;
+  left = Math.max(pad, Math.min(left, window.innerWidth - c.width - pad));
+  // Prefer below the marker; flip above when there isn't room.
+  let top = m.bottom + 6;
+  if (top + c.height > window.innerHeight - pad) {
+    top = Math.max(pad, m.top - c.height - 6);
+  }
+  card.style.left = left + "px";
+  card.style.top = top + "px";
+}
+
+async function showCiteCard(marker) {
+  clearTimeout(citeHideTimer);
+  const cites = state.cites;
+  if (!cites) return;
+  const entries = (marker.dataset.keys || "")
+    .split("|")
+    .map((k) => cites.byKey.get(k))
+    .filter(Boolean);
+  if (!entries.length) return;
+
+  const card = $("#cite-card");
+  const token = ++citeShowToken;
+  card.innerHTML = "";
+  for (const e of entries) card.append(citeBlock(e));
+  card.hidden = false;
+  positionCiteCard(card, marker);
+
+  const single = entries.length === 1;
+  await Promise.all(entries.map(async (entry) => {
+    let rec = null;
+    try {
+      rec = await resolveCite(entry);
+    } catch (e) {
+      rec = { found: false, error: e.message };
+    }
+    if (token !== citeShowToken) return; // a different marker took over
+    const box = card.querySelector(`.cite-entry[data-key="${CSS.escape(entry.key)}"]`);
+    if (box) fillCiteBlock(box, rec, entry, single);
+  }));
+  if (token === citeShowToken && !card.hidden) positionCiteCard(card, marker);
 }
 
 // ---- Text selection → highlight -------------------------------------------
@@ -632,7 +1632,7 @@ function renderHighlights() {
 }
 
 // Show a "more"/"less" toggle only when the (clamped) text actually overflows.
-function addMoreToggle(card, htext) {
+function addMoreToggle(card, htext, metaSel = ".hmeta") {
   if (htext.scrollHeight - htext.clientHeight <= 2) return; // fits in the clamp
   const toggle = el("button", "more", "more");
   toggle.addEventListener("click", (ev) => {
@@ -640,7 +1640,7 @@ function addMoreToggle(card, htext) {
     const clamped = htext.classList.toggle("clamped");
     toggle.textContent = clamped ? "more" : "less";
   });
-  card.insertBefore(toggle, card.querySelector(".hmeta"));
+  card.insertBefore(toggle, card.querySelector(metaSel));
 }
 
 async function deleteHighlight(hid) {
@@ -655,45 +1655,9 @@ async function deleteHighlight(hid) {
 async function refreshCurrentPaperMeta() {
   state.paper = await api(`/api/papers/${encodeURIComponent(state.paperId)}`);
   renderHighlights();
+  renderPaperInfo();
   redrawAllHighlights();
-  await loadPapers();
-  markActive(state.paperId);
-}
-
-// ---- Search ----------------------------------------------------------------
-
-let searchTimer = null;
-function onSearchInput() {
-  // The semantic/keyword switch only matters once there's a query to run.
-  $("#searchmode").hidden = !$("#q").value.trim();
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(runSearch, 250);
-}
-
-async function runSearch() {
-  const q = $("#q").value.trim();
-  const box = $("#results");
-  if (!q) { box.innerHTML = ""; return; }
-  const mode = document.querySelector('input[name=mode]:checked').value;
-  try {
-    const rows = await api(`/api/search?q=${encodeURIComponent(q)}&mode=${mode}&k=10`);
-    box.innerHTML = "";
-    if (!rows.length) { box.appendChild(el("div", "empty", "No matches.")); return; }
-    for (const r of rows) {
-      const d = el("div", "result");
-      const head = el("div");
-      head.append(el("span", "rscore", r.score.toFixed(3) + "  "));
-      head.append(document.createTextNode(r.title || r.paper_id));
-      d.append(head);
-      d.append(el("div", null, (r.text || r.note || "").slice(0, 160)));
-      d.append(el("div", "rmeta", `${mode} · ${r.page ? "p." + r.page : "p.?"} · ${r.tier}`));
-      d.addEventListener("click", () => openPaper(r.paper_id, r.page || undefined));
-      box.appendChild(d);
-    }
-  } catch (e) {
-    box.innerHTML = "";
-    box.appendChild(el("div", "empty", "search error: " + e.message));
-  }
+  await refreshLibrary();
 }
 
 async function reindex() {
@@ -701,6 +1665,8 @@ async function reindex() {
   try {
     const r = await api("/api/reindex", { method: "POST" });
     setStatus(`indexed ${r.indexed} highlight(s)`);
+    hlsView.resultsKey = ""; // re-run any search against the new index
+    if (currentView === "highlights") renderHighlightsView();
   } catch (e) {
     setStatus("reindex failed: " + e.message, "error");
   }
@@ -731,6 +1697,28 @@ function cycleTheme() {
 
 setTheme(currentTheme()); // sync the button label with the already-applied theme
 $("#theme").addEventListener("click", cycleTheme);
+
+// Citation cards: delegated, because markers are created per page render.
+// focusin as well as mouseover, so the cards are reachable by keyboard.
+$("#pages").addEventListener("mouseover", (e) => {
+  const b = e.target.closest(".cite-marker");
+  if (b) showCiteCard(b);
+});
+$("#pages").addEventListener("focusin", (e) => {
+  const b = e.target.closest(".cite-marker");
+  if (b) showCiteCard(b);
+});
+$("#pages").addEventListener("mouseout", (e) => {
+  if (e.target.closest(".cite-marker")) scheduleHideCiteCard();
+});
+$("#pages").addEventListener("focusout", (e) => {
+  if (e.target.closest(".cite-marker")) scheduleHideCiteCard();
+});
+$("#cite-card").addEventListener("mouseenter", () => clearTimeout(citeHideTimer));
+$("#cite-card").addEventListener("mouseleave", scheduleHideCiteCard);
+// Scrolling moves the page under a card anchored to the viewport.
+$("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
+
 document.addEventListener("selectionchange", onSelectionChange);
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
@@ -738,9 +1726,47 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
   b.addEventListener("click", () => makeHighlight(b.dataset.color));
 });
 setHlColor(state.hlColor); // mark the default swatch active
-$("#q").addEventListener("input", onSearchInput);
-document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener("change", runSearch));
 $("#reindex").addEventListener("click", reindex);
+
+// Top-bar search: goes to the Highlights page with the query.
+$("#gsearch").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#gq").value.trim();
+  $("#gq").value = ""; // the query moves to the Highlights page's own box
+  $("#gq").blur();
+  location.hash = "#/highlights" + (q ? "?q=" + encodeURIComponent(q) : "");
+});
+
+// Papers page controls.
+$("#papers-q").addEventListener("input", (e) => { papersView.q = e.target.value; renderPapers(); });
+$("#papers-sort").addEventListener("change", (e) => { papersView.sort = e.target.value; renderPapers(); });
+
+// Highlights page controls.
+let hlsTimer = null;
+$("#hls-q").addEventListener("input", (e) => {
+  clearTimeout(hlsTimer);
+  hlsTimer = setTimeout(() => { hlsView.q = e.target.value.trim(); syncHlsHash(); renderHighlightsView(); }, 300);
+});
+document.querySelectorAll("input[name=hmode]").forEach((r) => r.addEventListener("change", (e) => {
+  hlsView.mode = e.target.value;
+  renderHighlightsView();
+}));
+document.querySelectorAll("#hls-group button").forEach((b) => b.addEventListener("click", () => {
+  hlsView.group = b.dataset.group;
+  renderHighlightsView();
+}));
+$("#hls-export").addEventListener("click", exportHighlightsMarkdown);
+
+// Reader panel tabs (arrow keys move between them, per the ARIA tabs pattern).
+$("#tab-hl").addEventListener("click", () => selectTab("#tab-hl"));
+$("#tab-info").addEventListener("click", () => selectTab("#tab-info"));
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const next = e.target.id === "tab-hl" ? "#tab-info" : "#tab-hl";
+  selectTab(next);
+  $(next).focus();
+  e.preventDefault();
+});
 
 $("#pg-prev").addEventListener("click", () => gotoPage(state.currentPage - 1));
 $("#pg-next").addEventListener("click", () => gotoPage(state.currentPage + 1));
@@ -754,8 +1780,16 @@ $("#zoom-fitpage").addEventListener("click", fitToPage);
 // Keyboard: arrows page, +/- zoom (ignore while typing in a field).
 document.addEventListener("keydown", (e) => {
   const t = e.target;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-  if (!state.pdfDoc) return;
+  // Escape closes the citation card wherever focus is.
+  if (e.key === "Escape" && !$("#cite-card").hidden) {
+    hideCiteCard();
+    if (t && t.closest && t.closest(".cite-marker")) t.blur();
+    return;
+  }
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+  // "/" jumps to search from anywhere, like most research tools.
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { $("#gq").focus(); e.preventDefault(); return; }
+  if (currentView !== "reader" || !state.pdfDoc) return;
   if (e.key === "ArrowRight" || e.key === "PageDown") { gotoPage(state.currentPage + 1); e.preventDefault(); }
   else if (e.key === "ArrowLeft" || e.key === "PageUp") { gotoPage(state.currentPage - 1); e.preventDefault(); }
   else if (e.key === "+" || e.key === "=") { zoomBy(1.2); e.preventDefault(); }
@@ -777,6 +1811,9 @@ window.addEventListener("scroll", scheduleCurrentPageUpdate, { passive: true });
 let resizeTimer = null;
 window.addEventListener("resize", () => {
   if (!state.fitMode || !state.pages.length) return;
+  // Hidden reader: #pages is 0 px wide, so a fit now would shrink to the
+  // minimum zoom. Refit when the reader is shown again instead.
+  if (currentView !== "reader") { readerNeedsRefit = true; return; }
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (state.fitMode === "page") fitToPage();
@@ -784,5 +1821,8 @@ window.addEventListener("resize", () => {
   }, 150);
 });
 
-loadPapers().catch((e) => setStatus(e.message, "error"));
-showWelcome();
+window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
+refreshLibrary()
+  .catch((e) => setStatus(e.message, "error"))
+  .then(() => route())
+  .catch((e) => setStatus(e.message, "error"));

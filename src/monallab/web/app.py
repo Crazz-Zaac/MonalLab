@@ -99,6 +99,7 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
         "authors": paper.authors,
         "year": paper.year,
         "venue": paper.venue,
+        "doi": paper.doi,
         "tier": tier,
         "n_highlights": len(paper.highlights),
         "has_pdf": has_pdf,
@@ -219,6 +220,37 @@ def create_app(project: Project | None = None) -> FastAPI:
             "papers": [s for _latest, s in paper_rows[: max(0, papers)]],
             "highlights": hl_rows[: max(0, highlights)],
         }
+
+    @app.get("/api/highlights")
+    def all_highlights() -> list[dict[str, Any]]:
+        """Every highlight in the library, newest first, with its paper.
+
+        Backs the Highlights page (filter by colour/tag/paper, group by paper).
+        Search stays on /api/search; this is the unfiltered list it narrows.
+        """
+        rows: list[dict[str, Any]] = []
+        for sc, tier in proj.iter_sidecars():
+            try:
+                paper = load_sidecar(sc)
+            except Exception:
+                continue
+            for h in paper.highlights:
+                rows.append({
+                    "paper_id": paper.paper_id,
+                    "title": paper.title,
+                    "authors": paper.authors,
+                    "year": paper.year,
+                    "tier": tier,
+                    "id": h.id,
+                    "text": h.text,
+                    "note": h.note,
+                    "tags": h.tags,
+                    "page": h.page,
+                    "color": h.color,
+                    "created_at": h.created_at,
+                })
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        return rows
 
     @app.get("/api/papers/{paper_id}")
     def get_paper(paper_id: str) -> dict[str, Any]:

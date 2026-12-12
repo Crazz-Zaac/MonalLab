@@ -117,15 +117,16 @@ def test_vision_page_served(tmp_path):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
 
-    # Both tools carry the same Reader | Vision product switcher in the top bar.
-    reader = client.get("/").text
-    for page in (reader, r.text):
-        assert 'class="apptabs"' in page
-        assert ">Reader<" in page and ">Vision<" in page
-
-    # The reader links to Vision, and Vision links back.
-    assert 'href="vision/"' in reader
-    assert 'href="../"' in r.text
+    # The library's left navigation reaches every view and Vision…
+    library = client.get("/").text
+    for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
+                 'href="vision/#images"', 'href="vision/#compare"', 'href="vision/#videos"'):
+        assert href in library
+    # …and Vision's switcher links back to the library home.
+    assert 'class="apptabs"' in r.text
+    assert 'href="../#/home"' in r.text and ">Literature<" in r.text
+    # Vision opens the workspace named in its URL (sidebar deep links).
+    assert "#compare" in r.text and "hashchange" in r.text
 
 
 def test_highlight_text_is_dehyphenated(tmp_path):
@@ -166,6 +167,24 @@ def test_recent_lists_papers_and_highlights(tmp_path):
 
     # Limits are honoured.
     assert len(client.get("/api/recent?highlights=1").json()["highlights"]) == 1
+
+
+def test_all_highlights_lists_every_highlight_with_its_paper(tmp_path):
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+    assert client.get("/api/highlights").json() == []
+
+    client.post("/api/papers/demo2020/highlights",
+                json={"text": "first point", "page": 1, "color": "green", "tags": ["method"]})
+    client.post("/api/papers/demo2020/highlights",
+                json={"text": "second point", "page": 4, "note": "check this"})
+
+    rows = client.get("/api/highlights").json()
+    assert [r["text"] for r in rows] == ["second point", "first point"]  # newest first
+    first = rows[1]
+    assert first["paper_id"] == "demo2020" and first["title"] == "Demo Paper"
+    assert first["color"] == "green" and first["tags"] == ["method"] and first["page"] == 1
+    assert rows[0]["note"] == "check this"
+    assert {"id", "created_at", "tier"} <= set(first)
 
 
 def test_cache_headers(tmp_path):

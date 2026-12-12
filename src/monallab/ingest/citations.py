@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -37,13 +38,42 @@ _HEADING = re.compile(
 # Entry markers: "[12] ..." or "12. ..." at the start of a line.
 _BRACKET_MARKER = re.compile(r"(?m)^[ \t]*\[(\d{1,3})\][ \t]*")
 _DOTTED_MARKER = re.compile(r"(?m)^[ \t]*(\d{1,3})\.[ \t]+(?=[A-Z\"'(])")
-# A 4-digit year that looks like a publication year.
-_YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
+# A 4-digit publication year, optionally with a disambiguating letter
+# ("2019c"), but not part of an arXiv id ("2002.09405"), DOI or ISSN.
+# The old ``\b2019\b`` missed "2019c." — such an entry never closed and
+# swallowed the next one.
+_YEAR = re.compile(r"(?<![\d.:/-])(19[5-9]\d|20[0-4]\d)([a-z]?)(?![\d]|\.\d)")
+# A bare page number, alone on its line between entries.
+_PAGE_NUMBER_LINE = re.compile(r"^\d{1,4}$")
 
 MIN_ENTRIES = 3  # below this, a split is more likely a false positive than a parse
 MAX_QUERY = 300  # a reference string longer than this adds noise, not signal
 MIN_RAW = 25  # authors + title + year never fit in less; shorter is page furniture
 _SENTENCE_END = re.compile(r"\.\s*$")
+# A page number glued to the last entry on a page: "...i457–i466, 2018. 12"
+_TRAILING_PAGENO = re.compile(r"(?<=\.)\s+\d{1,3}\s*$")
+# Where a reference stops being authors + title and turns into the venue.
+_VENUE_START = re.compile(
+    r"\.\s+(?:In\s|In:\s|Proceedings|Proc\.|Advances in|arXiv|CoRR|Journal|Trans\.)"
+)
+# Accept a lookup only if it plausibly *is* this reference (see _verify).
+MIN_TITLE_OVERLAP = 0.6  # with a matching first author or year
+STRONG_TITLE_OVERLAP = 0.85  # on its own
+SEARCH_CANDIDATES = 5
+RESOLVE_CACHE_KIND = "res2"  # bumped: "res" entries were stored unverified
+
+
+def _norm(text: str) -> str:
+    """NFKC-normalise: PDF ligatures ("ﬁngerprints") become plain letters."""
+    return unicodedata.normalize("NFKC", text or "")
+
+
+def _strip_trailing_page_number(raw: str) -> str:
+    return _TRAILING_PAGENO.sub("", raw)
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{3,}", _norm(text).lower()))
 
 
 @dataclass
@@ -114,28 +144,40 @@ def references_text(pdf_path: Path, max_tail_pages: int = 12) -> str:
 
 
 def _lead_surname(raw: str) -> str:
-    """The first author's surname, for an author–year key.
+    """The first author's surname, lower-cased.
 
-    Handles both orders a bibliography uses, by taking the words before the
-    first comma or period and keeping the last one:
-    "Kipf, T. N., & Welling" -> Kipf; "Emmanuel Abbe. Community..." -> Abbe;
-    "Radhakrishna Achanta, Appu Shaji..." -> Achanta.
+    Used for author–year keys and to check a lookup against the reference.
+    Handles both name orders a bibliography uses by taking the first author
+    (up to the first comma, " and ", or a full stop that ends a word rather
+    than an initial) and keeping its last word of two or more letters:
+    "Kipf, T. N., & Welling" -> kipf; "Emmanuel Abbe. Community..." -> abbe;
+    "David K. Duvenaud, Dougal..." -> duvenaud (the "K." initial is skipped).
     """
-    head = re.split(r"[,.]", raw.strip(), maxsplit=1)[0]
-    words = re.findall(r"[A-Za-z’'-]{2,}", head)
+    head = re.split(r",|\s+and\s+|&|(?<=[a-z]{2})\.\s", _norm(raw).strip(), maxsplit=1)[0]
+    words = re.findall(r"[A-Za-zÀ-ÿ’'-]{2,}", head)
     return words[-1].lower() if words else "ref"
 
 
+def _last_year(raw: str) -> re.Match[str] | None:
+    """The publication year: the *last* year-like token, since venue names
+    ("Proceedings of the 2014 conference …") and arXiv ids come before it."""
+    last = None
+    for last in _YEAR.finditer(raw):  # noqa: B007 — we want the final match
+        pass
+    return last
+
+
 def _authors_and_year(raw: str) -> tuple[list[str], int | None]:
-    year_match = _YEAR.search(raw)
+    year_match = _last_year(raw)
     year = int(year_match.group(1)) if year_match else None
-    head = raw[: year_match.start()] if year_match else raw[:120]
-    surnames = re.findall(r"\b([A-Z][a-z]{2,})\b", head)
-    return surnames[:8], year
+    # Only the first author is parsed reliably; the old capitalised-word scrape
+    # returned first names and title words ("Albert", "Emergence", "Science").
+    lead = _lead_surname(raw)
+    return ([] if lead == "ref" else [lead]), year
 
 
 def _entry(key: str, raw: str) -> BibEntry:
-    raw = dehyphenate(raw)
+    raw = _strip_trailing_page_number(dehyphenate(_norm(raw)))
     authors, year = _authors_and_year(raw)
     return BibEntry(key=key, raw=raw, year=year, authors=authors)
 
@@ -179,7 +221,9 @@ def _split_author_year(text: str) -> list[BibEntry]:
         if len(raw) < MIN_RAW:
             return
         e = _entry("", raw)
-        e.key = f"{_lead_surname(raw)}{e.year or ''}"
+        ym = _last_year(e.raw)
+        # Keep the letter: "Maron 2019b" and "Maron 2019c" are different works.
+        e.key = f"{_lead_surname(e.raw)}{ym.group(1) + ym.group(2) if ym else ''}"
         out.append(e)
 
     for line in text.splitlines():
@@ -207,6 +251,37 @@ def _plausible(entries: list[BibEntry]) -> bool:
     return with_year >= len(entries) * 0.6 and long_enough >= len(entries) * 0.6
 
 
+def _drop_running_headers(text: str) -> str:
+    """Remove page furniture that extraction interleaves with references.
+
+    Running headers ("Dwivedi, Joshi, Luu, … and Bresson", "Benchmarking
+    Graph Neural Networks") and bare page numbers otherwise get glued onto the
+    next entry ("41 Dwivedi, … Bresson Dominique Beaini, …"), giving it the
+    wrong first author. A header repeats on every page; a reference line does
+    not, and almost every reference line carries a year or ends a sentence.
+    """
+    lines = text.splitlines()
+    shape = [re.sub(r"\d+", "#", ln.strip()) for ln in lines]
+    counts: dict[str, int] = {}
+    for sh in shape:
+        if sh:
+            counts[sh] = counts.get(sh, 0) + 1
+    kept = []
+    for ln, sh in zip(lines, shape):
+        stripped = ln.strip()
+        if _PAGE_NUMBER_LINE.match(stripped):
+            continue
+        if (
+            counts.get(sh, 0) >= 2
+            and len(stripped) <= 90
+            and not _YEAR.search(stripped)
+            and not re.search(r"[.?!]$", stripped)
+        ):
+            continue
+        kept.append(ln)
+    return "\n".join(kept)
+
+
 def parse_entries(refs_text: str) -> dict[str, Any]:
     """Parse a references block into ``{"style": ..., "entries": [...]}``.
 
@@ -214,6 +289,7 @@ def parse_entries(refs_text: str) -> dict[str, Any]:
     first because their markers are unambiguous; the unmarked split is the
     fallback, and anything implausible comes back as "none".
     """
+    refs_text = _drop_running_headers(_norm(refs_text))
     if refs_text.strip():
         for style, entries in (
             ("numeric", _split_on(_BRACKET_MARKER, refs_text)),
@@ -274,18 +350,92 @@ def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
     return parsed
 
 
+# End of the author list: a full stop after a surname (two lower-case letters
+# or a closing parenthesis), not after an initial like "K.".
+_AUTHORS_END = re.compile(r"(?:(?<=[a-z\u00df-\u00ff]{2})|(?<=\)))\.\s+(?=[A-Z0-9\"“‘'])")
+_TITLE_END = re.compile(r"[.?!](?=\s+[A-Z(]|\s*$)")
+# ACM style puts the year between the author list and the title:
+# "A. Andoni and P. Indyk. 2006. Near-optimal hashing …". Left in place, the
+# first segment after the authors is just "2006" — too short to be a title, so
+# every reference in such a paper lost its title and fell back to full-text
+# search, which ranks reference strings poorly.
+_LEADING_YEAR = re.compile(r"^(?:19[5-9]\d|20[0-4]\d)[a-z]?\s*\.\s+")
+
+
+def extract_title(raw: str) -> str | None:
+    """Best-effort title from "Authors. Title. Venue, year." references.
+
+    Not stored on ``BibEntry`` (see its docstring): it is only a search hint.
+    A wrong guess costs nothing, because every hit is still checked by
+    ``_verify`` against the whole raw string.
+    """
+    raw = _norm(raw)
+    m = _AUTHORS_END.search(raw)
+    if not m:
+        return None
+    rest = _LEADING_YEAR.sub("", raw[m.end():])
+    # Stop at the venue when it is named. _TITLE_END needs a capital after the
+    # full stop, which lower-case venues ("arXiv", "bioRxiv") don't give, so the
+    # title would otherwise run on into "… systems. arXiv preprint arXiv:…".
+    venue = _VENUE_START.search(rest)
+    if venue:
+        rest = rest[: venue.start() + 1]  # keep the stop for _TITLE_END to anchor on
+    e = _TITLE_END.search(rest)
+    title = (rest[: e.start() + (1 if rest[e.start()] in "?!" else 0)] if e else rest).strip()
+    title = re.sub(r"([’”'\"])(?=\w)", r"\1 ", title)  # "‘small-world’networks"
+    title = re.sub(r"[“”‘’\"]", "", title).strip()
+    return title if len(title) >= 12 else None
+
+
+def search_query(raw: str) -> str:
+    """Authors + title only: venue boilerplate ("In Advances in Neural
+    Information Processing Systems …") swamps OpenAlex's relevance ranking."""
+    raw = _norm(raw).strip()
+    m = _VENUE_START.search(raw)
+    head = raw[: m.start()] if m and m.start() > 20 else raw
+    return head[:MAX_QUERY]
+
+
+def _verify(raw: str, cand: dict[str, Any]) -> bool:
+    """Is this OpenAlex hit really the referenced work?
+
+    OpenAlex always returns *something*. Taking the top hit blindly sent a
+    Duvenaud et al. reference to "Hyperbolic Graph Neural Networks" (shared
+    words: graph, neural, networks, NeurIPS). Require most of the candidate's
+    title to appear in the reference, plus a matching first author or year,
+    unless the title match alone is near-total.
+    """
+    title = _tokens(cand.get("title") or "")
+    if not title:
+        return False
+    overlap = len(title & _tokens(raw)) / len(title)
+    if overlap >= STRONG_TITLE_OVERLAP:
+        return True
+    if overlap < MIN_TITLE_OVERLAP:
+        return False
+    lead = _lead_surname(raw)
+    authors = [_norm(a).lower() for a in cand.get("authors") or []]
+    author_ok = bool(authors) and lead != "ref" and lead in authors[0]
+    year_m = _last_year(raw)
+    year_ok = bool(year_m and cand.get("year")) and (
+        abs(int(year_m.group(1)) - int(cand["year"])) <= 1
+    )
+    return author_ok or year_ok
+
+
 def resolve(project: Any, query: str, *, allow_network: bool = True) -> dict[str, Any]:
     """Resolve a reference string to OpenAlex metadata.
 
-    Returns ``{"found": bool, ...metadata}``. A definitive "no match" is cached
-    so we don't ask again; a *network failure* is not, so the lookup retries
-    once the machine is back online. Never raises.
+    Returns ``{"found": bool, ...metadata}``. Only a *verified* hit counts as
+    found (see ``_verify``); otherwise the card falls back to the raw string. A
+    definitive "no match" is cached so we don't ask again; a *network failure*
+    is not, so the lookup retries once the machine is back online. Never raises.
     """
-    query = (query or "").strip()
+    query = _strip_trailing_page_number(_norm(query).strip())
     if not query:
         return {"found": False, "error": "empty query"}
 
-    path = _cache_path(project, "res", query)
+    path = _cache_path(project, RESOLVE_CACHE_KIND, query)
     cached = _read_cache(path)
     if cached is not None:
         return {**cached, "cached": True}
@@ -295,13 +445,30 @@ def resolve(project: Any, query: str, *, allow_network: bool = True) -> dict[str
 
     from . import openalex
 
+    # Title search first: OpenAlex's full-text search ranks whole reference
+    # strings poorly (on a real paper it missed even Kipf & Welling's GCN),
+    # while title matching finds most references. Full-text search is the
+    # fallback for references whose title can't be parsed or isn't matched.
+    attempts: list[tuple[str, bool]] = []
+    title = extract_title(query)
+    if title:
+        attempts.append((title, True))
+    attempts.append((search_query(query), False))
+
+    best = None
     try:
-        hits = openalex.search(query, limit=1, oa_only=False)
+        for q, title_only in attempts:
+            hits = openalex.search(
+                q, limit=SEARCH_CANDIDATES, oa_only=False, title_only=title_only
+            )
+            best = next((h for h in hits if _verify(query, h)), None)
+            if best:
+                break
     except openalex.OpenAlexError as e:
         # Transient: do not cache, so it can succeed later.
         return {"found": False, "error": str(e), "cached": False}
 
-    payload: dict[str, Any] = {"found": False} if not hits else {"found": True, **hits[0]}
+    payload: dict[str, Any] = {"found": True, **best} if best else {"found": False}
     _write_cache(path, payload)
     return {**payload, "cached": False}
 

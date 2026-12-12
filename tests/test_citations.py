@@ -131,7 +131,7 @@ def test_resolve_caches_hits_and_skips_the_network_next_time(tmp_path, monkeypat
     proj = _project(tmp_path)
     calls = []
 
-    def fake_search(query, limit=5, oa_only=True, venue=None):
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
         calls.append(query)
         return [{
             "paper_id": "kipf2017semi", "title": "Semi-supervised classification",
@@ -167,15 +167,17 @@ def test_resolve_caches_a_definitive_miss_but_not_a_network_error(tmp_path, monk
         raise openalex.OpenAlexError("offline")
 
     monkeypatch.setattr("monallab.ingest.openalex.search", boom)
-    out = citations.resolve(proj, "a different query")
+    later = "Ann Lee. Later success in citation lookup. JMLR, 2020."
+    out = citations.resolve(proj, later)
     assert out["found"] is False and "offline" in out["error"]
     # Transient failures are NOT cached, so it can succeed once back online.
     monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [
-        {"paper_id": "x2020y", "title": "Later success", "authors": [], "year": 2020,
+        {"paper_id": "lee2020later", "title": "Later success in citation lookup",
+         "authors": ["Ann Lee"], "year": 2020,
          "venue": "", "doi": "", "abstract": "", "is_oa": False, "pdf_url": "",
          "oa_url": ""}
     ])
-    assert citations.resolve(proj, "a different query")["found"] is True
+    assert citations.resolve(proj, later)["found"] is True
 
 
 def test_resolve_cached_only_never_calls_the_network(tmp_path, monkeypatch):
@@ -284,7 +286,8 @@ def test_add_citation_creates_a_paper(tmp_path, monkeypatch):
          "is_oa": True, "pdf_url": "", "oa_url": ""}
     ])
 
-    r = client.post("/api/citations/add", json={"query": "Kipf 2017"})
+    r = client.post("/api/citations/add", json={
+        "query": "T. Kipf and M. Welling. Semi-supervised classification. ICLR, 2017."})
     assert r.status_code == 200
     assert r.json()["paper_id"] == "kipf2017semi"
 
@@ -300,3 +303,166 @@ def test_add_citation_404s_when_unresolvable(tmp_path, monkeypatch):
     monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [])
 
     assert client.post("/api/citations/add", json={"query": "???"}).status_code == 404
+
+
+# --- regressions found while testing the reader (#56) -------------------------
+
+DUVENAUD = (
+    "David K. Duvenaud, Dougal Maclaurin, Jorge Aguilera-Iparraguirre, Rafael "
+    "Bombarell, Timothy Hirzel, Alán Aspuru-Guzik, and Ryan P. Adams. Convolutional "
+    "networks on graphs for learning molecular \ufb01ngerprints. In Advances in Neural "
+    "Information Processing Systems 28, pages 2224–2232, 2015."
+)
+HGNN = {"paper_id": "liu2019hyperbolic", "title": "Hyperbolic Graph Neural Networks",
+        "authors": ["Qi Liu", "Maximilian Nickel", "Douwe Kiela"], "year": 2019,
+        "venue": "NeurIPS", "doi": "", "abstract": "", "is_oa": True, "pdf_url": "",
+        "oa_url": ""}
+DUV = {"paper_id": "duvenaud2015convolutional",
+       "title": "Convolutional Networks on Graphs for Learning Molecular Fingerprints",
+       "authors": ["David Duvenaud", "Dougal Maclaurin"], "year": 2015, "venue": "NeurIPS",
+       "doi": "", "abstract": "", "is_oa": True, "pdf_url": "", "oa_url": ""}
+
+
+def test_resolve_rejects_an_unrelated_top_hit(tmp_path, monkeypatch):
+    """OpenAlex's top hit shared only generic words with the reference and was
+    shown as if it were the cited paper (it was the paper being read)."""
+    proj = _project(tmp_path)
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [HGNN])
+    assert citations.resolve(proj, DUVENAUD)["found"] is False
+
+
+def test_resolve_picks_the_verified_candidate_not_the_first(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    seen = {}
+
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
+        seen.setdefault("calls", []).append((query, title_only))
+        seen["limit"] = limit
+        return [HGNN, DUV]
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", fake_search)
+    out = citations.resolve(proj, DUVENAUD)
+    assert out["found"] is True and out["paper_id"] == "duvenaud2015convolutional"
+    assert seen["limit"] > 1
+    # The parsed title is searched first, with the ligature normalised.
+    first_query, title_only = seen["calls"][0]
+    assert title_only is True
+    assert first_query == "Convolutional networks on graphs for learning molecular fingerprints"
+
+
+def test_falls_back_to_full_text_search_without_venue_boilerplate(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    calls = []
+
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
+        calls.append((query, title_only))
+        return [DUV] if not title_only else []
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", fake_search)
+    assert citations.resolve(proj, DUVENAUD)["found"] is True
+    assert [t for _, t in calls] == [True, False]
+    assert "Advances in Neural" not in calls[1][0]
+
+
+def test_extract_title_from_common_reference_shapes():
+    assert citations.extract_title(DUVENAUD) == (
+        "Convolutional networks on graphs for learning molecular fingerprints")
+    assert citations.extract_title(
+        "Thomas N. Kipf and Max Welling. Semi-supervised classification with graph "
+        "convolutional networks. In ICLR, 2017.") == (
+        "Semi-supervised classification with graph convolutional networks")
+    assert citations.extract_title(
+        "Duncan J Watts and Steven H Strogatz. Collective dynamics of \u2018small-world\u2019"
+        "networks. Nature, 393(6684):440, 1998.") == (
+        "Collective dynamics of small-world networks")
+    assert citations.extract_title("no title here") is None
+
+
+def test_extract_title_from_acm_style_year_before_title():
+    """ACM style puts the year between the authors and the title.
+
+    Real shape from literature/open_access/ying2018graph.pdf. Without handling
+    it, the segment after the author list is just "2006", which is too short to
+    be a title, so every reference in such a paper fell back to full-text
+    search — the path that ranks reference strings poorly.
+    """
+    assert citations.extract_title(
+        "A. Andoni and P. Indyk. 2006. Near-optimal hashing algorithms for "
+        "approximate nearest neighbor in high dimensions. In FOCS.") == (
+        "Near-optimal hashing algorithms for approximate nearest neighbor in "
+        "high dimensions")
+    assert citations.extract_title(
+        "T. Bansal, D. Belanger, and A. McCallum. 2016. Ask the GRU: Multi-task "
+        "learning for deep text recommendations. In RecSys. ACM.") == (
+        "Ask the GRU: Multi-task learning for deep text recommendations")
+    # A year suffix ("2016a.") is just as much a year.
+    assert citations.extract_title(
+        "M. Abadi and A. Agarwal. 2016a. Tensorflow: Large-scale machine "
+        "learning on heterogeneous systems. arXiv.") == (
+        "Tensorflow: Large-scale machine learning on heterogeneous systems")
+
+
+def test_lead_surname_skips_initials():
+    assert citations._lead_surname(DUVENAUD) == "duvenaud"
+    assert citations._lead_surname("Kipf, T. N., & Welling, M. Semi.") == "kipf"
+    assert citations._lead_surname("Emmanuel Abbe. Community detection. JMLR, 2017.") == "abbe"
+
+
+def test_trailing_page_number_is_stripped_from_the_last_entry():
+    text = "References\n[1] Ann Bell. A first long enough title. In ICML, 2018.\n" \
+           "[2] Carl Dunn. A second long enough title. In NeurIPS, 2019.\n" \
+           "[3] M. Zitnik. Modeling polypharmacy. Bioinformatics, 34(13):i457–i466, 2018. 12\n"
+    entries = citations.parse_entries(text)["entries"]
+    assert entries[-1]["raw"].endswith("2018.")
+
+
+# --- author-year bibliography from "Benchmarking Graph Neural Networks" -------
+# Real extraction shape: year-letter suffixes, a page number and a running
+# header between entries, and an arXiv id that looks like a year.
+BENCH_REFS = """References
+Haggai Maron, Heli Ben-Hamu, Nadav Shamir, and Yaron Lipman. Invariant and equivariant
+graph networks. International Conference on Learning Representations, 2019b.
+45
+Dwivedi, Joshi, Luu, Laurent, Bengio and Bresson
+Haggai Maron, Ethan Fetaya, Nimrod Segol, and Yaron Lipman. On the universality of
+invariant networks. International Conference on Machine Learning, 2019c.
+Péter Mernyei and Cătălina Cangea. Wiki-cs: A wikipedia-based benchmark for graph neural
+networks. arXiv preprint arXiv:2007.02901, 2020.
+46
+Benchmarking Graph Neural Networks
+Alvaro Sanchez-Gonzalez, Jonathan Godwin, Tobias Pfaff, Rex Ying, Jure Leskovec, and
+Peter W. Battaglia. Learning to simulate complex physics with graph networks. arXiv
+preprint arXiv:2002.09405, 2020.
+47
+Dwivedi, Joshi, Luu, Laurent, Bengio and Bresson
+Oriol Vinyals, Meire Fortunato, and Navdeep Jaitly. Pointer networks. In Advances in
+Neural Information Processing Systems, pages 2692–2700, 2015.
+48
+Benchmarking Graph Neural Networks
+Mikhail Belkin and Partha Niyogi. Laplacian eigenmaps for dimensionality reduction and
+data representation. Neural computation, 15(6):1373–1396, 2003.
+"""
+
+
+def test_author_year_keys_on_a_real_bibliography():
+    parsed = citations.parse_entries(BENCH_REFS)
+    assert parsed["style"] == "author-year"
+    keys = [e["key"] for e in parsed["entries"]]
+    assert keys == [
+        "maron2019b",  # suffix kept; entry closes on "2019b."
+        "maron2019c",
+        "mernyei2020",  # no longer swallowed by the Maron entry
+        "sanchez-gonzalez2020",  # not 2002 from arXiv:2002.09405
+        "vinyals2015",  # running header + page number not glued on
+        "belkin2003",  # first author, not "niyogi"
+    ]
+    for e in parsed["entries"]:
+        assert "Dwivedi, Joshi" not in e["raw"]
+        assert "Benchmarking Graph Neural Networks" not in e["raw"]
+
+
+def test_running_headers_and_page_numbers_are_dropped_but_references_kept():
+    text = citations._drop_running_headers(BENCH_REFS)
+    assert "\n45\n" not in text
+    assert "Dwivedi, Joshi, Luu" not in text
+    assert "Pointer networks." in text
