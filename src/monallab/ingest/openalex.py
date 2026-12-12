@@ -87,14 +87,29 @@ def search(
     limit: int = 5,
     oa_only: bool = True,
     venue: str | None = None,
+    title_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Query OpenAlex and return normalized records (metadata only)."""
+    """Query OpenAlex and return normalized records (metadata only).
+
+    ``title_only`` matches against titles (``filter=title.search``) instead of
+    the full-text ``search``. Use it when the title is known — e.g. parsed from
+    a reference — since full-text search ranks long reference strings poorly.
+    """
     per_page = min(max(limit, 1), 25)
     if venue:  # over-fetch, then filter venue client-side
         per_page = min(per_page * 3, 50)
-    params = {"search": query, "per-page": str(per_page)}
+    params = {"per-page": str(per_page)}
+    filters = []
+    if title_only:
+        # Commas separate filters in OpenAlex syntax; strip filter punctuation.
+        title = re.sub(r"\s+", " ", re.sub(r"[,:|!]+", " ", query)).strip()
+        filters.append("title.search:" + title)
+    else:
+        params["search"] = query
     if oa_only:
-        params["filter"] = "is_oa:true"
+        filters.append("is_oa:true")
+    if filters:
+        params["filter"] = ",".join(filters)
     url = f"{API}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}

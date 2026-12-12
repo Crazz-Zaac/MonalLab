@@ -542,7 +542,8 @@ function redrawAllHighlights() {
 // ---- Citation markers → hover cards (#56) ----------------------------------
 
 // Numeric in-text markers: [12], [1, 2], [1-3], [4–6].
-const CITE_NUMERIC = /\[(\d{1,3}(?:\s*[,;]\s*\d{1,3}|\s*[-–—]\s*\d{1,3})*)\]/g;
+// Whitespace is allowed inside the brackets: PDF.js often emits "[ 26 , 51 ]".
+const CITE_NUMERIC = /\[\s*(\d{1,3}(?:\s*[,;]\s*\d{1,3}|\s*[-–—]\s*\d{1,3})*)\s*\]/g;
 // Author–year: "Abbe (2017)", "Kipf and Welling (2017)", "Achanta et al. (2012)".
 const CITE_NARRATIVE =
   /([A-Z][A-Za-z’'-]{2,})(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z’'-]{2,}|&\s*[A-Z][A-Za-z’'-]{2,}))?[,\s]*\((\d{4})[a-z]?\)/g;
@@ -588,26 +589,64 @@ function citationMatches(text, style) {
   return out;
 }
 
-// Rects of text[start:end] inside `node`, as fractions of the page box.
-function rangeRects(node, start, end, box) {
+// The text layer as one string, with a map back to its text nodes. Citations
+// are matched on this joined string, not per node: in PDFs with hyperlinked
+// citations (most LaTeX/hyperref papers) PDF.js puts "[", "26", "," and "]"
+// in separate spans, so a per-node scan finds only the few markers that happen
+// to sit in a single span.
+function textLayerIndex(textLayer) {
+  const nodes = [];
+  let text = "";
+  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue || "";
+    if (!value) continue;
+    nodes.push({ node, start: text.length });
+    text += value;
+  }
+  return { text, nodes };
+}
+
+// Map an offset in the joined string to {node, offset}. `end` resolves to the
+// end of the previous node rather than the start of the next one.
+function locate(index, pos, end) {
+  const { nodes } = index;
+  let lo = 0, hi = nodes.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (nodes[mid].start < pos || (!end && nodes[mid].start === pos)) lo = mid;
+    else hi = mid - 1;
+  }
+  const n = nodes[lo];
+  return { node: n.node, offset: pos - n.start };
+}
+
+// One box (as fractions of the page) around text[start:end] on its first line.
+// A marker split across spans yields one client rect per span; merge them.
+function matchBox(index, start, end, box) {
+  const a = locate(index, start, false);
+  const b = locate(index, end, true);
   const range = document.createRange();
   try {
-    range.setStart(node, start);
-    range.setEnd(node, end);
+    range.setStart(a.node, a.offset);
+    range.setEnd(b.node, b.offset);
   } catch (e) {
-    return [];
+    return null;
   }
-  const out = [];
-  for (const r of range.getClientRects()) {
-    if (r.width < 1 || r.height < 1) continue;
-    out.push({
-      x: (r.left - box.left) / box.width,
-      y: (r.top - box.top) / box.height,
-      w: r.width / box.width,
-      h: r.height / box.height,
-    });
-  }
-  return out;
+  const rects = [...range.getClientRects()].filter((r) => r.width >= 1 && r.height >= 1);
+  if (!rects.length) return null;
+  const first = rects[0];
+  const line = rects.filter((r) => Math.abs(r.top - first.top) < first.height / 2);
+  const left = Math.min(...line.map((r) => r.left));
+  const right = Math.max(...line.map((r) => r.right));
+  const top = Math.min(...line.map((r) => r.top));
+  const bottom = Math.max(...line.map((r) => r.bottom));
+  return {
+    x: (left - box.left) / box.width,
+    y: (top - box.top) / box.height,
+    w: (right - left) / box.width,
+    h: (bottom - top) / box.height,
+  };
 }
 
 // Place a focusable button over each in-text citation. This is an overlay, not
@@ -624,28 +663,27 @@ function drawPageCitations(p) {
   const box = p.div.getBoundingClientRect();
   if (!box.width || !box.height) return;
 
-  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.nodeValue || "";
-    if (text.length < 3) continue;
-    for (const m of citationMatches(text, cites.style)) {
-      // Only mark it if it resolves to a real bibliography entry — that filter
-      // is what keeps "[5]" in a table or a bare "(2017)" from becoming a card.
-      const keys = m.keys.filter((k) => cites.byKey.has(k));
-      if (!keys.length) continue;
-      const rects = rangeRects(node, m.start, m.end, box);
-      if (!rects.length) continue;
-      const r = rects[0];
-      const b = el("button", "cite-marker");
-      b.type = "button";
-      b.style.left = (r.x * 100) + "%";
-      b.style.top = (r.y * 100) + "%";
-      b.style.width = (r.w * 100) + "%";
-      b.style.height = (r.h * 100) + "%";
-      b.dataset.keys = keys.join("|");
-      b.setAttribute("aria-label", `Citation ${text.slice(m.start, m.end)} — show reference`);
-      p.citeLayer.appendChild(b);
-    }
+  const index = textLayerIndex(textLayer);
+  if (!index.nodes.length) return;
+  for (const m of citationMatches(index.text, cites.style)) {
+    // Only mark it if it resolves to a real bibliography entry — that filter
+    // is what keeps "[5]" in a table or a bare "(2017)" from becoming a card.
+    const keys = m.keys.filter((k) => cites.byKey.has(k));
+    if (!keys.length) continue;
+    const r = matchBox(index, m.start, m.end, box);
+    if (!r) continue;
+    const b = el("button", "cite-marker");
+    b.type = "button";
+    b.style.left = (r.x * 100) + "%";
+    b.style.top = (r.y * 100) + "%";
+    b.style.width = (r.w * 100) + "%";
+    b.style.height = (r.h * 100) + "%";
+    b.dataset.keys = keys.join("|");
+    // "[ 26 , 51 ]" -> "[26, 51]" for screen readers.
+    const label = index.text.slice(m.start, m.end)
+      .replace(/\s+/g, " ").replace(/\[\s*/, "[").replace(/\s*\]/, "]").replace(/\s*([,;])\s*/g, "$1 ");
+    b.setAttribute("aria-label", `Citation ${label} — show reference`);
+    p.citeLayer.appendChild(b);
   }
 }
 

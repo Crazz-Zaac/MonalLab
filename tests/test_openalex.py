@@ -46,3 +46,31 @@ def test_normalize_tolerates_missing_sections():
     assert rec["venue"] == ""
     assert rec["pdf_url"] == ""
     assert rec["paper_id"] == "anon2001bare"
+
+
+def test_title_only_search_uses_the_title_filter(monkeypatch):
+    import io
+    import json
+    import urllib.parse
+
+    from monallab.ingest import openalex
+
+    seen = {}
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=30):
+        seen["url"] = req.full_url
+        return Resp(json.dumps({"results": []}).encode())
+
+    monkeypatch.setattr(openalex.urllib.request, "urlopen", fake_urlopen)
+    openalex.search("Geometric deep learning: going beyond, data", oa_only=True, title_only=True)
+    params = urllib.parse.parse_qs(urllib.parse.urlparse(seen["url"]).query)
+    assert "search" not in params
+    # Commas/colons would break OpenAlex filter syntax, so they are stripped.
+    assert params["filter"] == ["title.search:Geometric deep learning going beyond data,is_oa:true"]

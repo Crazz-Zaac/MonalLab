@@ -131,7 +131,7 @@ def test_resolve_caches_hits_and_skips_the_network_next_time(tmp_path, monkeypat
     proj = _project(tmp_path)
     calls = []
 
-    def fake_search(query, limit=5, oa_only=True, venue=None):
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
         calls.append(query)
         return [{
             "paper_id": "kipf2017semi", "title": "Semi-supervised classification",
@@ -167,15 +167,17 @@ def test_resolve_caches_a_definitive_miss_but_not_a_network_error(tmp_path, monk
         raise openalex.OpenAlexError("offline")
 
     monkeypatch.setattr("monallab.ingest.openalex.search", boom)
-    out = citations.resolve(proj, "a different query")
+    later = "Ann Lee. Later success in citation lookup. JMLR, 2020."
+    out = citations.resolve(proj, later)
     assert out["found"] is False and "offline" in out["error"]
     # Transient failures are NOT cached, so it can succeed once back online.
     monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [
-        {"paper_id": "x2020y", "title": "Later success", "authors": [], "year": 2020,
+        {"paper_id": "lee2020later", "title": "Later success in citation lookup",
+         "authors": ["Ann Lee"], "year": 2020,
          "venue": "", "doi": "", "abstract": "", "is_oa": False, "pdf_url": "",
          "oa_url": ""}
     ])
-    assert citations.resolve(proj, "a different query")["found"] is True
+    assert citations.resolve(proj, later)["found"] is True
 
 
 def test_resolve_cached_only_never_calls_the_network(tmp_path, monkeypatch):
@@ -284,7 +286,8 @@ def test_add_citation_creates_a_paper(tmp_path, monkeypatch):
          "is_oa": True, "pdf_url": "", "oa_url": ""}
     ])
 
-    r = client.post("/api/citations/add", json={"query": "Kipf 2017"})
+    r = client.post("/api/citations/add", json={
+        "query": "T. Kipf and M. Welling. Semi-supervised classification. ICLR, 2017."})
     assert r.status_code == 200
     assert r.json()["paper_id"] == "kipf2017semi"
 
@@ -300,3 +303,90 @@ def test_add_citation_404s_when_unresolvable(tmp_path, monkeypatch):
     monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [])
 
     assert client.post("/api/citations/add", json={"query": "???"}).status_code == 404
+
+
+# --- regressions found while testing the reader (#56) -------------------------
+
+DUVENAUD = (
+    "David K. Duvenaud, Dougal Maclaurin, Jorge Aguilera-Iparraguirre, Rafael "
+    "Bombarell, Timothy Hirzel, Alán Aspuru-Guzik, and Ryan P. Adams. Convolutional "
+    "networks on graphs for learning molecular \ufb01ngerprints. In Advances in Neural "
+    "Information Processing Systems 28, pages 2224–2232, 2015."
+)
+HGNN = {"paper_id": "liu2019hyperbolic", "title": "Hyperbolic Graph Neural Networks",
+        "authors": ["Qi Liu", "Maximilian Nickel", "Douwe Kiela"], "year": 2019,
+        "venue": "NeurIPS", "doi": "", "abstract": "", "is_oa": True, "pdf_url": "",
+        "oa_url": ""}
+DUV = {"paper_id": "duvenaud2015convolutional",
+       "title": "Convolutional Networks on Graphs for Learning Molecular Fingerprints",
+       "authors": ["David Duvenaud", "Dougal Maclaurin"], "year": 2015, "venue": "NeurIPS",
+       "doi": "", "abstract": "", "is_oa": True, "pdf_url": "", "oa_url": ""}
+
+
+def test_resolve_rejects_an_unrelated_top_hit(tmp_path, monkeypatch):
+    """OpenAlex's top hit shared only generic words with the reference and was
+    shown as if it were the cited paper (it was the paper being read)."""
+    proj = _project(tmp_path)
+    monkeypatch.setattr("monallab.ingest.openalex.search", lambda *a, **k: [HGNN])
+    assert citations.resolve(proj, DUVENAUD)["found"] is False
+
+
+def test_resolve_picks_the_verified_candidate_not_the_first(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    seen = {}
+
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
+        seen.setdefault("calls", []).append((query, title_only))
+        seen["limit"] = limit
+        return [HGNN, DUV]
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", fake_search)
+    out = citations.resolve(proj, DUVENAUD)
+    assert out["found"] is True and out["paper_id"] == "duvenaud2015convolutional"
+    assert seen["limit"] > 1
+    # The parsed title is searched first, with the ligature normalised.
+    first_query, title_only = seen["calls"][0]
+    assert title_only is True
+    assert first_query == "Convolutional networks on graphs for learning molecular fingerprints"
+
+
+def test_falls_back_to_full_text_search_without_venue_boilerplate(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    calls = []
+
+    def fake_search(query, limit=5, oa_only=True, venue=None, title_only=False):
+        calls.append((query, title_only))
+        return [DUV] if not title_only else []
+
+    monkeypatch.setattr("monallab.ingest.openalex.search", fake_search)
+    assert citations.resolve(proj, DUVENAUD)["found"] is True
+    assert [t for _, t in calls] == [True, False]
+    assert "Advances in Neural" not in calls[1][0]
+
+
+def test_extract_title_from_common_reference_shapes():
+    assert citations.extract_title(DUVENAUD) == (
+        "Convolutional networks on graphs for learning molecular fingerprints")
+    assert citations.extract_title(
+        "Thomas N. Kipf and Max Welling. Semi-supervised classification with graph "
+        "convolutional networks. In ICLR, 2017.") == (
+        "Semi-supervised classification with graph convolutional networks")
+    assert citations.extract_title(
+        "Duncan J Watts and Steven H Strogatz. Collective dynamics of \u2018small-world\u2019"
+        "networks. Nature, 393(6684):440, 1998.") == (
+        "Collective dynamics of small-world networks")
+    assert citations.extract_title("no title here") is None
+
+
+def test_lead_surname_skips_initials():
+    assert citations._lead_surname(DUVENAUD) == "duvenaud"
+    assert citations._lead_surname("Kipf, T. N., & Welling, M. Semi.") == "kipf"
+    assert citations._lead_surname("Emmanuel Abbe. Community detection. JMLR, 2017.") == "abbe"
+
+
+def test_trailing_page_number_is_stripped_from_the_last_entry():
+    text = "References\n[1] Ann Bell. A first long enough title. In ICML, 2018.\n" \
+           "[2] Carl Dunn. A second long enough title. In NeurIPS, 2019.\n" \
+           "[3] M. Zitnik. Modeling polypharmacy. Bioinformatics, 34(13):i457–i466, 2018. 12\n"
+    entries = citations.parse_entries(text)["entries"]
+    assert entries[-1]["raw"].endswith("2018.")
