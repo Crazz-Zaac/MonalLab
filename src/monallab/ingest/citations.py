@@ -354,6 +354,12 @@ def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
 # or a closing parenthesis), not after an initial like "K.".
 _AUTHORS_END = re.compile(r"(?:(?<=[a-z\u00df-\u00ff]{2})|(?<=\)))\.\s+(?=[A-Z0-9\"“‘'])")
 _TITLE_END = re.compile(r"[.?!](?=\s+[A-Z(]|\s*$)")
+# ACM style puts the year between the author list and the title:
+# "A. Andoni and P. Indyk. 2006. Near-optimal hashing …". Left in place, the
+# first segment after the authors is just "2006" — too short to be a title, so
+# every reference in such a paper lost its title and fell back to full-text
+# search, which ranks reference strings poorly.
+_LEADING_YEAR = re.compile(r"^(?:19[5-9]\d|20[0-4]\d)[a-z]?\s*\.\s+")
 
 
 def extract_title(raw: str) -> str | None:
@@ -367,7 +373,13 @@ def extract_title(raw: str) -> str | None:
     m = _AUTHORS_END.search(raw)
     if not m:
         return None
-    rest = raw[m.end():]
+    rest = _LEADING_YEAR.sub("", raw[m.end():])
+    # Stop at the venue when it is named. _TITLE_END needs a capital after the
+    # full stop, which lower-case venues ("arXiv", "bioRxiv") don't give, so the
+    # title would otherwise run on into "… systems. arXiv preprint arXiv:…".
+    venue = _VENUE_START.search(rest)
+    if venue:
+        rest = rest[: venue.start() + 1]  # keep the stop for _TITLE_END to anchor on
     e = _TITLE_END.search(rest)
     title = (rest[: e.start() + (1 if rest[e.start()] in "?!" else 0)] if e else rest).strip()
     title = re.sub(r"([’”'\"])(?=\w)", r"\1 ", title)  # "‘small-world’networks"

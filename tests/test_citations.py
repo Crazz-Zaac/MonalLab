@@ -378,6 +378,30 @@ def test_extract_title_from_common_reference_shapes():
     assert citations.extract_title("no title here") is None
 
 
+def test_extract_title_from_acm_style_year_before_title():
+    """ACM style puts the year between the authors and the title.
+
+    Real shape from literature/open_access/ying2018graph.pdf. Without handling
+    it, the segment after the author list is just "2006", which is too short to
+    be a title, so every reference in such a paper fell back to full-text
+    search — the path that ranks reference strings poorly.
+    """
+    assert citations.extract_title(
+        "A. Andoni and P. Indyk. 2006. Near-optimal hashing algorithms for "
+        "approximate nearest neighbor in high dimensions. In FOCS.") == (
+        "Near-optimal hashing algorithms for approximate nearest neighbor in "
+        "high dimensions")
+    assert citations.extract_title(
+        "T. Bansal, D. Belanger, and A. McCallum. 2016. Ask the GRU: Multi-task "
+        "learning for deep text recommendations. In RecSys. ACM.") == (
+        "Ask the GRU: Multi-task learning for deep text recommendations")
+    # A year suffix ("2016a.") is just as much a year.
+    assert citations.extract_title(
+        "M. Abadi and A. Agarwal. 2016a. Tensorflow: Large-scale machine "
+        "learning on heterogeneous systems. arXiv.") == (
+        "Tensorflow: Large-scale machine learning on heterogeneous systems")
+
+
 def test_lead_surname_skips_initials():
     assert citations._lead_surname(DUVENAUD) == "duvenaud"
     assert citations._lead_surname("Kipf, T. N., & Welling, M. Semi.") == "kipf"
