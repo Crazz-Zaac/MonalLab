@@ -113,7 +113,10 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 
 .pages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .pages:focus { outline: none; }
-.page { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
+/* flex-shrink: 0 — .pages is a flex column, so an empty (not yet rendered or
+   freed) placeholder would otherwise shrink to 0px height, collapsing the
+   document: zoom then clamps the scroll to page 1 and lazy render loads every page. */
+.page { position: relative; flex-shrink: 0; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
 .page canvas { display: block; }
 .pagefail {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
