@@ -45,6 +45,7 @@ const state = {
   repaired: false, // currently showing the server-repaired copy?
   repairTried: false, // have we already attempted a repair for this paper?
   hlColor: "yellow", // color the next highlight is saved with
+  cites: null, // { style, byKey: Map } parsed bibliography for the open paper
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -173,6 +174,10 @@ async function openPaper(paperId, jumpPage) {
   state.paper = paper;
   $("#paper-title").textContent = paper.title || paper.paper_id;
   renderHighlights();
+  hideCiteCard();
+  // Parsed in the background: the first call pays the PDF parse, and markers
+  // appear once it lands. Never block opening the paper on it.
+  loadCitations(paperId);
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error. If the
@@ -240,7 +245,9 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
       div.dataset.page = String(num);
       sizePage(div, base);
       pagesEl.appendChild(div);
-      const entry = { num, div, base, rendered: false, rendering: false, hlLayer: null };
+      const entry = {
+        num, div, base, rendered: false, rendering: false, hlLayer: null, citeLayer: null,
+      };
       state.pages.push(entry);
       state.io.observe(div);
     }
@@ -343,6 +350,7 @@ function freePage(p) {
   if (canvas) { canvas.width = 0; canvas.height = 0; } // drop the backing store
   p.div.innerHTML = "";
   p.hlLayer = null;
+  p.citeLayer = null;
   p.rendered = false;
 }
 
@@ -376,9 +384,17 @@ async function renderPage(p) {
     // without this the invisible selection layer is mis-scaled and selection
     // lands on the wrong glyphs (it even logs a --scale-factor error).
     textLayer.style.setProperty("--scale-factor", String(viewport.scale));
+
+    // Citation markers sit *above* the text layer so they can be hovered,
+    // clicked and tab-focused (like PDF.js's own annotation layer). The layer
+    // itself is pointer-transparent; only the small markers take events.
+    const citeLayer = el("div", "cite-layer");
+    p.citeLayer = citeLayer;
+
     p.div.appendChild(canvas);
     p.div.appendChild(hlLayer);
     p.div.appendChild(textLayer);
+    p.div.appendChild(citeLayer);
 
     await page.render({
       canvasContext: canvas.getContext("2d"),
@@ -387,8 +403,18 @@ async function renderPage(p) {
     }).promise;
 
     const textContent = await page.getTextContent();
-    pdfjsLib.renderTextLayer({ textContent, container: textLayer, viewport, textDivs: [] });
+    // Await the text layer: the citation scan reads its spans, so it has to
+    // exist first (highlights don't depend on it).
+    const textTask = pdfjsLib.renderTextLayer({
+      textContent, container: textLayer, viewport, textDivs: [],
+    });
     drawPageHighlights(p);
+    try {
+      await textTask.promise;
+    } catch (e) {
+      // A cancelled text layer (page freed mid-render) is not a render failure.
+    }
+    if (p.citeLayer === citeLayer) drawPageCitations(p);
     p.rendered = true;
   } catch (e) {
     // A render failure on the raw file is the real broken-xref signal (metadata
@@ -450,7 +476,9 @@ function applyScale(newScale, keepFit) {
     p.rendered = false;
     p.rendering = false;
     p.hlLayer = null;
+    p.citeLayer = null;
   }
+  hideCiteCard(); // its marker is gone; the card would dangle
   updateZoomLabel();
 
   // Restore the reading position with an instant scroll on whichever element
@@ -509,6 +537,307 @@ function drawPageHighlights(p) {
 
 function redrawAllHighlights() {
   for (const p of state.pages) if (p.rendered) drawPageHighlights(p);
+}
+
+// ---- Citation markers → hover cards (#56) ----------------------------------
+
+// Numeric in-text markers: [12], [1, 2], [1-3], [4–6].
+const CITE_NUMERIC = /\[(\d{1,3}(?:\s*[,;]\s*\d{1,3}|\s*[-–—]\s*\d{1,3})*)\]/g;
+// Author–year: "Abbe (2017)", "Kipf and Welling (2017)", "Achanta et al. (2012)".
+const CITE_NARRATIVE =
+  /([A-Z][A-Za-z’'-]{2,})(?:\s+(?:et\s+al\.?|and\s+[A-Z][A-Za-z’'-]{2,}|&\s*[A-Z][A-Za-z’'-]{2,}))?[,\s]*\((\d{4})[a-z]?\)/g;
+// Parenthetical author–year: "(Abbe, 2017)", "(Kipf & Welling, 2017)".
+const CITE_PAREN = /\(([A-Z][A-Za-z’'-]{2,})[^)]{0,40}?,\s*(\d{4})[a-z]?\)/g;
+
+// Expand "1-3" / "1,2" into the individual entry keys it refers to.
+function expandNumericKeys(body) {
+  const keys = [];
+  for (const part of body.split(/\s*[,;]\s*/)) {
+    const span = part.match(/^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/);
+    if (span) {
+      const from = Number(span[1]), to = Number(span[2]);
+      // Guard against a reversed or absurd range (e.g. a page range).
+      if (to >= from && to - from <= 40) {
+        for (let n = from; n <= to; n++) keys.push(String(n));
+      }
+    } else if (/^\d{1,3}$/.test(part.trim())) {
+      keys.push(part.trim());
+    }
+  }
+  return keys;
+}
+
+// Every citation marker in one text run, as {start, end, keys}. The style comes
+// from the parsed bibliography, so we only look for markers we could resolve.
+function citationMatches(text, style) {
+  const out = [];
+  const push = (m, keys) => {
+    if (keys.length) out.push({ start: m.index, end: m.index + m[0].length, keys });
+  };
+  if (style === "numeric") {
+    for (const m of text.matchAll(CITE_NUMERIC)) push(m, expandNumericKeys(m[1]));
+  } else if (style === "author-year") {
+    for (const re of [CITE_NARRATIVE, CITE_PAREN]) {
+      for (const m of text.matchAll(re)) push(m, [m[1].toLowerCase() + m[2]]);
+    }
+    // Two patterns can cover the same span; keep one marker per region.
+    out.sort((a, b) => a.start - b.start || b.end - a.end);
+    let last = -1;
+    return out.filter((m) => (m.start >= last ? ((last = m.end), true) : false));
+  }
+  return out;
+}
+
+// Rects of text[start:end] inside `node`, as fractions of the page box.
+function rangeRects(node, start, end, box) {
+  const range = document.createRange();
+  try {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+  } catch (e) {
+    return [];
+  }
+  const out = [];
+  for (const r of range.getClientRects()) {
+    if (r.width < 1 || r.height < 1) continue;
+    out.push({
+      x: (r.left - box.left) / box.width,
+      y: (r.top - box.top) / box.height,
+      w: r.width / box.width,
+      h: r.height / box.height,
+    });
+  }
+  return out;
+}
+
+// Place a focusable button over each in-text citation. This is an overlay, not
+// a rewrite of the PDF.js text layer: touching that layer's DOM would disturb
+// text selection (and therefore highlighting), and plain hover targets could
+// not be reached by keyboard.
+function drawPageCitations(p) {
+  if (!p || !p.citeLayer) return;
+  p.citeLayer.innerHTML = "";
+  const cites = state.cites;
+  if (!cites || !cites.byKey.size) return;
+  const textLayer = p.div.querySelector(".textLayer");
+  if (!textLayer) return;
+  const box = p.div.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+
+  const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue || "";
+    if (text.length < 3) continue;
+    for (const m of citationMatches(text, cites.style)) {
+      // Only mark it if it resolves to a real bibliography entry — that filter
+      // is what keeps "[5]" in a table or a bare "(2017)" from becoming a card.
+      const keys = m.keys.filter((k) => cites.byKey.has(k));
+      if (!keys.length) continue;
+      const rects = rangeRects(node, m.start, m.end, box);
+      if (!rects.length) continue;
+      const r = rects[0];
+      const b = el("button", "cite-marker");
+      b.type = "button";
+      b.style.left = (r.x * 100) + "%";
+      b.style.top = (r.y * 100) + "%";
+      b.style.width = (r.w * 100) + "%";
+      b.style.height = (r.h * 100) + "%";
+      b.dataset.keys = keys.join("|");
+      b.setAttribute("aria-label", `Citation ${text.slice(m.start, m.end)} — show reference`);
+      p.citeLayer.appendChild(b);
+    }
+  }
+}
+
+function redrawAllCitations() {
+  for (const p of state.pages) if (p.rendered) drawPageCitations(p);
+}
+
+async function loadCitations(paperId) {
+  state.cites = null;
+  try {
+    const data = await api(`/api/papers/${encodeURIComponent(paperId)}/citations`);
+    if (state.paperId !== paperId) return; // user moved on while we parsed
+    const byKey = new Map();
+    for (const e of data.entries || []) byKey.set(e.key, e);
+    state.cites = { style: data.style, byKey };
+    redrawAllCitations();
+  } catch (e) {
+    // Citations are an enhancement; reading must work without them.
+  }
+}
+
+// ---- Citation card ---------------------------------------------------------
+
+const citeResolved = new Map(); // query -> resolved record (per session)
+let citeHideTimer = null;
+let citeShowToken = 0;
+
+function hideCiteCard() {
+  clearTimeout(citeHideTimer);
+  $("#cite-card").hidden = true;
+}
+
+function scheduleHideCiteCard() {
+  clearTimeout(citeHideTimer);
+  // A grace period so the pointer can travel from the marker into the card.
+  citeHideTimer = setTimeout(hideCiteCard, 220);
+}
+
+async function resolveCite(entry) {
+  const query = entry.raw;
+  if (citeResolved.has(query)) return citeResolved.get(query);
+  const rec = await api("/api/citations/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  citeResolved.set(query, rec);
+  return rec;
+}
+
+// The always-available part of a card: the raw bibliography string. Shown
+// immediately (it needs no network) and kept as the fallback if lookup fails.
+function citeBlock(entry) {
+  const box = el("div", "cite-entry");
+  box.dataset.key = entry.key;
+  box.append(el("div", "cite-key", entry.key));
+  box.append(el("div", "cite-raw", entry.raw));
+  box.append(el("div", "cite-state", "looking up…"));
+  return box;
+}
+
+function citeActions(box, rec, entry) {
+  const row = el("div", "cite-actions");
+
+  if (rec.in_library) {
+    row.append(el("span", "cite-inlib", "✓ In library"));
+  } else {
+    const add = el("button", "cite-act", "+ Add to library");
+    add.type = "button";
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      add.textContent = "adding…";
+      try {
+        const out = await api("/api/citations/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: entry.raw }),
+        });
+        citeResolved.set(entry.raw, { ...rec, in_library: true });
+        add.replaceWith(el("span", "cite-inlib", "✓ In library"));
+        await loadPapers(); // appears in the list without a reload
+        setStatus(`added ${out.paper_id}`);
+      } catch (e) {
+        add.disabled = false;
+        add.textContent = "+ Add to library";
+        setStatus("add failed: " + e.message, "error");
+      }
+    });
+    row.append(add);
+  }
+
+  const url = rec.oa_url || (rec.doi ? `https://doi.org/${rec.doi}` : "");
+  if (url) {
+    const open = el("a", "cite-act", "Open ↗");
+    open.href = url;
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    row.append(open);
+  }
+
+  if (rec.bibtex) {
+    const cp = el("button", "cite-act", "Copy BibTeX");
+    cp.type = "button";
+    cp.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(rec.bibtex);
+        cp.textContent = "copied ✓";
+        setTimeout(() => { cp.textContent = "Copy BibTeX"; }, 1200);
+      } catch (e) {
+        setStatus("clipboard blocked", "error");
+      }
+    });
+    row.append(cp);
+  }
+  box.append(row);
+}
+
+function fillCiteBlock(box, rec, entry, single) {
+  const state_el = box.querySelector(".cite-state");
+  if (!rec || !rec.found) {
+    // Degrade to the raw reference — the card is still useful offline.
+    if (state_el) state_el.textContent = rec && rec.error ? "not found (offline?)" : "not found";
+    return;
+  }
+  if (state_el) state_el.remove();
+  box.querySelector(".cite-raw").classList.add("cite-raw-dim");
+
+  const head = el("div", "cite-title", rec.title || entry.raw);
+  box.insertBefore(head, box.querySelector(".cite-raw"));
+
+  const bits = [];
+  if (rec.authors && rec.authors.length) {
+    bits.push(rec.authors[0] + (rec.authors.length > 1 ? " et al." : ""));
+  }
+  if (rec.year) bits.push(String(rec.year));
+  if (rec.venue) bits.push(rec.venue);
+  if (bits.length) box.insertBefore(el("div", "cite-meta", bits.join(" · ")), box.querySelector(".cite-raw"));
+
+  // Abstracts are long; only worth the space when the marker is a single cite.
+  if (single && rec.abstract) {
+    box.append(el("div", "cite-abstract", rec.abstract));
+  }
+  citeActions(box, rec, entry);
+}
+
+function positionCiteCard(card, marker) {
+  card.style.left = "0px";
+  card.style.top = "0px";
+  const m = marker.getBoundingClientRect();
+  const c = card.getBoundingClientRect();
+  const pad = 8;
+  let left = m.left + m.width / 2 - c.width / 2;
+  left = Math.max(pad, Math.min(left, window.innerWidth - c.width - pad));
+  // Prefer below the marker; flip above when there isn't room.
+  let top = m.bottom + 6;
+  if (top + c.height > window.innerHeight - pad) {
+    top = Math.max(pad, m.top - c.height - 6);
+  }
+  card.style.left = left + "px";
+  card.style.top = top + "px";
+}
+
+async function showCiteCard(marker) {
+  clearTimeout(citeHideTimer);
+  const cites = state.cites;
+  if (!cites) return;
+  const entries = (marker.dataset.keys || "")
+    .split("|")
+    .map((k) => cites.byKey.get(k))
+    .filter(Boolean);
+  if (!entries.length) return;
+
+  const card = $("#cite-card");
+  const token = ++citeShowToken;
+  card.innerHTML = "";
+  for (const e of entries) card.append(citeBlock(e));
+  card.hidden = false;
+  positionCiteCard(card, marker);
+
+  const single = entries.length === 1;
+  await Promise.all(entries.map(async (entry) => {
+    let rec = null;
+    try {
+      rec = await resolveCite(entry);
+    } catch (e) {
+      rec = { found: false, error: e.message };
+    }
+    if (token !== citeShowToken) return; // a different marker took over
+    const box = card.querySelector(`.cite-entry[data-key="${CSS.escape(entry.key)}"]`);
+    if (box) fillCiteBlock(box, rec, entry, single);
+  }));
+  if (token === citeShowToken && !card.hidden) positionCiteCard(card, marker);
 }
 
 // ---- Text selection → highlight -------------------------------------------
@@ -731,6 +1060,28 @@ function cycleTheme() {
 
 setTheme(currentTheme()); // sync the button label with the already-applied theme
 $("#theme").addEventListener("click", cycleTheme);
+
+// Citation cards: delegated, because markers are created per page render.
+// focusin as well as mouseover, so the cards are reachable by keyboard.
+$("#pages").addEventListener("mouseover", (e) => {
+  const b = e.target.closest(".cite-marker");
+  if (b) showCiteCard(b);
+});
+$("#pages").addEventListener("focusin", (e) => {
+  const b = e.target.closest(".cite-marker");
+  if (b) showCiteCard(b);
+});
+$("#pages").addEventListener("mouseout", (e) => {
+  if (e.target.closest(".cite-marker")) scheduleHideCiteCard();
+});
+$("#pages").addEventListener("focusout", (e) => {
+  if (e.target.closest(".cite-marker")) scheduleHideCiteCard();
+});
+$("#cite-card").addEventListener("mouseenter", () => clearTimeout(citeHideTimer));
+$("#cite-card").addEventListener("mouseleave", scheduleHideCiteCard);
+// Scrolling moves the page under a card anchored to the viewport.
+$("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
+
 document.addEventListener("selectionchange", onSelectionChange);
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
@@ -754,6 +1105,12 @@ $("#zoom-fitpage").addEventListener("click", fitToPage);
 // Keyboard: arrows page, +/- zoom (ignore while typing in a field).
 document.addEventListener("keydown", (e) => {
   const t = e.target;
+  // Escape closes the citation card wherever focus is.
+  if (e.key === "Escape" && !$("#cite-card").hidden) {
+    hideCiteCard();
+    if (t && t.closest && t.closest(".cite-marker")) t.blur();
+    return;
+  }
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
   if (!state.pdfDoc) return;
   if (e.key === "ArrowRight" || e.key === "PageDown") { gotoPage(state.currentPage + 1); e.preventDefault(); }
