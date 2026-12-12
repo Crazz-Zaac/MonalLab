@@ -264,7 +264,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 <body>
 <div class="bar" id="top">
   <a class="brand" href="../" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""><span>MonalLab</span></a>
-  <nav class="apptabs" aria-label="Tools"><a class="apptab" href="../#/home" title="Your papers, highlights and reader">Library</a><a class="apptab on" href="./" aria-current="page" title="Compare images, review videos, grab frames">Vision</a></nav>
+  <nav class="apptabs" aria-label="Tools"><a class="apptab" href="../#/home" title="Your papers, highlights and reader">Literature</a><a class="apptab on" href="./" aria-current="page" title="Compare images, review videos, grab frames">Vision</a></nav>
   <div class="tabs"><button type="button" id="tLib" class="on" title="Library (G)">Library</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
   <button type="button" id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
   <button type="button" id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
@@ -1715,7 +1715,7 @@ function vidKey(e,k){const sh=e.shiftKey,v=vv();
 
 /* ---------- wiring ---------- */
 function setMode(m){if(S.mode==='vid'&&m!=='vid')vv().pause();document.body.classList.toggle('vmode',m==='vid');
-  S.mode=m;$('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
+  S.mode=m;try{history.replaceState(null,'',{lib:'#images',cmp:'#compare',vid:'#videos'}[m])}catch(e){}$('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
   $('#tLib').classList.toggle('on',m==='lib');$('#tCmp').classList.toggle('on',m==='cmp');$('#tVid').classList.toggle('on',m==='vid');
   if(m==='vid'){if(!V.cur&&V.view.length)openVid(V.view.find(o=>!o.bad)||V.view[0],false);else revealCur();return}
   if(m==='cmp'){if(logical().every(P=>P.id==null)&&S.view.length)logical().forEach((P,i)=>S.view[i]&&setPane(P,S.view[i].id));applyMode();updateTools()}}
@@ -1729,6 +1729,9 @@ function init(){
   $('#swatches').innerHTML=INK.map((c,i)=>`<button type="button" aria-label="Drawing colour" class="sw${i?'':' on'}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join(' ');
   new ResizeObserver(requestPlace).observe(host);
   $('#tLib').onclick=()=>setMode('lib');$('#tCmp').onclick=()=>setMode('cmp');$('#tVid').onclick=()=>setMode('vid');initVideo();
+  // Deep links from the main app's sidebar: vision/#images, #compare, #videos.
+  const modeFromHash=()=>{const m={'#images':'lib','#library':'lib','#compare':'cmp','#videos':'vid'}[location.hash];if(m&&m!==S.mode)setMode(m)};
+  modeFromHash();addEventListener('hashchange',modeFromHash);
   $('#fo').onchange=$('#fi').onchange=e=>{if(e.target.id==='fo'){S.pickedFolder=true;if(!S.foAdd)closeAll(null);syncUI()}addFiles([...e.target.files]);e.target.value=''};
   $('#bFolder').onclick=()=>pickFolder(false);$('#bAddF').onclick=()=>pickFolder(true);
   $('#bRescan').onclick=()=>{if(S.roots.length)S.roots.forEach(r=>syncRoot(r,true,true));else $('#fo').click()};

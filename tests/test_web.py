@@ -120,11 +120,13 @@ def test_vision_page_served(tmp_path):
     # The library's left navigation reaches every view and Vision…
     library = client.get("/").text
     for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
-                 'href="vision/"'):
+                 'href="vision/#images"', 'href="vision/#compare"', 'href="vision/#videos"'):
         assert href in library
     # …and Vision's switcher links back to the library home.
     assert 'class="apptabs"' in r.text
-    assert 'href="../#/home"' in r.text and ">Library<" in r.text
+    assert 'href="../#/home"' in r.text and ">Literature<" in r.text
+    # Vision opens the workspace named in its URL (sidebar deep links).
+    assert "#compare" in r.text and "hashchange" in r.text
 
 
 def test_highlight_text_is_dehyphenated(tmp_path):
