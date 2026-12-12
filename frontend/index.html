@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MonalLab</title>
   <!-- Apply the saved theme before the stylesheet paints, so there's no flash
-       of the default (dark) theme when light/night is chosen. -->
+       of the default (dark) theme when light/night is chosen. "monal-theme" is
+       shared with Vision, so switching in either tool carries to the other;
+       "lc-theme" is Vision's pre-shared-key name, read once as a fallback. -->
   <script>
     try {
-      var t = localStorage.getItem("monal-theme");
+      var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
       if (t === "light" || t === "night" || t === "dark")
         document.documentElement.setAttribute("data-theme", t);
     } catch (e) { /* storage blocked — fall back to the default dark theme */ }
