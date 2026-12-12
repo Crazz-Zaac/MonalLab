@@ -62,6 +62,27 @@ class HighlightIn(BaseModel):
     rects: list[Rect] = []
 
 
+class HighlightPatch(BaseModel):
+    """A partial highlight edit. ``None`` means "leave this field alone"."""
+
+    note: str | None = None
+    tags: list[str] | None = None
+
+
+def normalize_tags(tags: list[str]) -> list[str]:
+    """Clean a tag list: trimmed, lower-cased, de-duplicated, order preserved.
+
+    Lower-casing is deliberate — "Claim" and "claim" would otherwise split one
+    filter into two, and the default vocabulary is lower-case.
+    """
+    out: list[str] = []
+    for raw in tags:
+        tag = " ".join(str(raw).split()).lower()
+        if tag and tag not in out:
+            out.append(tag)
+    return out
+
+
 class CitationQuery(BaseModel):
     """A reference string to resolve (usually a raw bibliography entry)."""
 
@@ -357,7 +378,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             page=body.page,
             note=body.note,
             color=body.color,
-            tags=[t.strip() for t in body.tags if t.strip()],
+            tags=normalize_tags(body.tags),
             rects=[
                 {"x": clamp(r.x), "y": clamp(r.y), "w": clamp(r.w), "h": clamp(r.h)}
                 for r in body.rects
@@ -366,6 +387,45 @@ def create_app(project: Project | None = None) -> FastAPI:
         paper.highlights.append(h)
         save_sidecar(paper, sc)
         return {"id": h.id, "n_highlights": len(paper.highlights)}
+
+    @app.patch("/api/papers/{paper_id}/highlights/{highlight_id}")
+    def update_highlight(
+        paper_id: str, highlight_id: str, body: HighlightPatch
+    ) -> dict[str, Any]:
+        """Edit a highlight's note and/or tags.
+
+        PATCH semantics: a field left out (None) is untouched, so sending only
+        `tags` can't wipe the note. An empty string/list clears explicitly.
+        """
+        sc, _tier, paper = _resolve(proj, paper_id)
+        h = next((x for x in paper.highlights if x.id == highlight_id), None)
+        if h is None:
+            raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
+        if body.note is not None:
+            h.note = body.note
+        if body.tags is not None:
+            h.tags = normalize_tags(body.tags)
+        save_sidecar(paper, sc)
+        return {"id": h.id, "note": h.note, "tags": h.tags}
+
+    @app.get("/api/tags")
+    def list_tags() -> dict[str, Any]:
+        """The default vocabulary plus every tag already in use, with counts.
+
+        Backs the tag picker (suggestions) and the highlights filter.
+        """
+        counts: dict[str, int] = {}
+        for sc, _tier in proj.iter_sidecars():
+            try:
+                paper = load_sidecar(sc)
+            except Exception:
+                continue
+            for h in paper.highlights:
+                for t in h.tags:
+                    counts[t] = counts.get(t, 0) + 1
+        used = [{"tag": t, "count": n} for t, n in
+                sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {"vocabulary": list(config.RESEARCH_TAGS), "used": used}
 
     @app.delete("/api/papers/{paper_id}/highlights/{highlight_id}")
     def delete_highlight(paper_id: str, highlight_id: str) -> dict[str, Any]:

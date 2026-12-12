@@ -23,3 +23,17 @@ INDEX_DB = "index.db"
 # --- Privacy tiers -----------------------------------------------------------
 TIER_OPEN = "open_access"
 TIER_PRIVATE = "private"
+
+# --- Highlight tags ----------------------------------------------------------
+# The default research vocabulary offered in the tag picker. Free-form tags are
+# always allowed; this is a starting set, not a closed list. Tags are stored
+# lower-cased so "Claim" and "claim" can never split a filter in two.
+RESEARCH_TAGS = (
+    "claim",
+    "method",
+    "dataset",
+    "result",
+    "limitation",
+    "to-cite",
+    "question",
+)
