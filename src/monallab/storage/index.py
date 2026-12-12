@@ -61,6 +61,18 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
     db.commit()
 
 
+def embed_payload(h) -> str:
+    """The text embedded for one highlight: the passage *and* the note.
+
+    A note is the researcher's own words about the passage, so it carries
+    meaning the passage itself doesn't ("this contradicts Kipf"). Treating it
+    only as a stand-in for an empty passage — as this did before — meant a
+    highlight with both contributed nothing of the note to its vector, and
+    searching for your own phrasing couldn't find it.
+    """
+    return "\n\n".join(part for part in (h.text.strip(), h.note.strip()) if part)
+
+
 def rebuild(db: sqlite3.Connection, project) -> int:
     """Clear and rebuild the whole index from the sidecars on disk."""
     import sqlite_vec
@@ -76,7 +88,7 @@ def rebuild(db: sqlite3.Connection, project) -> int:
         paper = load_sidecar(sidecar)
         paper.access_tier = tier  # folder is the source of truth for tier
         for h in paper.highlights:
-            payload = h.text.strip() or h.note.strip()
+            payload = embed_payload(h)
             if not payload:
                 continue
             rows.append((paper, h, payload))
