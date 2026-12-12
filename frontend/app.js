@@ -314,14 +314,22 @@ function scheduleCurrentPageUpdate() {
   });
 }
 
-function updateCurrentPageFromScroll() {
-  if (!state.pages.length) return;
+// The page crossing a "reading line" just below the top of the viewport.
+// Returns null when nothing crosses it (e.g. scrolled into a gap between pages).
+function pageAtReadingLine() {
+  if (!state.pages.length) return null;
   const rootRect = $("#pages").getBoundingClientRect();
   const line = rootRect.top + Math.min(rootRect.height * 0.25, 120);
   for (const p of state.pages) {
     const r = p.div.getBoundingClientRect();
-    if (r.top <= line && r.bottom >= line) { setCurrentPage(p.num); return; }
+    if (r.top <= line && r.bottom >= line) return p;
   }
+  return null;
+}
+
+function updateCurrentPageFromScroll() {
+  const p = pageAtReadingLine();
+  if (p) setCurrentPage(p.num);
 }
 
 // Release a far-off-screen page's memory. The div keeps its explicit
@@ -408,9 +416,18 @@ function gotoPage(num) {
 // ---- Zoom ------------------------------------------------------------------
 
 function applyScale(newScale, keepFit) {
+  const pagesEl = $("#pages");
+  const prevScale = state.scale;
+  // Anchor to the page under the reading line *now* (not the possibly-stale
+  // counter), and remember how far it has scrolled past the top, so the same
+  // spot stays put when the pages resize — otherwise the view jumps to page 1.
+  const anchor = pageAtReadingLine() || state.pages[state.currentPage - 1];
+  const prevTop = anchor
+    ? anchor.div.getBoundingClientRect().top - pagesEl.getBoundingClientRect().top
+    : 0;
+
   state.scale = clampScale(newScale);
   if (!keepFit) state.fitMode = null;
-  const anchor = state.currentPage;
   for (const p of state.pages) {
     sizePage(p.div, p.base);
     // Drop rendered pixels so they re-render crisply at the new scale.
@@ -420,8 +437,16 @@ function applyScale(newScale, keepFit) {
     p.hlLayer = null;
   }
   updateZoomLabel();
-  // Re-render whatever is currently on screen, then keep our place.
-  gotoPage(anchor);
+
+  // Restore the reading position deterministically (an instant scrollTop set,
+  // not a smooth scrollIntoView that the re-render below could cancel). The
+  // within-page offset scales with the zoom so the same content stays in view.
+  if (anchor) {
+    const ratio = state.scale / (prevScale || state.scale);
+    const curTop = anchor.div.getBoundingClientRect().top - pagesEl.getBoundingClientRect().top;
+    pagesEl.scrollTop += curTop - prevTop * ratio;
+    setCurrentPage(anchor.num);
+  }
   for (const p of state.pages) {
     const r = p.div.getBoundingClientRect();
     if (r.bottom > 0 && r.top < window.innerHeight) renderPage(p);
