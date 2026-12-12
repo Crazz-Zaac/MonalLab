@@ -93,7 +93,19 @@ async function refreshLibrary() {
 }
 
 async function ensureHighlights() {
-  if (!lib.highlights) lib.highlights = await api("/api/highlights");
+  if (lib.highlights) return lib.highlights;
+  try {
+    lib.highlights = await api("/api/highlights");
+  } catch (e) {
+    // An older server (started before /api/highlights existed) still serves
+    // every paper; assemble the list from those so the page never goes blank.
+    const withHl = lib.papers.filter((p) => p.n_highlights);
+    const full = await Promise.all(withHl.map((p) => api(`/api/papers/${encodeURIComponent(p.paper_id)}`)));
+    lib.highlights = full.flatMap((p) => (p.highlights || []).map((h) => ({
+      ...h, paper_id: p.paper_id, title: p.title, authors: p.authors, year: p.year, tier: p.tier,
+    }))).sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+    setStatus("restart `monal serve` to finish the update");
+  }
   return lib.highlights;
 }
 
@@ -1270,15 +1282,17 @@ function scheduleHideCiteCard() {
   citeHideTimer = setTimeout(hideCiteCard, 220);
 }
 
-async function resolveCite(entry) {
+async function resolveCite(entry, force) {
   const query = entry.raw;
-  if (citeResolved.has(query)) return citeResolved.get(query);
+  if (!force && citeResolved.has(query)) return citeResolved.get(query);
   const rec = await api("/api/citations/resolve", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query }),
   });
-  citeResolved.set(query, rec);
+  // Remember answers, not network failures, so hovering again retries once
+  // the machine is back online (the server caches the same way).
+  if (rec.found || !rec.error) citeResolved.set(query, rec);
   return rec;
 }
 
@@ -1349,11 +1363,82 @@ function citeActions(box, rec, entry) {
   box.append(row);
 }
 
+// Best-effort title from "Authors. Title. Venue, year." — the same heuristic as
+// the server's extract_title, used only to make the search links sharper.
+function referenceTitle(raw) {
+  const s = (raw || "").normalize("NFKC");
+  const m = s.match(/(?:(?<=[a-z\u00df-\u00ff]{2})|(?<=\)))\.\s+(?=[A-Z0-9"“‘'])/);
+  if (!m) return null;
+  const rest = s.slice(m.index + m[0].length);
+  const e = rest.match(/[.?!](?=\s+[A-Z(]|\s*$)/);
+  const title = (e ? rest.slice(0, e.index + (/[?!]/.test(e[0]) ? 1 : 0)) : rest)
+    .replace(/([’”'"])(?=\w)/g, "$1 ").replace(/[“”‘’"]/g, "").trim();
+  return title.length >= 12 ? title : null;
+}
+
+// When OpenAlex has no (verified) match, the card still helps: say why, and
+// offer the searches a researcher would run next, plus any DOI/arXiv id that
+// the reference itself carries.
+function citeFallback(box, rec, entry) {
+  const stateEl = box.querySelector(".cite-state");
+  const offline = rec && rec.error && rec.error !== "not cached";
+  if (stateEl) {
+    stateEl.textContent = offline
+      ? "Couldn’t reach OpenAlex — showing the reference as printed."
+      : "No confident match on OpenAlex. Try:";
+  }
+  const title = referenceTitle(entry.raw);
+  const q = encodeURIComponent(title || entry.raw.slice(0, 200));
+  const row = el("div", "cite-actions");
+  const link = (label, href, hint) => {
+    const a = el("a", "cite-act", label);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    if (hint) a.title = hint;
+    row.append(a);
+  };
+  const doi = entry.raw.match(/\b(10\.\d{4,9}\/[^\s"<>,;]+[^\s"<>,;.)])/);
+  const arxiv = entry.raw.match(/arXiv:?\s*(\d{4}\.\d{4,5})(v\d+)?/i);
+  if (doi) link("DOI ↗", "https://doi.org/" + doi[1], doi[1]);
+  if (arxiv) link("arXiv ↗", "https://arxiv.org/abs/" + arxiv[1], "arXiv:" + arxiv[1]);
+  link("Google Scholar ↗", "https://scholar.google.com/scholar?q=" + q, "Search Google Scholar");
+  link("Semantic Scholar ↗", "https://www.semanticscholar.org/search?q=" + q, "Search Semantic Scholar");
+  if (title && !arxiv) link("arXiv search ↗", "https://arxiv.org/search/?searchtype=title&query=" + q, "Search arXiv titles");
+  link("Google ↗", "https://www.google.com/search?q=" + q, "Search the web");
+
+  const copy = el("button", "cite-act", "Copy reference");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(entry.raw);
+      copy.textContent = "copied ✓";
+      setTimeout(() => { copy.textContent = "Copy reference"; }, 1200);
+    } catch (e) { setStatus("clipboard blocked", "error"); }
+  });
+  row.append(copy);
+  if (offline) {
+    const retry = el("button", "cite-act", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", async () => {
+      retry.disabled = true;
+      retry.textContent = "retrying…";
+      let again;
+      try { again = await resolveCite(entry, true); } catch (e) { again = { found: false, error: e.message }; }
+      const fresh = citeBlock(entry);
+      box.replaceWith(fresh);
+      fillCiteBlock(fresh, again, entry, true);
+    });
+    row.append(retry);
+  }
+  box.append(row);
+}
+
 function fillCiteBlock(box, rec, entry, single) {
   const state_el = box.querySelector(".cite-state");
   if (!rec || !rec.found) {
-    // Degrade to the raw reference — the card is still useful offline.
-    if (state_el) state_el.textContent = rec && rec.error ? "not found (offline?)" : "not found";
+    // Degrade to the raw reference, plus ways to find the work elsewhere.
+    citeFallback(box, rec, entry);
     return;
   }
   if (state_el) state_el.remove();
