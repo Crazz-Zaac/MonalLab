@@ -15,83 +15,221 @@
         document.documentElement.setAttribute("data-theme", t);
     } catch (e) { /* storage blocked — fall back to the default dark theme */ }
   </script>
+  <!-- Inter, vendored (no network needed). -->
+  <link rel="stylesheet" href="vendor/inter/inter.css" />
   <link rel="stylesheet" href="style.css" />
   <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline.
        defer: don't block parsing; runs before the (also deferred) app.js. -->
   <script defer src="vendor/pdfjs/pdf.min.js"></script>
 </head>
 <body>
-  <header>
-    <a class="brand" href="./" aria-label="MonalLab home">
-      <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
-      <span>MonalLab</span>
-    </a>
-    <nav class="apptabs" aria-label="Tools">
-      <a class="apptab on" href="./" aria-current="page" title="Read papers and highlight">Reader</a>
-      <a class="apptab" href="vision/" title="Compare images, review videos, grab frames">Vision</a>
-    </nav>
-    <span class="spacer"></span>
-    <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
-         setTheme() keeps it current. An aria-label that omitted it would break
-         voice control (WCAG 2.5.3). -->
-    <button id="theme" title="Switch theme (light / dark / night)">☾ Dark</button>
-    <button id="reindex" title="Rebuild the semantic index from sidecars">Reindex</button>
-    <span id="status" class="status"></span>
-  </header>
-
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="search">
-        <label for="q" class="visually-hidden">Search your highlights</label>
-        <input id="q" type="search" placeholder="Search your highlights…"
-               aria-label="Search your highlights" />
-        <div class="searchmode" id="searchmode" hidden>
-          <label><input type="radio" name="mode" value="semantic" checked /> semantic</label>
-          <label><input type="radio" name="mode" value="keyword" /> keyword</label>
-        </div>
-      </div>
-      <div id="results" class="results"></div>
-      <h2>Papers</h2>
-      <ul id="papers" class="papers"></ul>
+  <div class="app">
+    <!-- App navigation: one place to move between the library's views. -->
+    <aside class="nav" aria-label="MonalLab">
+      <a class="brand" href="#/home" aria-label="MonalLab home">
+        <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
+        <span>MonalLab</span>
+      </a>
+      <nav class="navlinks" aria-label="Library">
+        <a class="navlink" href="#/home" data-view="home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Home</span>
+        </a>
+        <a class="navlink" href="#/papers" data-view="papers">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg>
+          <span>Papers</span><span class="navcount" id="nav-papers"></span>
+        </a>
+        <a class="navlink" href="#/highlights" data-view="highlights">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
+          <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
+        </a>
+        <a class="navlink" href="#/reader" data-view="reader" id="nav-reader">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>
+          <span>Reader</span>
+        </a>
+      </nav>
+      <span class="spacer"></span>
+      <nav class="navlinks" aria-label="Tools">
+        <a class="navlink" href="vision/" title="Compare images, review videos, grab frames">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg>
+          <span>Vision</span>
+        </a>
+      </nav>
     </aside>
 
-    <main class="viewer">
-      <div id="viewer-head" class="viewer-head">
-        <span id="paper-title">Select a paper</span>
+    <div class="main">
+      <header class="topbar">
+        <form class="gsearch" id="gsearch" role="search">
+          <label for="gq" class="visually-hidden">Search your highlights</label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="gq" type="search" placeholder="Search your highlights…" autocomplete="off" />
+          <kbd title="Focus search">/</kbd>
+        </form>
         <span class="spacer"></span>
-        <div class="toolbar" id="toolbar" hidden>
-          <button id="pg-prev" title="Previous page (←)" aria-label="Previous page">‹</button>
-          <span class="pageind">
-            <input id="pg-num" type="text" inputmode="numeric" value="1" aria-label="Page number" />
-            <span>/ <span id="pg-count">?</span></span>
-          </span>
-          <button id="pg-next" title="Next page (→)" aria-label="Next page">›</button>
-          <span class="sep"></span>
-          <button id="zoom-out" title="Zoom out (-)" aria-label="Zoom out">−</button>
-          <button id="zoom-pct" title="Reset zoom" aria-label="Current zoom, click to reset">100%</button>
-          <button id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
-          <button id="zoom-fit" title="Fit to width" aria-label="Fit to width">Width</button>
-          <button id="zoom-fitpage" title="Fit whole page in view" aria-label="Fit page">Page</button>
-        </div>
-      </div>
-      <div id="pages" class="pages" tabindex="0"></div>
-    </main>
+        <span id="status" class="status" role="status"></span>
+        <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
+             setTheme() keeps it current (WCAG 2.5.3). -->
+        <button id="theme" type="button" title="Switch theme (light / dark / night)">☾ Dark</button>
+        <button id="reindex" type="button" title="Rebuild the semantic index from sidecars">Reindex</button>
+      </header>
 
-    <aside class="panel">
-      <h2>Highlights <span id="hl-count" class="count"></span></h2>
-      <div id="highlights" class="highlights"></div>
-    </aside>
+      <!-- ===== Home ===== -->
+      <section id="view-home" class="view page-view" aria-labelledby="home-h" hidden>
+        <div class="page-inner">
+          <h1 id="home-h">Home</h1>
+          <div class="stats" id="home-stats"></div>
+          <div class="home-grid">
+            <div class="home-col">
+              <section class="card">
+                <div class="card-head"><h2>Continue reading</h2><a href="#/papers">All papers</a></div>
+                <div id="home-continue" class="continue"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>Recent highlights</h2><a href="#/highlights">All highlights</a></div>
+                <div id="home-highlights" class="hl-list compact"></div>
+              </section>
+            </div>
+            <div class="home-col narrow">
+              <section class="card">
+                <div class="card-head"><h2>Recently active</h2></div>
+                <div id="home-papers" class="mini-papers"></div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>Add to your library</h2></div>
+                <p class="muted small">Papers live as plain files under <code>literature/</code>. From a terminal:</p>
+                <ul class="cmds">
+                  <li><code>monal fetch "graph neural networks"</code> <span class="muted">find open-access papers on OpenAlex</span></li>
+                  <li><code>monal import-pdf paper.pdf</code> <span class="muted">bring in a PDF's existing highlights</span></li>
+                  <li><code>monal seed</code> <span class="muted">load sample papers</span></li>
+                </ul>
+                <p class="muted small">You can also add any cited paper from its citation card in the Reader.</p>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Papers ===== -->
+      <section id="view-papers" class="view page-view" aria-labelledby="papers-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="papers-h">Papers</h1>
+            <span class="muted" id="papers-count"></span>
+            <span class="spacer"></span>
+            <label class="inline-label">Sort
+              <select id="papers-sort">
+                <option value="opened">Last opened</option>
+                <option value="title">Title</option>
+                <option value="year">Year (newest)</option>
+                <option value="highlights">Most highlights</option>
+              </select>
+            </label>
+          </div>
+          <div class="filters">
+            <label for="papers-q" class="visually-hidden">Filter papers</label>
+            <input id="papers-q" type="search" class="filter-input" placeholder="Filter by title, author, venue…" autocomplete="off" />
+            <div class="chips" role="group" aria-label="Show" id="papers-chips"></div>
+          </div>
+          <div class="table-wrap">
+            <table class="ptable">
+              <thead>
+                <tr><th scope="col">Title</th><th scope="col">Year</th><th scope="col">Venue</th><th scope="col">Highlights</th><th scope="col">PDF</th><th scope="col">Last opened</th></tr>
+              </thead>
+              <tbody id="papers-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== Highlights ===== -->
+      <section id="view-highlights" class="view page-view" aria-labelledby="hls-h" hidden>
+        <div class="page-inner hls-layout">
+          <div class="hls-main">
+            <div class="page-head">
+              <h1 id="hls-h">Highlights</h1>
+              <span class="muted" id="hls-count"></span>
+              <span class="spacer"></span>
+              <div class="seg" role="group" aria-label="Group highlights" id="hls-group">
+                <button type="button" data-group="paper" aria-pressed="true">By paper</button>
+                <button type="button" data-group="none" aria-pressed="false">All, newest first</button>
+              </div>
+            </div>
+            <div class="filters">
+              <label for="hls-q" class="visually-hidden">Search highlights</label>
+              <input id="hls-q" type="search" class="filter-input" placeholder="Search your highlights…" autocomplete="off" />
+              <div class="searchmode" role="radiogroup" aria-label="Search mode">
+                <label><input type="radio" name="hmode" value="semantic" checked /> Semantic</label>
+                <label><input type="radio" name="hmode" value="keyword" /> Keyword</label>
+              </div>
+            </div>
+            <div class="chips" role="group" aria-label="Filter by colour" id="hls-colors"></div>
+            <div id="hls-active" class="active-filters"></div>
+            <div id="hls-list" class="hl-groups"></div>
+          </div>
+          <aside class="hls-side card" aria-label="Highlights by paper">
+            <h2>By paper</h2>
+            <div id="hls-bypaper" class="bypaper"></div>
+            <div id="hls-tags-wrap" hidden>
+              <h2>Tags</h2>
+              <div id="hls-tags" class="chips"></div>
+            </div>
+            <button type="button" id="hls-export" class="wide">Export shown as Markdown</button>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ===== Reader ===== -->
+      <section id="view-reader" class="view reader" aria-label="Reader" hidden>
+        <main class="viewer">
+          <div id="viewer-head" class="viewer-head">
+            <nav class="crumbs" aria-label="Breadcrumb">
+              <a href="#/papers">Papers</a><span aria-hidden="true">›</span>
+              <span id="paper-title">Select a paper</span>
+            </nav>
+            <span class="spacer"></span>
+            <div class="toolbar" id="toolbar" hidden>
+              <button id="pg-prev" type="button" title="Previous page (←)" aria-label="Previous page">‹</button>
+              <span class="pageind">
+                <input id="pg-num" type="text" inputmode="numeric" value="1" aria-label="Page number" />
+                <span>/ <span id="pg-count">?</span></span>
+              </span>
+              <button id="pg-next" type="button" title="Next page (→)" aria-label="Next page">›</button>
+              <span class="sep"></span>
+              <button id="zoom-out" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
+              <button id="zoom-pct" type="button" title="Reset zoom" aria-label="Current zoom, click to reset">100%</button>
+              <button id="zoom-in" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
+              <button id="zoom-fit" type="button" title="Fit to width" aria-label="Fit to width">Width</button>
+              <button id="zoom-fitpage" type="button" title="Fit whole page in view" aria-label="Fit page">Page</button>
+            </div>
+          </div>
+          <div id="pages" class="pages" tabindex="0"></div>
+        </main>
+
+        <aside class="panel" aria-label="This paper">
+          <div class="tabs" role="tablist" aria-label="Paper panel">
+            <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true">Highlights <span id="hl-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1">Info</button>
+          </div>
+          <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel">
+            <div id="highlights" class="highlights"></div>
+          </div>
+          <div id="tabpanel-info" role="tabpanel" aria-labelledby="tab-info" class="tabpanel" hidden>
+            <dl id="paper-info" class="info"></dl>
+          </div>
+        </aside>
+      </section>
+    </div>
   </div>
 
   <!-- Floating action shown when text is selected inside the PDF -->
   <div id="floating" class="floating" hidden>
-    <button id="make-highlight" title="Highlight in the selected color">+ Highlight</button>
+    <button id="make-highlight" type="button" title="Highlight in the selected color">+ Highlight</button>
     <span id="swatches" class="swatches" role="group" aria-label="Highlight color">
-      <button class="swatch" data-color="yellow" title="Yellow" aria-label="Yellow"></button>
-      <button class="swatch" data-color="green" title="Green" aria-label="Green"></button>
-      <button class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
-      <button class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
-      <button class="swatch" data-color="orange" title="Orange" aria-label="Orange"></button>
+      <button type="button" class="swatch" data-color="yellow" title="Yellow" aria-label="Yellow"></button>
+      <button type="button" class="swatch" data-color="green" title="Green" aria-label="Green"></button>
+      <button type="button" class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
+      <button type="button" class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
+      <button type="button" class="swatch" data-color="orange" title="Orange" aria-label="Orange"></button>
     </span>
   </div>
 
