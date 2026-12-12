@@ -4,6 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MonalLab</title>
+  <!-- Apply the saved theme before the stylesheet paints, so there's no flash
+       of the default (dark) theme when light/night is chosen. "monal-theme" is
+       shared with Vision, so switching in either tool carries to the other;
+       "lc-theme" is Vision's pre-shared-key name, read once as a fallback. -->
+  <script>
+    try {
+      var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
+      if (t === "light" || t === "night" || t === "dark")
+        document.documentElement.setAttribute("data-theme", t);
+    } catch (e) { /* storage blocked — fall back to the default dark theme */ }
+  </script>
   <link rel="stylesheet" href="style.css" />
   <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline.
        defer: don't block parsing; runs before the (also deferred) app.js. -->
@@ -20,6 +31,10 @@
       <a class="apptab" href="vision/" title="Compare images, review videos, grab frames">Vision</a>
     </nav>
     <span class="spacer"></span>
+    <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
+         setTheme() keeps it current. An aria-label that omitted it would break
+         voice control (WCAG 2.5.3). -->
+    <button id="theme" title="Switch theme (light / dark / night)">☾ Dark</button>
     <button id="reindex" title="Rebuild the semantic index from sidecars">Reindex</button>
     <span id="status" class="status"></span>
   </header>

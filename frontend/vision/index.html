@@ -4,9 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MonalLab Vision · computer vision review tool</title>
+<!-- Apply the shared theme before paint, so there's no flash and Vision opens
+     in whatever theme the reader is set to. "lc-theme" is the pre-shared-key
+     name, read once so an existing choice isn't lost. Default: dark, as in the
+     reader (both ignore prefers-color-scheme so the two never disagree). -->
+<script>
+  try {
+    var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
+    document.documentElement.setAttribute(
+      "data-theme", (t === "light" || t === "night" || t === "dark") ? t : "dark");
+  } catch (e) { document.documentElement.setAttribute("data-theme", "dark"); }
+</script>
 <style>
-:root{--bg:#f3f4f6;--panel:#fff;--panel2:#f7f8fa;--bd:#d8dce3;--tx:#1d2330;--mut:#6a7282;--acc:#2563eb;--accs:#e3ecff;--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
-:root[data-theme=dark]{--bg:#121418;--panel:#1b1e24;--panel2:#22262d;--bd:#363c47;--tx:#e5e8ee;--mut:#98a0ae;--acc:#6aa5ff;--accs:#1e2f4d;--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
+/* Themes. The neutral tokens (bg/panel/panel2/bd/tx/mut) mirror the reader's
+   ../style.css values exactly, so a theme looks the same in both tools; the
+   theme choice itself is shared through the "monal-theme" localStorage key.
+   --acc stays Vision's own (it is used as a background behind white text,
+   which the reader's yellow accent cannot do). */
+:root{--bg:#f4f5f7;--panel:#fff;--panel2:#eceef2;--bd:#d6dae1;--tx:#1b2230;--mut:#5f6676;--acc:#2563eb;--accs:#e3ecff;--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
+:root[data-theme=dark]{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--bd:#2a2f3a;--tx:#e6e8ec;--mut:#9aa3b2;--acc:#6aa5ff;--accs:#1e2f4d;--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
+/* Night: warm, low-blue dark for reviewing in the dark. */
+:root[data-theme=night]{--bg:#100b06;--panel:#1a130c;--panel2:#241a10;--bd:#342714;--tx:#ece0c8;--mut:#b09a78;--acc:#e8b23a;--accs:#3a2c12;--warn:#fb7185;--vp:#0b0805;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
@@ -257,7 +275,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <span id="busy" hidden><i class="spin"></i><span id="busyT"></span></span>
   <span class="mut" id="count"></span>
   <button type="button" aria-label="Help and shortcuts" id="bHelp" title="Shortcuts and help">?</button>
-  <button type="button" aria-label="Switch light or dark theme" id="bTheme">Theme</button>
+  <button type="button" title="Switch theme (light / dark / night)" id="bTheme">Theme</button>
 </div>
 
 <div id="sortBar" hidden>
@@ -1700,7 +1718,8 @@ function setMode(m){if(S.mode==='vid'&&m!=='vid')vv().pause();document.body.clas
   $('#tLib').classList.toggle('on',m==='lib');$('#tCmp').classList.toggle('on',m==='cmp');$('#tVid').classList.toggle('on',m==='vid');
   if(m==='vid'){if(!V.cur&&V.view.length)openVid(V.view.find(o=>!o.bad)||V.view[0],false);else revealCur();return}
   if(m==='cmp'){if(logical().every(P=>P.id==null)&&S.view.length)logical().forEach((P,i)=>S.view[i]&&setPane(P,S.view[i].id));applyMode();updateTools()}}
-function setTheme(t){document.documentElement.dataset.theme=t;$('#bTheme').textContent='◐';$('#bTheme').title=t==='dark'?'Switch to the light theme':'Switch to the dark theme';try{localStorage.setItem('lc-theme',t)}catch(e){}}
+const VIS_THEMES=['light','dark','night'],VIS_GLYPH={light:'☀ Light',dark:'☾ Dark',night:'✦ Night'};
+function setTheme(t){if(!VIS_THEMES.includes(t))t='dark';document.documentElement.dataset.theme=t;const b=$('#bTheme');if(b){b.textContent=VIS_GLYPH[t];b.title='Theme: '+t+' — click to switch (light / dark / night)'}try{localStorage.setItem('monal-theme',t)}catch(e){}}
 function popup(btn,pop){const open=pop.hidden;$$('.pop').forEach(p=>p.hidden=true);if(!open)return;pop.hidden=false;const r=btn.getBoundingClientRect();
   pop.style.top=r.bottom+4+'px';pop.style.left=Math.max(6,Math.min(r.left,innerWidth-pop.offsetWidth-6))+'px'}
 function init(){
@@ -1820,8 +1839,9 @@ function init(){
   $('#bClr').onclick=()=>{const o=S.byId.get(panes[S.active].id);if(!o||!o.annos.length)return;const old=o.annos.map((a,k)=>[o.id,a,k]);o.annos=[];S.undo.push({del:old});annosChanged([o])};
   $('#bHelp').onclick=()=>$('#dHelp').showModal();$('#hClose').onclick=()=>$('#dHelp').close();
   $('#bWipe').onclick=()=>{DB.clear('thumb');toast('Saved thumbnails cleared')};
-  $('#bTheme').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-  let th=null;try{th=localStorage.getItem('lc-theme')}catch(e){}setTheme(th||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+  $('#bTheme').onclick=()=>setTheme(VIS_THEMES[(VIS_THEMES.indexOf(document.documentElement.dataset.theme)+1)%VIS_THEMES.length]);
+  /* The <head> script already applied the shared theme; just sync the button. */
+  setTheme(document.documentElement.dataset.theme||'dark');
   addEventListener('dragover',e=>e.preventDefault());
   addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.types.includes('application/x-monallab'))return;grabDrop(e.dataTransfer)()});
   addEventListener('keydown',e=>{const t=e.target;if(t.tagName==='TEXTAREA'||(t.tagName==='INPUT'&&/text|search|number/.test(t.type))||t.isContentEditable||$('dialog[open]'))return;

@@ -1,4 +1,8 @@
-:root {
+/* Dark is the default theme (no data-theme, or data-theme="dark").
+   --accent (the highlight yellow) stays constant across themes so a
+   highlight looks the same everywhere; only the chrome tokens change.
+   --accent-text is the accent used as text/links, darkened for light mode. */
+:root, :root[data-theme="dark"] {
   --bg: #0f1115;
   --panel: #171a21;
   --panel-2: #1e222b;
@@ -6,8 +10,37 @@
   --text: #e6e8ec;
   --muted: #9aa3b2;
   --accent: #ffd54a;
+  --accent-text: #ffd54a;
   --accent-dim: #6b5e1f;
   --hl: rgba(255, 213, 74, 0.35);
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --panel-2: #eceef2;
+  --line: #d6dae1;
+  --text: #1b2230;
+  --muted: #5f6676;
+  --accent: #ffd54a;
+  --accent-text: #8a6d12;
+  --accent-dim: #e4d6a2;
+  --hl: rgba(255, 213, 74, 0.55);
+  color-scheme: light;
+}
+/* Night: warm, very dark, low-blue — for reading in the dark. */
+:root[data-theme="night"] {
+  --bg: #100b06;
+  --panel: #1a130c;
+  --panel-2: #241a10;
+  --line: #342714;
+  --text: #ece0c8;
+  --muted: #b09a78;
+  --accent: #ffd54a;
+  --accent-text: #e8b23a;
+  --accent-dim: #5c4718;
+  --hl: rgba(255, 190, 70, 0.33);
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -87,7 +120,7 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
   padding: 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line);
   cursor: pointer; font-size: 13px;
 }
-.result .rscore { color: var(--accent); font-variant-numeric: tabular-nums; }
+.result .rscore { color: var(--accent-text); font-variant-numeric: tabular-nums; }
 .result .rmeta { color: var(--muted); font-size: 11px; }
 
 .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -113,7 +146,10 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 
 .pages { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .pages:focus { outline: none; }
-.page { position: relative; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
+/* flex-shrink: 0 — .pages is a flex column, so an empty (not yet rendered or
+   freed) placeholder would otherwise shrink to 0px height, collapsing the
+   document: zoom then clamps the scroll to page 1 and lazy render loads every page. */
+.page { position: relative; flex-shrink: 0; box-shadow: 0 2px 12px rgba(0,0,0,.5); background: #fff; }
 .page canvas { display: block; }
 .pagefail {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
@@ -149,7 +185,7 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 }
 .hl .more {
   margin-top: 4px; padding: 0 6px; font-size: 11px;
-  background: none; border: none; color: var(--accent); cursor: pointer;
+  background: none; border: none; color: var(--accent-text); cursor: pointer;
 }
 .hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
 .hl .del { margin-left: auto; color: #f0a0a0; border-color: #553; padding: 1px 7px; }
