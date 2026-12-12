@@ -706,8 +706,31 @@ async function reindex() {
   }
 }
 
+// ---- Theme (light / dark / night) ------------------------------------------
+
+const THEMES = ["light", "dark", "night"];
+const THEME_LABEL = { light: "☀ Light", dark: "☾ Dark", night: "✦ Night" };
+
+function currentTheme() {
+  const t = document.documentElement.getAttribute("data-theme");
+  return THEMES.includes(t) ? t : "dark";
+}
+
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const btn = $("#theme");
+  if (btn) { btn.textContent = THEME_LABEL[theme]; btn.title = `Theme: ${theme} — click to switch`; }
+  try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
+}
+
+function cycleTheme() {
+  setTheme(THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length]);
+}
+
 // ---- Wire up ---------------------------------------------------------------
 
+setTheme(currentTheme()); // sync the button label with the already-applied theme
+$("#theme").addEventListener("click", cycleTheme);
 document.addEventListener("selectionchange", onSelectionChange);
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
