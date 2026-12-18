@@ -175,7 +175,24 @@
               </div>
             </div>
             <div class="chips" role="group" aria-label="Filter by colour" id="hls-colors"></div>
+            <div class="filters" id="hls-years">
+              <span class="filter-label">Years</span>
+              <label for="hls-from" class="visually-hidden">From year</label>
+              <input id="hls-from" class="year-input" type="number" inputmode="numeric"
+                     min="1950" max="2049" placeholder="from" />
+              <span class="muted">–</span>
+              <label for="hls-to" class="visually-hidden">To year</label>
+              <input id="hls-to" class="year-input" type="number" inputmode="numeric"
+                     min="1950" max="2049" placeholder="to" />
+            </div>
             <div id="hls-active" class="active-filters"></div>
+            <!-- Selection bar for "copy as cited quotes"; shown once something is picked -->
+            <div id="hls-selbar" class="selbar" hidden>
+              <span id="hls-selcount" class="muted"></span>
+              <span class="spacer"></span>
+              <button type="button" id="hls-copyquotes">Copy as cited quotes</button>
+              <button type="button" id="hls-selnone">Clear selection</button>
+            </div>
             <div id="hls-list" class="hl-groups"></div>
           </div>
           <aside class="hls-side card" aria-label="Highlights by paper">
