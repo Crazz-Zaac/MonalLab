@@ -553,3 +553,15 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 }
 .fbtn:hover { border-color: var(--accent-dim); }
 .fbtn input[type="file"] { display: none; }
+
+/* --- Reading status (#62) --- */
+.status-cell { white-space: nowrap; }
+.status-select {
+  font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 6px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+}
+.status-select:hover { border-color: var(--accent-dim); }
+/* Unset reads as muted, so a set status stands out in a long list. */
+.status-select[data-status=""] { color: var(--muted); }
+.status-select[data-status="read"],
+.status-select[data-status="cited"] { color: var(--accent-text); }
