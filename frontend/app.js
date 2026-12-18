@@ -239,7 +239,21 @@ function highlightCard(h, { showPaper = true, compact = false, score = null } = 
     meta.append(el("span", "hlc-paper", (p && p.title) || h.title || h.paper_id), el("span", null, "·"));
   }
   meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
-  for (const t of h.tags || []) meta.append(el("span", "tag", t));
+  for (const t of h.tags || []) {
+    // Clickable: jump straight to "only highlights tagged X".
+    const chip = el("button", "tag", t);
+    chip.type = "button";
+    chip.title = `Show only highlights tagged “${t}”`;
+    chip.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hlsView.tag = t;
+      location.hash = "#/highlights";
+      syncHlsHash();
+      renderHighlightsView();
+    });
+    meta.append(chip);
+  }
   if (score != null) meta.append(el("span", "score", score.toFixed(2)));
   if (!compact) {
     const actions = el("span", "hlc-actions");
@@ -254,7 +268,19 @@ function highlightCard(h, { showPaper = true, compact = false, score = null } = 
     });
     const open = el("a", "open", h.page ? `Open at p.${h.page}` : "Open");
     open.href = `#/paper/${encodeURIComponent(h.paper_id)}${h.page ? "?page=" + h.page : ""}`;
-    actions.append(copy, open);
+    // Edit notes/tags without leaving the library-wide view.
+    const note = el("button", null, h.note || (h.tags || []).length ? "Note ✎" : "+ Note");
+    note.type = "button";
+    note.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleHighlightEditor(card, h, h.paper_id, () => {
+        // The card's own object is updated in place by the editor, so the view
+        // is already correct; just drop the vocabulary cache so a brand-new
+        // tag shows up as a suggestion next time.
+        loadTagVocab();
+      });
+    });
+    actions.append(copy, note, open);
     meta.append(actions);
     card.append(meta);
   } else {
@@ -1569,7 +1595,10 @@ function setHlColor(color) {
   });
 }
 
-async function makeHighlight(color) {
+// `withNote` saves the highlight and then opens its note editor, focused.
+// A note field *inside* the selection popover can't work: focusing it would
+// clear window.getSelection(), which is what the highlight is built from.
+async function makeHighlight(color, withNote) {
   if (color) setHlColor(color);
   const sel = window.getSelection();
   const text = sel.toString().trim();
@@ -1577,7 +1606,7 @@ async function makeHighlight(color) {
   if (!text) return;
   const rects = page ? selectionRects(page) : [];
   try {
-    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, page, rects, color: state.hlColor }),
@@ -1586,8 +1615,20 @@ async function makeHighlight(color) {
     sel.removeAllRanges();
     await refreshCurrentPaperMeta();
     setStatus("highlight saved");
+    if (withNote && out && out.id) openNoteEditorFor(out.id);
   } catch (e) {
     setStatus("save failed: " + e.message, "error");
+  }
+}
+
+// Open (and focus) the note editor for one highlight in the reader panel.
+function openNoteEditorFor(hid) {
+  const card = $(`#highlights .hl[data-hid="${CSS.escape(hid)}"]`);
+  const h = ((state.paper && state.paper.highlights) || []).find((x) => x.id === hid);
+  if (!card || !h) return;
+  card.scrollIntoView({ block: "nearest" });
+  if (!card.querySelector(".hl-edit")) {
+    toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
   }
 }
 
@@ -1604,6 +1645,176 @@ function cleanHighlightText(s) {
     .trim();
 }
 
+// ---- Note + research tags (#57) --------------------------------------------
+
+// Default vocabulary + tags already in use, for the picker's suggestions.
+let tagVocab = { vocabulary: [], used: [] };
+
+async function loadTagVocab() {
+  try {
+    tagVocab = await api("/api/tags");
+  } catch (e) {
+    // Suggestions are a convenience; free-form tags still work without them.
+  }
+}
+
+function tagSuggestions() {
+  const seen = new Set();
+  const out = [];
+  for (const t of tagVocab.vocabulary || []) {
+    if (!seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  for (const u of tagVocab.used || []) {
+    if (u && u.tag && !seen.has(u.tag)) { seen.add(u.tag); out.push(u.tag); }
+  }
+  return out;
+}
+
+function patchHighlight(paperId, hid, patch) {
+  return api(
+    `/api/papers/${encodeURIComponent(paperId)}/highlights/${encodeURIComponent(hid)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    },
+  );
+}
+
+let editorSeq = 0;
+
+// Inline note + tag editor for one highlight. The note autosaves on a debounce
+// (it is free text you keep typing); tags save the moment one is added or
+// removed, since those are discrete clicks. `onSaved` lets each view refresh.
+//
+// The note is stored and edited as plain text. Markdown is welcome *in* it, but
+// it is deliberately never rendered as HTML — these notes are written by the
+// user and read back into the DOM, so rendering would mean innerHTML.
+function highlightEditor(h, paperId, onSaved) {
+  const wrap = el("div", "hl-edit");
+  const uid = `he${++editorSeq}`;
+  const status = el("span", "hl-edit-status");
+  let tags = [...(h.tags || [])];
+
+  const announce = (msg, isError) => {
+    status.textContent = msg;
+    status.classList.toggle("error", !!isError);
+    if (!isError) setTimeout(() => { if (status.textContent === msg) status.textContent = ""; }, 1400);
+  };
+
+  const save = async (patch) => {
+    try {
+      const out = await patchHighlight(paperId, h.id, patch);
+      // Keep the in-memory highlight in step so a re-render shows the truth.
+      if (patch.note !== undefined) h.note = out.note;
+      if (patch.tags !== undefined) { h.tags = out.tags; tags = [...out.tags]; }
+      announce("saved");
+      if (onSaved) onSaved(out);
+      return out;
+    } catch (e) {
+      announce("save failed: " + e.message, true);
+      return null;
+    }
+  };
+
+  // --- note
+  const noteLabel = el("label", "hl-edit-label", "Note");
+  noteLabel.htmlFor = `${uid}-note`;
+  const note = el("textarea", "hl-note-input");
+  note.id = `${uid}-note`;
+  note.rows = 3;
+  note.value = h.note || "";
+  note.placeholder = "Why does this matter? (Markdown welcome)";
+  let noteTimer = null;
+  note.addEventListener("input", () => {
+    clearTimeout(noteTimer);
+    status.textContent = "…";
+    noteTimer = setTimeout(() => save({ note: note.value }), 600);
+  });
+  // Don't lose a note the user navigates away from mid-debounce.
+  note.addEventListener("blur", () => {
+    clearTimeout(noteTimer);
+    if (note.value !== (h.note || "")) save({ note: note.value });
+  });
+  note.addEventListener("keydown", (e) => e.stopPropagation()); // keep "n" typable
+
+  // --- tags
+  const tagLabel = el("label", "hl-edit-label", "Tags");
+  tagLabel.htmlFor = `${uid}-tag`;
+  const chips = el("div", "hl-tags");
+
+  const addTag = async (raw) => {
+    const tag = String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
+    if (!tag || tags.includes(tag)) return;
+    await save({ tags: [...tags, tag] });
+    drawChips();
+  };
+  const removeTag = async (tag) => {
+    await save({ tags: tags.filter((t) => t !== tag) });
+    drawChips();
+  };
+
+  function drawChips() {
+    chips.innerHTML = "";
+    for (const t of tags) {
+      const chip = el("span", "hl-tag", t);
+      const x = el("button", "hl-tag-x", "×");
+      x.type = "button";
+      x.setAttribute("aria-label", `Remove tag ${t}`);
+      x.addEventListener("click", () => removeTag(t));
+      chip.append(x);
+      chips.append(chip);
+    }
+    if (!tags.length) chips.append(el("span", "muted", "none yet"));
+  }
+  drawChips();
+
+  const tagInput = el("input", "hl-tag-input");
+  tagInput.id = `${uid}-tag`;
+  tagInput.type = "text";
+  tagInput.setAttribute("list", `${uid}-list`);
+  tagInput.placeholder = "add a tag…";
+  const list = el("datalist");
+  list.id = `${uid}-list`;
+  for (const t of tagSuggestions()) list.append(el("option", null, t));
+  tagInput.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addTag(tagInput.value);
+      tagInput.value = "";
+    }
+  });
+  // A datalist pick fires change, not Enter.
+  tagInput.addEventListener("change", () => {
+    if (tagInput.value) { addTag(tagInput.value); tagInput.value = ""; }
+  });
+
+  // Quick-add buttons for the default vocabulary the user hasn't used here.
+  const quick = el("div", "hl-quick");
+  for (const t of (tagVocab.vocabulary || [])) {
+    const b = el("button", "hl-quick-tag", t);
+    b.type = "button";
+    b.addEventListener("click", () => { addTag(t); });
+    quick.append(b);
+  }
+
+  wrap.append(noteLabel, note, tagLabel, chips, tagInput, list, quick, status);
+  wrap.addEventListener("click", (e) => e.stopPropagation()); // card jumps to page
+  return wrap;
+}
+
+// Toggle an editor under `card`, for the highlight `h`.
+function toggleHighlightEditor(card, h, paperId, onSaved) {
+  const open = card.querySelector(".hl-edit");
+  if (open) { open.remove(); return null; }
+  const ed = highlightEditor(h, paperId, onSaved);
+  card.append(ed);
+  const ta = ed.querySelector("textarea");
+  if (ta) ta.focus();
+  return ed;
+}
+
 function renderHighlights() {
   const box = $("#highlights");
   box.innerHTML = "";
@@ -1615,12 +1826,28 @@ function renderHighlights() {
   }
   for (const h of hls) {
     const card = el("div", "hl");
+    card.tabIndex = 0; // focusable, so "n" knows which highlight you mean
+    card.dataset.hid = h.id;
     if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
     const htext = el("div", "htext clamped", cleanHighlightText(h.text || h.note));
     card.append(htext);
+    // A note is the user's own words, so show it even when there's a passage.
+    if (h.note) card.append(el("div", "hnote", h.note));
+    if (h.tags && h.tags.length) {
+      const tagRow = el("div", "hl-tags");
+      for (const t of h.tags) tagRow.append(el("span", "hl-tag", t));
+      card.append(tagRow);
+    }
     const meta = el("div", "hmeta");
     meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
-    if (h.tags && h.tags.length) meta.append(el("span", null, h.tags.join(", ")));
+    const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
+    edit.type = "button";
+    edit.title = "Add or edit a note and tags (N)";
+    edit.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
+    });
+    meta.append(edit);
     const del = el("button", "del", "delete");
     del.addEventListener("click", (ev) => { ev.stopPropagation(); deleteHighlight(h.id); });
     meta.append(del);
@@ -1721,6 +1948,7 @@ $("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
 
 document.addEventListener("selectionchange", onSelectionChange);
 $("#make-highlight").addEventListener("click", () => makeHighlight());
+$("#make-highlight-note").addEventListener("click", () => makeHighlight(null, true));
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
   // mousedown would clear the selection before we read it; click keeps it.
   b.addEventListener("click", () => makeHighlight(b.dataset.color));
@@ -1790,6 +2018,21 @@ document.addEventListener("keydown", (e) => {
   // "/" jumps to search from anywhere, like most research tools.
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { $("#gq").focus(); e.preventDefault(); return; }
   if (currentView !== "reader" || !state.pdfDoc) return;
+  // "n" opens the note editor for the focused highlight, else the first one.
+  if (e.key === "n" || e.key === "N") {
+    const focused = t && t.closest ? t.closest(".hl") : null;
+    const card = focused || $("#highlights .hl");
+    if (card) {
+      const h = ((state.paper && state.paper.highlights) || [])
+        .find((x) => x.id === card.dataset.hid);
+      if (h) {
+        card.focus();
+        toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
+        e.preventDefault();
+        return;
+      }
+    }
+  }
   if (e.key === "ArrowRight" || e.key === "PageDown") { gotoPage(state.currentPage + 1); e.preventDefault(); }
   else if (e.key === "ArrowLeft" || e.key === "PageUp") { gotoPage(state.currentPage - 1); e.preventDefault(); }
   else if (e.key === "+" || e.key === "=") { zoomBy(1.2); e.preventDefault(); }
@@ -1822,6 +2065,7 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
+loadTagVocab(); // tag suggestions; failure is non-fatal
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())
