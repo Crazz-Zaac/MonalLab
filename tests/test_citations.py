@@ -199,9 +199,12 @@ def test_to_bibtex_escapes_and_includes_the_key():
         "year": 2020, "venue": "arXiv", "doi": "10.1/abc", "oa_url": "",
     })
 
-    assert entry.startswith("@article{dwivedi2020benchmarking,")
-    assert r"Benchmarking GNNs \& more" in entry
-    assert "author = {V. Dwivedi and X. Bresson}" in entry
+    # storage.bibtex now owns the format (#59): entry type from the venue
+    # (arXiv is a preprint server, not a journal), a brace-protected title, and
+    # "Surname, Given" authors — the form natbib and biblatex parse.
+    assert entry.startswith("@misc{dwivedi2020benchmarking,")
+    assert r"title = {{Benchmarking GNNs \& more}}" in entry
+    assert "author = {Dwivedi, V. and Bresson, X.}" in entry
     assert "year = {2020}" in entry
     assert entry.rstrip().endswith("}")
 
@@ -258,7 +261,8 @@ def test_resolve_endpoint_reports_library_membership(tmp_path, monkeypatch):
     assert got["found"] is True
     # demo2020 is already a sidecar in this project.
     assert got["in_library"] is True
-    assert got["bibtex"].startswith("@article{demo2020,")
+    # venue "arXiv" is a preprint server, so the entry type is @misc (#59).
+    assert got["bibtex"].startswith("@misc{demo2020,")
 
 
 def test_resolve_endpoint_stays_200_when_offline(tmp_path, monkeypatch):

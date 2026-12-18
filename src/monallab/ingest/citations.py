@@ -474,30 +474,14 @@ def resolve(project: Any, query: str, *, allow_network: bool = True) -> dict[str
 
 
 # --- BibTeX for the card's "Copy BibTeX" ------------------------------------
-# Minimal on purpose; #59 owns full BibTeX/Zotero export and will generalise it.
-
-_BIBTEX_ESCAPE = {"&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_"}
-
-
-def _bibtex_value(value: str) -> str:
-    return "".join(_BIBTEX_ESCAPE.get(ch, ch) for ch in value)
 
 
 def to_bibtex(rec: dict[str, Any]) -> str:
-    """A single BibTeX entry for a resolved record."""
-    key = rec.get("paper_id") or "unknown"
-    fields: list[tuple[str, str]] = []
-    if rec.get("title"):
-        fields.append(("title", rec["title"]))
-    if rec.get("authors"):
-        fields.append(("author", " and ".join(rec["authors"])))
-    if rec.get("year"):
-        fields.append(("year", str(rec["year"])))
-    if rec.get("venue"):
-        fields.append(("journal", rec["venue"]))
-    if rec.get("doi"):
-        fields.append(("doi", rec["doi"]))
-    if rec.get("oa_url"):
-        fields.append(("url", rec["oa_url"]))
-    body = ",\n".join(f"  {name} = {{{_bibtex_value(val)}}}" for name, val in fields)
-    return f"@article{{{key},\n{body}\n}}\n"
+    """A single BibTeX entry for a resolved record.
+
+    Thin wrapper over storage.bibtex, which owns the format (#59) — escaping,
+    entry-type choice and title brace-protection live in one place.
+    """
+    from ..storage import bibtex
+
+    return bibtex.to_bibtex(bibtex.record_to_paper(rec))

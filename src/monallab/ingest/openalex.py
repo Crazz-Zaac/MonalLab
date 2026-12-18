@@ -56,6 +56,11 @@ def _abstract(work: dict[str, Any]) -> str:
     return " ".join(at[i] for i in sorted(at))
 
 
+def citation_key(title: str, authors: list[str], year: int | None) -> str:
+    """Public name for the paper_id slug: it doubles as the BibTeX key (#59)."""
+    return _slug(title, authors, year)
+
+
 def _normalize(work: dict[str, Any]) -> dict[str, Any]:
     authors = [
         (a.get("author") or {}).get("display_name", "")

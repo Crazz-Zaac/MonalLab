@@ -376,6 +376,36 @@ def cmd_search(args) -> None:
         print()
 
 
+def cmd_export(args) -> None:
+    """Write the library (or one tier) out as BibTeX."""
+    from .storage import bibtex
+
+    proj = Project.find()
+    text = bibtex.library(proj, tier=args.tier)
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        n = text.count("\n@")
+        print(f"wrote {n} entr{'y' if n == 1 else 'ies'} to {args.out}")
+    else:
+        print(text, end="")
+
+
+def cmd_import_bib(args) -> None:
+    """Create sidecars from a .bib or CSL-JSON export (e.g. from Zotero)."""
+    from .storage import bibtex
+
+    proj = Project.find()
+    src = Path(args.path)
+    records = bibtex.parse(src.read_text(encoding="utf-8", errors="replace"))
+    if not records:
+        print("no entries found (expected BibTeX or CSL-JSON)", file=sys.stderr)
+        return
+    out = bibtex.import_records(proj, records, tier=args.tier)
+    print(f"{out['created']} created, {out['updated']} updated, "
+          f"{out['pdfs']} PDF(s) attached")
+    print("Run `monal index` to make the new papers searchable.")
+
+
 def cmd_list(args) -> None:
     proj = Project.find()
     rows = []
@@ -468,6 +498,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("list", help="list papers and highlight counts")
     s.set_defaults(func=cmd_list)
+
+    s = sub.add_parser("export", help="export citations (BibTeX)")
+    esub = s.add_subparsers(dest="what", required=True)
+    s_bib = esub.add_parser("bib", help="write the library as a .bib file")
+    s_bib.add_argument("-o", "--out", help="file to write (default: stdout)")
+    # --collection awaits the projects/workspaces work (#76); tier is the
+    # grouping that exists today, and it is the privacy boundary besides.
+    s_bib.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE],
+                       help="only this tier (default: the whole library)")
+    s_bib.set_defaults(func=cmd_export)
+
+    s = sub.add_parser("import", help="import citations from another tool")
+    isub2 = s.add_subparsers(dest="what", required=True)
+    s_ib = isub2.add_parser("bib", help="import a .bib or CSL-JSON export")
+    s_ib.add_argument("path", help="the .bib / .json file")
+    s_ib.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE],
+                      default=config.TIER_OPEN, help="where to file the papers")
+    s_ib.set_defaults(func=cmd_import_bib)
     return p
 
 
