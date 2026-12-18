@@ -565,3 +565,30 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .status-select[data-status=""] { color: var(--muted); }
 .status-select[data-status="read"],
 .status-select[data-status="cited"] { color: var(--accent-text); }
+
+/* --- Section outline (#65) --- */
+.cur-section {
+  color: var(--muted); font-size: 12px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 30ch;
+}
+.cur-section[hidden] { display: none; }
+.outline { display: flex; flex-direction: column; gap: 1px; }
+.outline-note { color: var(--muted); font-size: 11px; margin: 0 0 6px; }
+.outline-item {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left;
+  background: none; border: 0; border-radius: 6px; padding: 4px 6px;
+  cursor: pointer; font-size: 13px; color: var(--text);
+}
+.outline-item:hover { background: var(--panel-2); }
+.outline-item.on { background: var(--accent-dim); }
+.outline-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline-n {
+  font-size: 11px; padding: 0 6px; border-radius: 9px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--accent-text);
+}
+.outline-item.on .outline-n { background: var(--panel); }
+.outline-page { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Nesting: 3.1 sits under 3. */
+.outline-item.lvl2 { padding-left: 18px; font-size: 12px; }
+.outline-item.lvl3 { padding-left: 30px; font-size: 12px; color: var(--muted); }
+.outline-item.lvl4 { padding-left: 42px; font-size: 12px; color: var(--muted); }
