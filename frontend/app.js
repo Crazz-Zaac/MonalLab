@@ -46,6 +46,7 @@ const state = {
   repairTried: false, // have we already attempted a repair for this paper?
   hlColor: "yellow", // color the next highlight is saved with
   cites: null, // { style, byKey: Map } parsed bibliography for the open paper
+  outline: null, // { source, sections } section outline (#65)
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -1082,8 +1083,14 @@ function renderPaperInfo() {
   row("Paper ID", p.paper_id);
 }
 
+const PANEL_TABS = [
+  ["#tab-hl", "#tabpanel-hl"],
+  ["#tab-outline", "#tabpanel-outline"],
+  ["#tab-info", "#tabpanel-info"],
+];
+
 function selectTab(which) {
-  for (const [tab, panel] of [["#tab-hl", "#tabpanel-hl"], ["#tab-info", "#tabpanel-info"]]) {
+  for (const [tab, panel] of PANEL_TABS) {
     const on = tab === which;
     $(tab).setAttribute("aria-selected", String(on));
     $(tab).tabIndex = on ? 0 : -1;
@@ -1124,6 +1131,7 @@ async function openPaper(paperId, jumpPage) {
   // Parsed in the background: the first call pays the PDF parse, and markers
   // appear once it lands. Never block opening the paper on it.
   loadCitations(paperId);
+  loadOutline(paperId);
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error. If the
@@ -1381,6 +1389,7 @@ async function renderPage(p) {
 function setCurrentPage(num) {
   if (num === state.currentPage) return;
   state.currentPage = num;
+  markCurrentSection();
   rememberReading(state.paperId, num, state.pages.length);
   const input = $("#pg-num");
   if (document.activeElement !== input) input.value = num;
@@ -2090,6 +2099,99 @@ function cleanHighlightText(s) {
     .trim();
 }
 
+// ---- Section outline (#65) ---------------------------------------------------
+
+// Sections are page-level, not pixel-level: that is all the extraction gives
+// us, and it is enough to navigate by and to attribute a highlight to.
+function sectionForPage(sections, page) {
+  let best = -1;
+  for (let i = 0; i < sections.length; i++) {
+    if (sections[i].page <= page) best = i;
+    else break;
+  }
+  return best;
+}
+
+async function loadOutline(paperId) {
+  state.outline = null;
+  $("#outline-count").textContent = "";
+  try {
+    const data = await api(`/api/papers/${encodeURIComponent(paperId)}/outline`);
+    if (state.paperId !== paperId) return; // moved on while it was extracting
+    state.outline = data;
+    renderOutline();
+  } catch (e) {
+    // The outline is navigation, not content; reading works without it.
+  }
+}
+
+function renderOutline() {
+  const box = $("#outline");
+  if (!box) return;
+  box.innerHTML = "";
+  const data = state.outline;
+  const sections = (data && data.sections) || [];
+  $("#outline-count").textContent = sections.length ? `(${sections.length})` : "";
+  if (!sections.length) {
+    box.append(el("p", "muted", data
+      ? "No sections found. This PDF has no bookmarks and no headings we could detect."
+      : "Loading…"));
+    return;
+  }
+  if (data.source === "headings") {
+    box.append(el("p", "outline-note",
+      "Detected from the text — this PDF has no bookmarks."));
+  }
+  // Bucket each highlight into exactly one section. Two sections often start
+  // on the same page (Abstract and §1), and a range test would then count the
+  // same highlight twice, so the per-section counts wouldn't sum to the total.
+  const hls = (state.paper && state.paper.highlights) || [];
+  const counts = new Array(sections.length).fill(0);
+  for (const h of hls) {
+    if (!h.page) continue;
+    const i = sectionForPage(sections, h.page);
+    if (i >= 0) counts[i] += 1;
+  }
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const n = counts[i];
+    const row = el("button", `outline-item lvl${Math.min(sec.level || 1, 4)}`);
+    row.type = "button";
+    row.dataset.index = String(i);
+    row.append(el("span", "outline-title", sec.title));
+    if (n) row.append(el("span", "outline-n", String(n)));
+    row.append(el("span", "outline-page", "p." + sec.page));
+    row.setAttribute("aria-label",
+      `${sec.title}, page ${sec.page}${n ? `, ${n} highlight${n === 1 ? "" : "s"}` : ""}`);
+    row.addEventListener("click", () => gotoPage(sec.page));
+    box.append(row);
+  }
+  markCurrentSection();
+}
+
+// Show which section the page being read belongs to, in the viewer toolbar and
+// as the highlighted row in the panel.
+function markCurrentSection() {
+  const sections = (state.outline && state.outline.sections) || [];
+  const label = $("#cur-section");
+  if (!sections.length) {
+    if (label) { label.textContent = ""; label.hidden = true; }
+    return;
+  }
+  const i = sectionForPage(sections, state.currentPage);
+  if (label) {
+    label.textContent = i >= 0 ? sections[i].title : "";
+    label.hidden = i < 0;
+    label.title = i >= 0 ? `Section at page ${sections[i].page}` : "";
+  }
+  document.querySelectorAll("#outline .outline-item").forEach((b) => {
+    const on = Number(b.dataset.index) === i;
+    b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  });
+}
+
 // ---- Note + research tags (#57) --------------------------------------------
 
 // Default vocabulary + tags already in use, for the picker's suggestions.
@@ -2328,6 +2430,7 @@ async function refreshCurrentPaperMeta() {
   state.paper = await api(`/api/papers/${encodeURIComponent(state.paperId)}`);
   renderHighlights();
   renderPaperInfo();
+  renderOutline(); // per-section counts follow the highlights
   redrawAllHighlights();
   await refreshLibrary();
 }
@@ -2505,7 +2608,12 @@ $("#tab-hl").addEventListener("click", () => selectTab("#tab-hl"));
 $("#tab-info").addEventListener("click", () => selectTab("#tab-info"));
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-  const next = e.target.id === "tab-hl" ? "#tab-info" : "#tab-hl";
+  // Wrap around the tab list rather than toggling, now that there are three.
+  const ids = PANEL_TABS.map(([tab]) => tab);
+  const here = ids.indexOf("#" + (e.target && e.target.id));
+  if (here < 0) return;
+  const step = e.key === "ArrowRight" ? 1 : -1;
+  const next = ids[(here + step + ids.length) % ids.length];
   selectTab(next);
   $(next).focus();
   e.preventDefault();

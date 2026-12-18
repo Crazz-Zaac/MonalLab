@@ -254,6 +254,7 @@
             <nav class="crumbs" aria-label="Breadcrumb">
               <a href="#/papers">Papers</a><span aria-hidden="true">›</span>
               <span id="paper-title">Select a paper</span>
+              <span id="cur-section" class="cur-section" hidden></span>
             </nav>
             <span class="spacer"></span>
             <div class="toolbar" id="toolbar" hidden>
@@ -277,10 +278,14 @@
         <aside class="panel" aria-label="This paper">
           <div class="tabs" role="tablist" aria-label="Paper panel">
             <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true">Highlights <span id="hl-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-outline" aria-controls="tabpanel-outline" aria-selected="false" tabindex="-1">Outline <span id="outline-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1">Info</button>
           </div>
           <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel">
             <div id="highlights" class="highlights"></div>
+          </div>
+          <div id="tabpanel-outline" role="tabpanel" aria-labelledby="tab-outline" class="tabpanel" hidden>
+            <nav id="outline" class="outline" aria-label="Sections"></nav>
           </div>
           <div id="tabpanel-info" role="tabpanel" aria-labelledby="tab-info" class="tabpanel" hidden>
             <dl id="paper-info" class="info"></dl>
