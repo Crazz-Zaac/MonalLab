@@ -544,3 +544,12 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .mx-src { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 11px; }
 .mx-src a { color: var(--accent-text); text-decoration: none; }
 .mx-src a:hover { text-decoration: underline; }
+
+/* --- BibTeX import (#59): a file input dressed as a button --- */
+.fbtn {
+  display: inline-flex; align-items: center; cursor: pointer;
+  font-size: 13px; padding: 5px 10px; border-radius: 6px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+}
+.fbtn:hover { border-color: var(--accent-dim); }
+.fbtn input[type="file"] { display: none; }
