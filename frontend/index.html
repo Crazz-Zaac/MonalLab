@@ -304,6 +304,7 @@
           <div class="tabs" role="tablist" aria-label="Paper panel">
             <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true">Highlights <span id="hl-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-outline" aria-controls="tabpanel-outline" aria-selected="false" tabindex="-1">Outline <span id="outline-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-figs" aria-controls="tabpanel-figs" aria-selected="false" tabindex="-1">Figures <span id="figs-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-cites" aria-controls="tabpanel-cites" aria-selected="false" tabindex="-1">Citations</button>
             <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1">Info</button>
           </div>
@@ -312,6 +313,14 @@
           </div>
           <div id="tabpanel-outline" role="tabpanel" aria-labelledby="tab-outline" class="tabpanel" hidden>
             <nav id="outline" class="outline" aria-label="Sections"></nav>
+          </div>
+          <div id="tabpanel-figs" role="tabpanel" aria-labelledby="tab-figs" class="tabpanel" hidden>
+            <div class="seg" role="group" aria-label="Figure kind" id="fig-kind">
+              <button type="button" data-kind="all" aria-pressed="true">All</button>
+              <button type="button" data-kind="figure" aria-pressed="false">Figures</button>
+              <button type="button" data-kind="table" aria-pressed="false">Tables</button>
+            </div>
+            <div id="figures" class="figures"></div>
           </div>
           <div id="tabpanel-cites" role="tabpanel" aria-labelledby="tab-cites" class="tabpanel" hidden>
             <div class="seg" role="group" aria-label="Citation view" id="cg-mode">

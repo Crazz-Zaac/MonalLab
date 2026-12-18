@@ -37,6 +37,19 @@ MIN_BAND = 0.06   # a band thinner than ~6% of the page is not a figure
 MAX_BAND = 0.80   # nor is one that swallows the whole page
 MAX_CAPTION = 400
 MAX_FIGURES = 120
+# A caption runs over several lines. Its continuation lines start at the same
+# left edge (within this fraction of the page width) and follow within this
+# multiple of the caption's own line height — which is what separates them from
+# the next column's text, from the artwork's own labels, and from the heading
+# below. Both measured against the library, where captions are two to three
+# lines and the following heading sits ~3 line-heights away.
+SAME_COLUMN = 0.012
+LINE_GAP = 1.5
+MAX_CAPTION_LINES = 8
+# Bumped whenever extraction changes what it returns for an unchanged PDF, so a
+# cache written by an older build is rebuilt instead of served. v1 captured only
+# a caption's first line, which was usually cut mid-word.
+CACHE_VERSION = 2
 
 
 def _kind(word: str) -> str:
@@ -72,19 +85,59 @@ def band_below(lines: list[tuple[float, float]], bottom: float) -> tuple[float, 
     return (bottom, floor)
 
 
+def _caption_text(first: str, tail: str) -> str:
+    """Join a caption's first line to its continuation.
+
+    Joined with a newline on purpose: the first line often ends mid-word with a
+    hyphen, and dehyphenate() needs that hyphen to sit against a line break to
+    remove it.
+    """
+    return _clean(first + ("\n" + tail if tail else ""))
+
+
+def caption_tail(lines: list[tuple[float, float, float, str]], start: int) -> str:
+    """The rest of the caption that begins on line `start`.
+
+    A caption wraps, and the first line alone is usually cut mid-word
+    ("...proposed GNN benchmark-"). The continuation is found by layout, not by
+    reading order: following lines are kept while they start at the caption's
+    own left edge and follow closely enough to be the same paragraph. That is
+    what excludes the facing column (a different left edge), labels inside the
+    artwork, and the section heading below (a wider gap), all of which can sit
+    between two lines of one caption once the page is sorted top to bottom.
+    """
+    top, bottom, left, _text = lines[start]
+    height = max(bottom - top, 1e-4)
+    parts: list[str] = []
+    prev_bottom = bottom
+    for next_top, next_bottom, next_left, next_text in lines[start + 1:]:
+        if next_top - prev_bottom > LINE_GAP * height:
+            break  # a new paragraph, not this caption's next line
+        if abs(next_left - left) > SAME_COLUMN:
+            continue  # another column, or the artwork's own text
+        if _CAPTION.match(next_text.strip()):
+            break  # the next caption starts here
+        parts.append(next_text.strip())
+        prev_bottom = next_bottom
+        if len(parts) >= MAX_CAPTION_LINES:
+            break
+    return "\n".join(parts)
+
+
 def figures_from_lines(
-    page_no: int, lines: list[tuple[float, float, str]]
+    page_no: int, lines: list[tuple[float, float, float, str]]
 ) -> list[dict[str, Any]]:
     """Captions on one page, each with its region when one can be found.
 
-    Everything comes from the *positioned* lines. An earlier version matched
-    captions found in page.extract_text() against separately collected
-    positions, and the two renderings disagreed often enough that only 9 of 44
-    real captions got a region. One source of truth fixes that.
+    Everything comes from the *positioned* lines, as (top, bottom, left, text).
+    An earlier version matched captions found in page.extract_text() against
+    separately collected positions, and the two renderings disagreed often
+    enough that only 9 of 44 real captions got a region. One source of truth
+    fixes that.
     """
-    bands = [(t, b) for (t, b, _x) in lines]
+    bands = [(t, b) for (t, b, _x, _s) in lines]
     out: list[dict[str, Any]] = []
-    for top, bottom, text in lines:
+    for i, (top, bottom, _left, text) in enumerate(lines):
         m = _CAPTION.match(text.strip())
         if not m:
             continue
@@ -94,7 +147,7 @@ def figures_from_lines(
         out.append({
             "kind": kind,
             "label": f"{kind.title()} {m.group(2)}",
-            "caption": _clean(m.group(3)),
+            "caption": _caption_text(m.group(3), caption_tail(lines, i)),
             "page": page_no,
             "region": ({"x": 0.0, "w": 1.0, "y": found[0], "h": found[1] - found[0]}
                        if found else None),
@@ -105,40 +158,45 @@ def figures_from_lines(
 # --- pypdf glue ---------------------------------------------------------------
 
 
-def _page_lines(page: Any) -> list[tuple[float, float, str]]:
-    """Positioned text lines on a page, as (top, bottom, text).
+def _page_lines(page: Any) -> list[tuple[float, float, float, str]]:
+    """Positioned text lines on a page, as (top, bottom, left, text).
 
     Coordinates are fractions of the page with y growing downward, matching the
     highlight rectangles, so a region can be stored as an area highlight as-is.
+    `left` is what tells one column from another, which is how a caption's
+    continuation lines are told apart from the facing column's body text.
     """
     try:
         height = float(page.mediabox.height) or 1.0
+        width = float(page.mediabox.width) or 1.0
     except Exception:  # noqa: BLE001
-        height = 1.0
-    rows: dict[float, list[tuple[float, str]]] = {}
+        height = width = 1.0
+    rows: dict[float, list[tuple[float, float, str]]] = {}
 
     def visitor(text, cm, tm, font_dict, font_size, _rows=rows):
         if not text or not text.strip():
             return
         try:
             y = float(tm[5])
+            x = float(tm[4])
             size = abs(float(font_size) * float(tm[0] or 1)) or 10.0
         except Exception:  # noqa: BLE001
             return
-        _rows.setdefault(round(y, 1), []).append((size, text))
+        _rows.setdefault(round(y, 1), []).append((x, size, text))
 
     try:
         page.extract_text(visitor_text=visitor)
     except Exception:  # noqa: BLE001
         return []
 
-    lines: list[tuple[float, float, str]] = []
+    lines: list[tuple[float, float, float, str]] = []
     for y, frags in rows.items():
-        size = max(s for s, _t in frags)
+        size = max(s for _x, s, _t in frags)
         # PDF y grows upward from the bottom; flip it and add the glyph height.
         top = max(0.0, min(1.0, (height - y - size) / height))
         bottom = max(0.0, min(1.0, (height - y) / height))
-        lines.append((top, bottom, "".join(t for _s, t in frags)))
+        left = max(0.0, min(1.0, min(x for x, _s, _t in frags) / width))
+        lines.append((top, bottom, left, "".join(t for _x, _s, t in frags)))
     lines.sort()
     return lines
 
@@ -174,8 +232,8 @@ def figures(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
     except OSError:
         return {"figures": []}
     cached = _read_cache(path)
-    if cached and cached.get("stamp") == stamp:
+    if cached and cached.get("stamp") == stamp and cached.get("v") == CACHE_VERSION:
         return {"figures": cached["figures"]}
     built = build(pdf_path)
-    _write_cache(path, {"stamp": stamp, **built})
+    _write_cache(path, {"stamp": stamp, "v": CACHE_VERSION, **built})
     return built

@@ -19,8 +19,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from monallab.web import create_app  # noqa: E402
 
 
-def L(top, bottom, text):
-    return (top, bottom, text)
+def L(top, bottom, text, left=0.1):
+    """One positioned line. `left` only matters to the multi-line caption tests."""
+    return (top, bottom, left, text)
 
 
 def test_caption_shapes_are_recognised():
@@ -94,6 +95,59 @@ def test_captions_are_normalised():
     )
 
 
+def test_a_caption_continues_onto_its_following_lines():
+    """The first line alone is usually cut mid-word, which is what users see."""
+    lines = [
+        L(0.50, 0.52, "Figure 1: Overview sketch of the proposed GNN benchmark-"),
+        L(0.52, 0.54, "ing framework with different modular components. This"),
+        L(0.55, 0.57, "benchmark is built upon DGL."),
+    ]
+    (fig,) = figures.figures_from_lines(2, lines)
+
+    assert fig["caption"] == (
+        "Overview sketch of the proposed GNN benchmarking framework with "
+        "different modular components. This benchmark is built upon DGL."
+    ), "the hyphen at the line break is healed, not kept"
+
+
+def test_the_facing_column_is_not_pulled_into_a_caption():
+    """Sorting a two-column page top-to-bottom interleaves the columns.
+
+    The caption's continuation is found by left edge, so the other column's
+    body text sitting between two lines of one caption is skipped rather than
+    spliced into it.
+    """
+    lines = [
+        L(0.50, 0.52, "Figure 1: Overview of the model", left=0.52),
+        L(0.52, 0.54, "infrastructure has been widely", left=0.15),   # other column
+        L(0.53, 0.55, "architecture and its parts.", left=0.52),
+    ]
+    (fig,) = figures.figures_from_lines(2, lines)
+
+    assert fig["caption"] == "Overview of the model architecture and its parts."
+
+
+def test_a_caption_stops_at_the_heading_below_it():
+    """Same column, but a paragraph away — so it belongs to the page, not the figure."""
+    lines = [
+        L(0.50, 0.52, "Figure 3: A standard experimental pipeline."),
+        L(0.60, 0.62, "B.1 Message-Passing GCNs"),
+    ]
+    (fig,) = figures.figures_from_lines(7, lines)
+
+    assert fig["caption"] == "A standard experimental pipeline."
+
+
+def test_one_caption_does_not_swallow_the_next():
+    lines = [
+        L(0.50, 0.52, "Figure 1: The first one"),
+        L(0.52, 0.54, "Figure 2: The second one"),
+    ]
+    got = figures.figures_from_lines(2, lines)
+
+    assert [f["caption"] for f in got] == ["The first one", "The second one"]
+
+
 def test_pages_without_captions_yield_nothing():
     assert figures.figures_from_lines(1, [L(0.1, 0.2, "just prose")]) == []
     assert figures.figures_from_lines(1, []) == []
@@ -112,6 +166,25 @@ def test_figures_endpoint_is_empty_without_a_pdf(tmp_path):
     r = client.get("/api/papers/demo2020/figures")
     assert r.status_code == 200 and r.json() == {"figures": []}
     assert client.get("/api/papers/nope/figures").status_code == 404
+
+
+def test_a_cache_from_an_older_extraction_is_rebuilt(tmp_path):
+    """Captions changed shape between builds; a stale cache must not be served."""
+    from monallab.ingest.citations import _cache_path, _read_cache, _write_cache
+
+    proj = _project(tmp_path)
+    pdf = proj.open_access / "demo2020.pdf"
+    pdf.write_bytes(b"not a pdf")  # extraction yields nothing, which is enough here
+    path = _cache_path(proj, "figs", "demo2020")
+    _write_cache(path, {
+        "stamp": pdf.stat().st_mtime_ns,
+        "figures": [{"label": "Figure 1", "caption": "a stale first line only-"}],
+    })
+
+    got = figures.figures(proj, "demo2020", pdf)
+
+    assert got["figures"] == [], "the unversioned entry should have been ignored"
+    assert _read_cache(path)["v"] == figures.CACHE_VERSION
 
 
 def test_unreadable_pdf_degrades_quietly(tmp_path):
