@@ -45,6 +45,24 @@ pip install -e .
 # (dev extras: pip install -e ".[dev]")
 ```
 
+### Optional: LaTeX for equation highlights
+
+Area-select an equation in the reader and get its LaTeX. This needs a local
+[pix2tex / LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) server, which
+you run yourself — it is not a dependency of MonalLab, because its model stack
+(torch, transformers) is a couple of gigabytes and nobody should pay for that to
+read a PDF:
+
+```bash
+pip install "pix2tex[api]"                               # in its own venv
+python -m uvicorn pix2tex.api.app:app --port 8502        # first run fetches the model
+```
+
+The reader finds it on `http://127.0.0.1:8502` (override with
+`MONAL_LATEX_OCR_URL`). Images are sent to that address and nowhere else. With
+no server running, the equation control is simply absent and everything else
+works as before.
+
 ## Quick demo (30 seconds)
 
 Load a few bundled sample papers and feel the wedge before committing your own
@@ -177,6 +195,7 @@ src/monallab/
     openalex.py        # OpenAlex discovery + open-access PDF fetch (stdlib only)
   llm/
     embeddings.py      # local Ollama embeddings (stdlib only)
+    latexocr.py        # local pix2tex image->LaTeX client (stdlib only, optional)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
   web/                 # Phase-1 reading + highlighter backend (FastAPI)

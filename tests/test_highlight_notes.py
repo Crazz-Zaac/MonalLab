@@ -60,7 +60,10 @@ def test_patch_sets_note_and_tags_and_persists(tmp_path):
     )
     assert r.status_code == 200
     assert r.json() == {
+        # `latex` comes back too, so a corrected equation (#64) can be read back
+        # from the same response; it is empty on an ordinary text highlight.
         "id": "h_0001", "note": "contradicts Kipf", "tags": ["claim", "to-cite"],
+        "latex": "",
     }
 
     h = load_sidecar(proj.open_access / "demo2020.json").highlights[0]

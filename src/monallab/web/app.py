@@ -60,6 +60,8 @@ class HighlightIn(BaseModel):
     color: str = "yellow"
     tags: list[str] = []
     rects: list[Rect] = []
+    # LaTeX for an equation highlight (#64); empty for every other kind.
+    latex: str = ""
 
 
 class HighlightPatch(BaseModel):
@@ -67,6 +69,18 @@ class HighlightPatch(BaseModel):
 
     note: str | None = None
     tags: list[str] | None = None
+    latex: str | None = None
+
+
+class LatexOcrIn(BaseModel):
+    """A cropped equation, as a base64 PNG (optionally a data: URL).
+
+    Base64 in JSON rather than a multipart upload: the rest of the API is JSON,
+    a canvas gives base64 directly via toDataURL, and multipart would add
+    python-multipart as a dependency for this one route.
+    """
+
+    image: str
 
 
 def normalize_tags(tags: list[str]) -> list[str]:
@@ -616,6 +630,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                 {"x": clamp(r.x), "y": clamp(r.y), "w": clamp(r.w), "h": clamp(r.h)}
                 for r in body.rects
             ],
+            latex=body.latex.strip(),
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)
@@ -638,8 +653,48 @@ def create_app(project: Project | None = None) -> FastAPI:
             h.note = body.note
         if body.tags is not None:
             h.tags = normalize_tags(body.tags)
+        if body.latex is not None:
+            h.latex = body.latex.strip()
         save_sidecar(paper, sc)
-        return {"id": h.id, "note": h.note, "tags": h.tags}
+        return {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex}
+
+    @app.get("/api/latex/status")
+    def latex_status() -> dict[str, Any]:
+        """Whether a local LaTeX-OCR server is running (#64).
+
+        Gates the equation control in the UI, so it must be quick and must
+        never fail: "off" is a normal answer, not an error.
+        """
+        from ..llm import latexocr
+
+        return latexocr.status()
+
+    @app.post("/api/latex/ocr")
+    def latex_ocr(body: LatexOcrIn) -> dict[str, Any]:
+        """Convert one cropped equation image to LaTeX, locally.
+
+        503 (not 500) when no OCR server is running: the feature is off, which
+        the client reports as such rather than as a failure.
+        """
+        import base64
+
+        from ..llm import latexocr
+
+        raw = body.image.strip()
+        if raw.startswith("data:"):
+            _header, _, raw = raw.partition(",")
+        try:
+            image = base64.b64decode(raw, validate=True)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(status_code=400, detail=f"image is not valid base64: {e}") from e
+        if len(image) > latexocr.MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="image too large")
+        try:
+            return {"latex": latexocr.to_latex(image)}
+        except latexocr.LatexOcrUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        except latexocr.LatexOcrError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.get("/api/tags")
     def list_tags() -> dict[str, Any]:
