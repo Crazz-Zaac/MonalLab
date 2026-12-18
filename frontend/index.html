@@ -44,6 +44,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
           <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
         </a>
+        <a class="navlink" href="#/matrix" data-view="matrix">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
+          <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
+        </a>
         <a class="navlink" href="#/reader" data-view="reader" id="nav-reader">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>
           <span>Reader</span>
@@ -208,6 +212,35 @@
       </section>
 
       <!-- ===== Reader ===== -->
+      <section id="view-matrix" class="view page-view" aria-labelledby="mx-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="mx-h">Literature matrix</h1>
+            <span class="muted" id="mx-count"></span>
+            <span class="spacer"></span>
+            <div class="seg" role="group" aria-label="Export the matrix">
+              <button type="button" data-export="csv">CSV</button>
+              <button type="button" data-export="md">Markdown</button>
+              <button type="button" data-export="tex">LaTeX</button>
+            </div>
+          </div>
+          <p class="muted mx-intro">
+            Columns compare papers on the same dimension. Bind one to a highlight
+            tag and it fills itself from your highlights; type in a cell to
+            override that for one paper.
+          </p>
+          <form class="filters" id="mx-addcol">
+            <label for="mx-newname" class="visually-hidden">New column name</label>
+            <input id="mx-newname" class="filter-input" type="text" placeholder="New column (e.g. Dataset)" autocomplete="off" />
+            <label for="mx-newtag" class="visually-hidden">Bind to tag</label>
+            <input id="mx-newtag" class="filter-input mx-tagfield" type="text" list="mx-taglist" placeholder="bind to tag (optional)" autocomplete="off" />
+            <datalist id="mx-taglist"></datalist>
+            <button type="submit">Add column</button>
+          </form>
+          <div id="mx-wrap" class="mx-wrap"></div>
+        </div>
+      </section>
+
       <section id="view-reader" class="view reader" aria-label="Reader" hidden>
         <main class="viewer">
           <div id="viewer-head" class="viewer-head">

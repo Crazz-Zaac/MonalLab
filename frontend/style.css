@@ -501,3 +501,46 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 @media (prefers-reduced-motion: reduce) {
   .hl-flash { animation: none; opacity: 1; }
 }
+
+/* --- Literature matrix (#60) --- */
+.mx-intro { max-width: 70ch; margin: 0 0 10px; }
+.mx-tagfield { max-width: 210px; }
+/* The table scrolls sideways rather than squeezing columns unreadably. */
+.mx-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.mx { border-collapse: collapse; width: 100%; font-size: 13px; }
+.mx th, .mx td {
+  border-bottom: 1px solid var(--line); border-right: 1px solid var(--line);
+  padding: 8px 10px; vertical-align: top; text-align: left;
+}
+.mx th:last-child, .mx td:last-child { border-right: 0; }
+.mx thead th { background: var(--panel-2); position: sticky; top: 0; z-index: 1; }
+.mx-col-name { font-weight: 600; }
+.mx-col-tag { font-size: 11px; color: var(--accent-text); margin-top: 2px; }
+.mx-col-tools { display: flex; gap: 2px; margin-top: 4px; }
+.mx-tool {
+  font-size: 11px; line-height: 1; padding: 2px 6px; border-radius: 5px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+  cursor: pointer;
+}
+.mx-tool:hover:not(:disabled) { color: var(--text); border-color: var(--accent-dim); }
+.mx-tool:disabled { opacity: .4; cursor: default; }
+/* Paper column: keep it readable and pinned while scrolling sideways. */
+.mx-paper, .mx-paper-h {
+  position: sticky; left: 0; background: var(--panel); min-width: 190px; max-width: 280px;
+}
+.mx-paper-h { background: var(--panel-2); z-index: 2; }
+.mx-paper a { color: var(--text); text-decoration: none; font-weight: 600; }
+.mx-paper a:hover { color: var(--accent-text); text-decoration: underline; }
+.mx-cell { min-width: 170px; }
+.mx-input {
+  width: 100%; font: inherit; font-size: 13px; padding: 4px 6px; resize: vertical;
+  border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text);
+}
+.mx-input:hover { border-color: var(--line); }
+.mx-input:focus { outline: none; border-color: var(--accent-dim); background: var(--panel-2); }
+/* A value that came from a tag reads differently from one you typed. */
+.mx-tag .mx-input { color: var(--muted); font-style: italic; }
+.mx-manual .mx-input { color: var(--text); }
+.mx-src { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 11px; }
+.mx-src a { color: var(--accent-text); text-decoration: none; }
+.mx-src a:hover { text-decoration: underline; }
