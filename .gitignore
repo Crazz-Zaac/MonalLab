@@ -232,3 +232,8 @@ idea_draft/
 # is the source of truth, but it does not belong in version control.
 literature/
 
+
+# Your literature matrix. The file is deliberately plain, diffable JSON so it
+# CAN be committed in a research project — but this repo is MonalLab's source,
+# where it would just be local library data, like literature/ above.
+/matrix.json
