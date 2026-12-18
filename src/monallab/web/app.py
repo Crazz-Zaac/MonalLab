@@ -83,6 +83,12 @@ def normalize_tags(tags: list[str]) -> list[str]:
     return out
 
 
+class PaperPatch(BaseModel):
+    """A partial paper edit. ``None`` means "leave this field alone"."""
+
+    status: str | None = None
+
+
 class BibImportIn(BaseModel):
     """A .bib or CSL-JSON document to import."""
 
@@ -152,6 +158,7 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
         "venue": paper.venue,
         "doi": paper.doi,
         "tier": tier,
+        "status": paper.status,
         "n_highlights": len(paper.highlights),
         "has_pdf": has_pdf,
     }
@@ -388,6 +395,22 @@ def create_app(project: Project | None = None) -> FastAPI:
         # already know this PDF needed repairing on a previous open.
         data["pdf_repaired"] = _has_fresh_repair(proj, paper_id, pdf)
         return data
+
+    @app.patch("/api/papers/{paper_id}")
+    def update_paper(paper_id: str, body: PaperPatch) -> dict[str, Any]:
+        """Edit paper-level fields; today that means the reading status (#62)."""
+        sc, tier, paper = _resolve(proj, paper_id)
+        if body.status is not None:
+            status = body.status.strip().lower()
+            if status and status not in config.READING_STATUSES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"unknown status: {body.status} "
+                           f"(use one of {', '.join(config.READING_STATUSES)}, or empty to clear)",
+                )
+            paper.status = status
+        save_sidecar(paper, sc)
+        return _paper_summary(paper, tier, sc.with_suffix(".pdf").exists())
 
     @app.get("/api/papers/{paper_id}/pdf")
     def get_pdf(paper_id: str, repair: bool = False) -> FileResponse:

@@ -593,7 +593,7 @@ async function renderHome() {
   const recent = Object.entries(mem)
     .filter(([id]) => lib.byId.has(id))
     .sort((a, b) => b[1].t - a[1].t)
-    .slice(0, 4);
+    .slice(0, 5); // "up to 5 Continue reading papers" (#62)
   if (!recent.length) {
     cont.append(el("p", "muted", papers.length
       ? "Open a paper and it shows up here, with the page you reached."
@@ -638,12 +638,64 @@ async function renderHome() {
 // ---- Papers ---------------------------------------------------------------------
 
 const papersView = { q: "", show: "all", sort: "opened" };
+// Reading status (#62). "" is unset; the order is the triage order, which is
+// also the sort order below.
+const STATUSES = ["to-read", "skimmed", "read", "cited"];
+const STATUS_LABEL = { "": "—", "to-read": "To read", skimmed: "Skimmed", read: "Read", cited: "Cited" };
+
 const PAPER_FILTERS = [
   ["all", "All", () => true],
+  ["to-read", "To read", (p) => p.status === "to-read"],
+  ["read", "Read", (p) => p.status === "read" || p.status === "cited"],
+  ["unset", "No status", (p) => !p.status],
   ["hl", "With highlights", (p) => p.n_highlights > 0],
   ["nohl", "No highlights", (p) => !p.n_highlights],
   ["nopdf", "Missing PDF", (p) => !p.has_pdf],
 ];
+
+// Persist a paper's status and keep the cached library row in step, so the
+// list, the counts and the reader all agree without a refetch.
+async function setPaperStatus(paperId, status) {
+  const updated = await api(`/api/papers/${encodeURIComponent(paperId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  const row = lib.byId.get(paperId);
+  if (row) row.status = updated.status;
+  if (state.paper && state.paper.paper_id === paperId) state.paper.status = updated.status;
+  return updated;
+}
+
+// A <select> rather than a cycling button: four states are too many to cycle
+// through, and a select announces the options to a screen reader.
+function statusSelect(paper, onChange) {
+  const sel = el("select", "status-select");
+  sel.setAttribute("aria-label", `Reading status for ${paper.title || paper.paper_id}`);
+  for (const value of ["", ...STATUSES]) {
+    const opt = el("option", null, STATUS_LABEL[value]);
+    opt.value = value;
+    if ((paper.status || "") === value) opt.selected = true;
+    sel.append(opt);
+  }
+  sel.dataset.status = paper.status || "";
+  sel.addEventListener("click", (e) => e.stopPropagation());
+  sel.addEventListener("change", async () => {
+    const wanted = sel.value;
+    sel.disabled = true;
+    try {
+      await setPaperStatus(paper.paper_id, wanted);
+      sel.dataset.status = wanted;
+      if (onChange) onChange(wanted);
+    } catch (e) {
+      sel.value = sel.dataset.status || ""; // put it back; nothing was saved
+      setStatus("could not set status: " + e.message, "error");
+    } finally {
+      sel.disabled = false;
+    }
+  });
+  return sel;
+}
 
 function renderPapers() {
   const mem = readingMemory();
@@ -671,6 +723,11 @@ function renderPapers() {
     title: (a, b) => (a.title || a.paper_id).localeCompare(b.title || b.paper_id),
     year: (a, b) => (b.year || 0) - (a.year || 0),
     highlights: (a, b) => (b.n_highlights || 0) - (a.n_highlights || 0),
+    // Triage order, with unset last so it reads as a queue.
+    status: (a, b) => {
+      const rank = (p) => (p.status ? STATUSES.indexOf(p.status) : STATUSES.length);
+      return rank(a) - rank(b) || (a.title || "").localeCompare(b.title || "");
+    },
   }[papersView.sort];
   rows = rows.slice().sort(cmp);
   $("#papers-count").textContent = `${rows.length} of ${lib.papers.length}`;
@@ -680,7 +737,7 @@ function renderPapers() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
-    td.colSpan = 6;
+    td.colSpan = 7;
     tr.append(td);
     body.append(tr);
     return;
@@ -703,7 +760,9 @@ function renderPapers() {
       ha.setAttribute("aria-label", `${p.n_highlights} highlights in ${p.title || p.paper_id}`);
       hl.append(ha);
     } else hl.append(el("span", "muted", "0"));
-    tr.append(t, el("td", "num", p.year ? String(p.year) : "—"), el("td", null, p.venue || "—"), hl,
+    const st = el("td", "status-cell");
+    st.append(statusSelect(p, () => renderPapers()));
+    tr.append(t, st, el("td", "num", p.year ? String(p.year) : "—"), el("td", null, p.venue || "—"), hl,
       el("td", p.has_pdf ? "ok" : "warn", p.has_pdf ? "On disk" : "Missing"),
       el("td", "muted nowrap", timeAgo(opened(p))));
     body.append(tr);
@@ -1011,6 +1070,10 @@ function renderPaperInfo() {
     a.rel = "noopener noreferrer";
     row("DOI", a);
   }
+  // Settable here as well as from the paper list, per #62.
+  row("Status", statusSelect(p, () => {
+    if (currentView === "papers") renderPapers();
+  }));
   row("Library", p.tier === "private" ? "Private" : "Open access");
   row("PDF", p.has_pdf ? "On disk" : "Missing");
   row("Highlights", String((p.highlights || []).length));

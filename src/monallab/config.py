@@ -29,6 +29,11 @@ MATRIX_FILE = "matrix.json"
 TIER_OPEN = "open_access"
 TIER_PRIVATE = "private"
 
+# --- Reading status (#62) ----------------------------------------------------
+# Triage for a growing library. "" means unset, which is what every paper
+# written before this field existed reads back as.
+READING_STATUSES = ("to-read", "skimmed", "read", "cited")
+
 # --- Highlight tags ----------------------------------------------------------
 # The default research vocabulary offered in the tag picker. Free-form tags are
 # always allowed; this is a starting set, not a closed list. Tags are stored
