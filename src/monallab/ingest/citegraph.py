@@ -91,6 +91,36 @@ def _neighbours(
     return records
 
 
+def _records_by_ids(
+    project: Any, ids: list[str], *, allow_network: bool
+) -> list[dict[str, Any]]:
+    """Work records for OpenAlex ids, cached one per id.
+
+    Caching the *set* instead (keyed by the joined ids) looked simpler but was
+    wrong: the set depends on how many suggestions were asked for, so changing
+    the limit missed the cache entirely and returned nothing offline. Per-id
+    entries are reused whatever combination is requested next.
+    """
+    from . import openalex
+
+    found: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for wid in ids:
+        cached = _read_cache(_cache_path(project, "rec", wid))
+        if cached:
+            found[wid] = cached
+        else:
+            missing.append(wid)
+
+    if missing and allow_network:
+        for rec in openalex.works_by_ids(missing):
+            wid = rec.get("openalex_id", "")
+            if wid:
+                found[wid] = rec
+                _write_cache(_cache_path(project, "rec", wid), rec)
+    return [found[wid] for wid in ids if wid in found]
+
+
 def graph(project: Any, paper_id: str, *, allow_network: bool = True) -> dict[str, Any]:
     """References and citing papers for one library paper.
 
@@ -169,10 +199,10 @@ def suggestions(
     if not wanted:
         return []
 
-    records = _neighbours(
-        project, "sugg", "|".join(sorted(wanted)),
-        lambda: __import__("monallab.ingest.openalex", fromlist=["x"]).works_by_ids(wanted),
-        allow_network=allow_network)
+    try:
+        records = _records_by_ids(project, wanted, allow_network=allow_network)
+    except Exception:  # noqa: BLE001 — offline is not an error here
+        records = []
     wanted_set = set(wanted)
     out = []
     for rec in _mark(list(records), lib):

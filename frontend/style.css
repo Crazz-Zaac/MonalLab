@@ -592,3 +592,31 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .outline-item.lvl2 { padding-left: 18px; font-size: 12px; }
 .outline-item.lvl3 { padding-left: 30px; font-size: 12px; color: var(--muted); }
 .outline-item.lvl4 { padding-left: 42px; font-size: 12px; color: var(--muted); }
+
+/* --- Citation graph + suggested reading (#61) --- */
+.nbr-h { margin: 12px 0 6px; }
+.nbr-list { display: flex; flex-direction: column; gap: 6px; }
+.nbr {
+  padding: 8px 10px; border-radius: 8px; background: var(--panel-2);
+  border: 1px solid var(--line); font-size: 13px;
+}
+/* A paper you already hold reads differently from one you don't. */
+.nbr.owned { border-color: var(--accent-dim); }
+.nbr-title { font-weight: 600; line-height: 1.35; }
+.nbr-meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.nbr-extra { color: var(--accent-text); font-size: 11px; margin-top: 3px; }
+.nbr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.nbr-act {
+  font-size: 12px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+  text-decoration: none;
+}
+.nbr-act:hover { border-color: var(--accent-dim); }
+.owned-tag { color: var(--accent-text); border-color: var(--accent-dim); cursor: default; }
+
+.cg-svg { width: 100%; height: auto; display: block; margin: 6px 0; }
+.cg-edge { stroke: var(--line); stroke-width: 1; }
+.cg-self { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.cg-node circle { fill: var(--panel-2); stroke: var(--muted); stroke-width: 1.5; }
+.cg-node.owned circle { fill: var(--accent-text); stroke: var(--accent-text); }
+.cg-node { cursor: help; }
