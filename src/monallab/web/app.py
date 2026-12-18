@@ -83,6 +83,13 @@ def normalize_tags(tags: list[str]) -> list[str]:
     return out
 
 
+class BibImportIn(BaseModel):
+    """A .bib or CSL-JSON document to import."""
+
+    text: str
+    tier: str | None = None
+
+
 class MatrixColumnIn(BaseModel):
     """One matrix column. ``tag`` binds it to a highlight tag (None = manual)."""
 
@@ -295,6 +302,33 @@ def create_app(project: Project | None = None) -> FastAPI:
                 })
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows
+
+    @app.get("/api/export/bib")
+    def export_bib(tier: str | None = None) -> Response:
+        """The library as a .bib download (#59)."""
+        from ..storage import bibtex
+
+        if tier and tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
+            raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
+        return Response(
+            content=bibtex.library(proj, tier=tier),
+            media_type="application/x-bibtex",
+            headers={"Content-Disposition": 'attachment; filename="monallab.bib"'},
+        )
+
+    @app.post("/api/import/bib")
+    def import_bib(body: BibImportIn) -> dict[str, Any]:
+        """Create sidecars from pasted/uploaded BibTeX or CSL-JSON."""
+        from ..storage import bibtex
+
+        records = bibtex.parse(body.text)
+        if not records:
+            raise HTTPException(
+                status_code=400, detail="no entries found (expected BibTeX or CSL-JSON)")
+        tier = body.tier or config.TIER_OPEN
+        if tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
+            raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
+        return bibtex.import_records(proj, records, tier=tier)
 
     @app.get("/api/matrix")
     def get_matrix() -> dict[str, Any]:
