@@ -303,6 +303,17 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
         setTimeout(() => { copy.textContent = "Copy as quote"; }, 1200);
       } catch (e) { setStatus("clipboard blocked", "error"); }
     });
+    const cite = el("button", null, "Copy as citation");
+    cite.type = "button";
+    cite.title = "LaTeX: the quote plus \\cite{" + h.paper_id + "}";
+    cite.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(latexCitation(h));
+        cite.textContent = "Copied ✓";
+        setTimeout(() => { cite.textContent = "Copy as citation"; }, 1200);
+      } catch (e) { setStatus("clipboard blocked", "error"); }
+    });
     const open = el("a", "open", h.page ? `Open at p.${h.page}` : "Open");
     open.href = paperHref(h);
     // Edit notes/tags without leaving the library-wide view.
@@ -317,7 +328,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
         loadTagVocab();
       });
     });
-    actions.append(copy, note, open);
+    actions.append(copy, cite, note, open);
     meta.append(actions);
     card.append(meta);
   } else {
@@ -328,6 +339,31 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
     card.append(link);
   }
   return card;
+}
+
+// LaTeX special characters. Mirrors storage/bibtex.py's table — a quote
+// containing "50% of the _data_" would otherwise break the document it is
+// pasted into. Backslash goes first or it doubles the ones added below.
+const TEX_ESCAPES = [
+  ["\\", "\\textbackslash{}"],
+  ["&", "\\&"], ["%", "\\%"], ["$", "\\$"], ["#", "\\#"],
+  ["_", "\\_"], ["{", "\\{"], ["}", "\\}"],
+  ["~", "\\textasciitilde{}"], ["^", "\\textasciicircum{}"],
+];
+
+function texEscape(text) {
+  let out = String(text || "");
+  for (const [ch, rep] of TEX_ESCAPES) out = out.split(ch).join(rep);
+  return out;
+}
+
+// A LaTeX-ready citation for one highlight: the passage in LaTeX quotes
+// followed by \cite{key}. paper_id is the citation key (#59), the same key the
+// .bib export emits, so this pastes straight into a document that includes it.
+function latexCitation(h) {
+  const body = texEscape(cleanHighlightText(h.text || h.note).replace(/\n/g, " "));
+  const page = h.page ? `[p.~${h.page}]` : "";
+  return `\`\`${body}'' \\cite${page}{${h.paper_id}}`;
 }
 
 function quoteFor(h) {
@@ -2368,6 +2404,34 @@ $("#mx-addcol").addEventListener("submit", async (e) => {
 });
 document.querySelectorAll("[data-export]").forEach((b) =>
   b.addEventListener("click", () => exportMatrix(b.dataset.export)));
+
+// --- BibTeX export / import (#59)
+$("#papers-exportbib").addEventListener("click", () => {
+  // The endpoint sets Content-Disposition, so a plain navigation downloads it.
+  window.location.href = "/api/export/bib";
+});
+$("#papers-importbib").addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = ""; // let the same file be picked again after a fix
+  if (!file) return;
+  setStatus(`importing ${file.name}…`);
+  try {
+    const out = await api("/api/import/bib", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: await file.text() }),
+    });
+    await refreshLibrary();
+    renderPapers();
+    const bits = [`${out.created} added`];
+    if (out.updated) bits.push(`${out.updated} updated`);
+    if (out.pdfs) bits.push(`${out.pdfs} PDF(s) attached`);
+    // New papers are not searchable until the index is rebuilt.
+    setStatus(`${bits.join(", ")} — run Reindex to search them`);
+  } catch (err) {
+    setStatus("import failed: " + err.message, "error");
+  }
+});
 $("#hls-selnone").addEventListener("click", () => {
   hlsView.selected.clear();
   renderHighlightsView();

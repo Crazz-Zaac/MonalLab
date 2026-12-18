@@ -140,6 +140,12 @@
                 <option value="highlights">Most highlights</option>
               </select>
             </label>
+            <button type="button" id="papers-exportbib"
+                    title="Download every paper as a .bib file">Export .bib</button>
+            <label class="fbtn" title="Import a .bib or CSL-JSON export from Zotero or another manager">
+              Import .bib
+              <input type="file" id="papers-importbib" accept=".bib,.json,text/plain,application/json" />
+            </label>
           </div>
           <div class="filters">
             <label for="papers-q" class="visually-hidden">Filter papers</label>
