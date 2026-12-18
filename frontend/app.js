@@ -70,9 +70,25 @@ async function api(path, opts) {
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch (e) { /* ignore */ }
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
   return res.status === 204 ? null : res.json();
+}
+
+// The frontend is served from disk and so is always current, while `monal
+// serve` can be a process started before a route existed. A 404 on a route
+// (rather than on a paper id) means exactly that, and the fix is a restart —
+// worth saying, because the bare console 404 explains nothing.
+const STALE_SERVER = "this build of the UI is newer than the running server — restart `monal serve`";
+
+function looksLikeOldServer(e) {
+  return !!e && e.status === 404;
+}
+
+function featureError(e, what) {
+  return looksLikeOldServer(e) ? `${what} needs a newer server: ${STALE_SERVER}` : e.message;
 }
 
 // ---- Library data (shared by Home, Papers, Highlights) ---------------------
@@ -415,7 +431,7 @@ async function renderMatrixView() {
       await loadMatrix();
     } catch (e) {
       wrap.innerHTML = "";
-      wrap.append(el("p", "muted", "Could not load the matrix: " + e.message));
+      wrap.append(el("p", "muted", featureError(e, "The literature matrix")));
       return;
     }
   }
@@ -1363,7 +1379,9 @@ async function renderPage(p) {
     // Await the text layer: the citation scan reads its spans, so it has to
     // exist first (highlights don't depend on it).
     const textTask = pdfjsLib.renderTextLayer({
-      textContent, container: textLayer, viewport, textDivs: [],
+      // textContentSource, not textContent: the latter is deprecated in
+      // PDF.js 3 and logs a warning on every page render.
+      textContentSource: textContent, container: textLayer, viewport, textDivs: [],
     });
     drawPageHighlights(p);
     try {
@@ -2121,7 +2139,11 @@ async function loadOutline(paperId) {
     state.outline = data;
     renderOutline();
   } catch (e) {
-    // The outline is navigation, not content; reading works without it.
+    // Navigation, not content — reading works without it. But say why it is
+    // missing instead of leaving the panel on "Loading…" forever.
+    if (state.paperId !== paperId) return;
+    state.outline = { source: "none", sections: [], error: featureError(e, "The outline") };
+    renderOutline();
   }
 }
 
@@ -2133,9 +2155,10 @@ function renderOutline() {
   const sections = (data && data.sections) || [];
   $("#outline-count").textContent = sections.length ? `(${sections.length})` : "";
   if (!sections.length) {
-    box.append(el("p", "muted", data
-      ? "No sections found. This PDF has no bookmarks and no headings we could detect."
-      : "Loading…"));
+    let msg = "Loading…";
+    if (data && data.error) msg = data.error;
+    else if (data) msg = "No sections found. This PDF has no bookmarks and no headings we could detect.";
+    box.append(el("p", "muted", msg));
     return;
   }
   if (data.source === "headings") {
