@@ -450,6 +450,62 @@ def create_app(project: Project | None = None) -> FastAPI:
             return {"source": "none", "sections": []}
         return outline_mod.outline(proj, paper_id, pdf, title=paper.title)
 
+    @app.get("/api/papers/{paper_id}/arxiv")
+    def check_arxiv(paper_id: str) -> dict[str, Any]:
+        """Is a newer arXiv version out? (#66)
+
+        Manual only — nothing checks on a timer or on page load. Always 200:
+        a lookup failure is reported, not raised.
+        """
+        from ..ingest import arxiv
+
+        _sc, _tier, paper = _resolve(proj, paper_id)
+        return arxiv.check(paper)
+
+    @app.post("/api/papers/{paper_id}/arxiv/update")
+    def update_arxiv(paper_id: str) -> dict[str, Any]:
+        """Fetch the newest version, keeping the old PDF, and move highlights.
+
+        The previous PDF is archived beside the new one rather than replaced,
+        and no highlight is ever deleted: ones whose text can't be found are
+        left untouched and returned for review.
+        """
+        from ..ingest import arxiv
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        info = arxiv.check(paper)
+        if not info["known"]:
+            raise HTTPException(status_code=400, detail="not an arXiv paper")
+        if info["error"]:
+            raise HTTPException(status_code=502, detail=info["error"])
+
+        pdf = sc.with_suffix(".pdf")
+        version = info["latest"]
+        url = arxiv.pdf_url(info["arxiv_id"], version)
+        tmp = pdf.with_suffix(f".v{version}.download")
+        try:
+            # Saved as bytes and never executed, like any downloaded PDF.
+            openalex_mod = __import__("monallab.ingest.openalex", fromlist=["x"])
+            openalex_mod.download_pdf(url, tmp)
+        except Exception as e:  # noqa: BLE001
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(status_code=502, detail=f"download failed: {e}") from None
+
+        archived = ""
+        if pdf.exists():
+            old_name = pdf.with_suffix(f".v{paper.arxiv_version or 'prev'}.pdf")
+            pdf.replace(old_name)
+            archived = old_name.name
+        tmp.replace(pdf)
+
+        report = arxiv.migrate(paper.highlights, arxiv.page_texts(pdf))
+        paper.arxiv_id = info["arxiv_id"]
+        paper.arxiv_version = version
+        paper.source_pdf = pdf.name
+        save_sidecar(paper, sc)
+        return {"paper_id": paper_id, "version": version,
+                "archived_pdf": archived, "migration": report}
+
     @app.get("/api/papers/{paper_id}/citegraph")
     def get_citegraph(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
         """References and citing papers for one paper (#61).
