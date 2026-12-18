@@ -436,6 +436,20 @@ def create_app(project: Project | None = None) -> FastAPI:
             return {"style": "none", "entries": []}
         return citations.bibliography(proj, paper_id, pdf)
 
+    @app.get("/api/papers/{paper_id}/outline")
+    def get_outline(paper_id: str) -> dict[str, Any]:
+        """Section outline: the PDF's bookmarks, or headings detected from text.
+
+        Cached against the PDF's mtime, so the page scan is paid once.
+        """
+        from ..ingest import outline as outline_mod
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if not pdf.exists():
+            return {"source": "none", "sections": []}
+        return outline_mod.outline(proj, paper_id, pdf, title=paper.title)
+
     @app.post("/api/citations/resolve")
     def resolve_citation(body: CitationQuery) -> dict[str, Any]:
         """Look a reference string up in OpenAlex (disk-cached).
