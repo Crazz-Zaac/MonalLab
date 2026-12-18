@@ -60,6 +60,9 @@ class Paper:
     # Reading status (#62): "", "to-read", "skimmed", "read" or "cited".
     # Additive and defaulted, so a sidecar written before it loads unchanged.
     status: str = ""
+    # arXiv tracking (#66). Also additive; empty means "not known to be arXiv".
+    arxiv_id: str = ""
+    arxiv_version: int | None = None
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
@@ -77,6 +80,8 @@ class Paper:
             "access_tier": self.access_tier,
             "source_pdf": self.source_pdf,
             "status": self.status,
+            "arxiv_id": self.arxiv_id,
+            "arxiv_version": self.arxiv_version,
             "schema_version": self.schema_version,
             "highlights": [asdict(h) for h in self.highlights],
         }
@@ -93,6 +98,8 @@ class Paper:
             access_tier=d.get("access_tier", "open_access"),
             source_pdf=d.get("source_pdf", ""),
             status=d.get("status", ""),
+            arxiv_id=d.get("arxiv_id", ""),
+            arxiv_version=d.get("arxiv_version"),
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )
