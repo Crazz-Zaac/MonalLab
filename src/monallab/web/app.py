@@ -508,6 +508,17 @@ def create_app(project: Project | None = None) -> FastAPI:
         return {"paper_id": paper_id, "version": version,
                 "archived_pdf": archived, "migration": report}
 
+    @app.get("/api/papers/{paper_id}/figures")
+    def get_figures(paper_id: str) -> dict[str, Any]:
+        """Figure and table captions for a paper (#63), cached by PDF mtime."""
+        from ..ingest import figures as figures_mod
+
+        sc, _tier, _paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if not pdf.exists():
+            return {"figures": []}
+        return figures_mod.figures(proj, paper_id, pdf)
+
     @app.get("/api/papers/{paper_id}/citegraph")
     def get_citegraph(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
         """References and citing papers for one paper (#61).
