@@ -147,9 +147,9 @@ function lastReadPaper() {
 }
 
 // ---- Router -----------------------------------------------------------------
-// #/home · #/papers · #/highlights?q=&paper= · #/paper/<id>?page=N
+// #/home · #/papers · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "reader"];
+const VIEWS = ["home", "papers", "highlights", "matrix", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -188,7 +188,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -207,6 +207,10 @@ async function route() {
     $("#hls-q").value = hlsView.q;
   } else if (r.view === "papers") {
     papersView.show = r.params.get("show") || "all";
+  } else if (r.view === "matrix") {
+    // Tag-bound cells are derived from highlights, so a matrix cached from an
+    // earlier visit can be stale after tagging. Always re-fetch on entry.
+    mxView.data = null;
   }
   if (r.view === "reader") {
     if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
@@ -221,6 +225,7 @@ function renderCurrentView() {
   if (currentView === "home") renderHome();
   else if (currentView === "papers") renderPapers();
   else if (currentView === "highlights") renderHighlightsView();
+  else if (currentView === "matrix") renderMatrixView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -329,6 +334,199 @@ function quoteFor(h) {
   const p = lib.byId.get(h.paper_id) || {};
   const src = [byline(p), p.title || h.title, h.page ? "p. " + h.page : ""].filter(Boolean).join(", ");
   return `> ${cleanHighlightText(h.text || h.note)}\n> — ${src}\n`;
+}
+
+// ---- Literature matrix (#60) -------------------------------------------------
+
+const mxView = { data: null, error: "" };
+
+async function loadMatrix() {
+  mxView.data = await api("/api/matrix");
+  return mxView.data;
+}
+
+function putColumns(columns) {
+  return api("/api/matrix/columns", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ columns }),
+  });
+}
+
+function putCell(paperId, columnId, value) {
+  return api(
+    `/api/matrix/cells/${encodeURIComponent(paperId)}/${encodeURIComponent(columnId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    },
+  );
+}
+
+// Re-render from a server response (every write returns the rebuilt matrix, so
+// the table can never drift from what is on disk).
+function applyMatrix(data) {
+  mxView.data = data;
+  renderMatrixView();
+}
+
+async function renderMatrixView() {
+  const wrap = $("#mx-wrap");
+  if (!mxView.data) {
+    try {
+      await loadMatrix();
+    } catch (e) {
+      wrap.innerHTML = "";
+      wrap.append(el("p", "muted", "Could not load the matrix: " + e.message));
+      return;
+    }
+  }
+  if (currentView !== "matrix") return;
+  const { columns, rows } = mxView.data;
+
+  // Tag suggestions for binding a column, shared with the highlight picker.
+  const dl = $("#mx-taglist");
+  if (dl) {
+    dl.innerHTML = "";
+    for (const t of tagSuggestions()) dl.append(el("option", null, t));
+  }
+
+  $("#mx-count").textContent = columns.length
+    ? `${rows.length} paper${rows.length === 1 ? "" : "s"} × ${columns.length} column${columns.length === 1 ? "" : "s"}`
+    : "";
+  const navCount = $("#nav-matrix");
+  if (navCount) navCount.textContent = columns.length ? String(columns.length) : "";
+
+  wrap.innerHTML = "";
+  if (!columns.length) {
+    wrap.append(el("p", "muted",
+      "No columns yet. Add one above — bind it to a tag like “dataset” to fill it from your highlights."));
+    return;
+  }
+  if (!rows.length) {
+    wrap.append(el("p", "muted", "No papers in the library yet."));
+    return;
+  }
+
+  const table = el("table", "mx");
+  const thead = el("thead");
+  const hrow = el("tr");
+  hrow.append(el("th", "mx-paper-h", "Paper"));
+  columns.forEach((col, i) => {
+    const th = el("th");
+    const title = el("div", "mx-col-name", col.name);
+    th.append(title);
+    if (col.tag) th.append(el("div", "mx-col-tag", "tag: " + col.tag));
+    const tools = el("div", "mx-col-tools");
+    const mk = (label, aria, fn, disabled) => {
+      const b = el("button", "mx-tool", label);
+      b.type = "button";
+      b.setAttribute("aria-label", `${aria} ${col.name}`);
+      b.disabled = !!disabled;
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const move = async (delta) => {
+      const next = [...columns];
+      const [moved] = next.splice(i, 1);
+      next.splice(i + delta, 0, moved);
+      applyMatrix(await putColumns(next));
+    };
+    tools.append(
+      mk("←", "Move left", () => move(-1), i === 0),
+      mk("→", "Move right", () => move(1), i === columns.length - 1),
+      mk("✎", "Rename", async () => {
+        const name = prompt(`Rename “${col.name}” to:`, col.name);
+        if (name == null) return;
+        const tag = prompt(
+          `Bind “${name.trim() || col.name}” to which highlight tag? (blank = manual only)`,
+          col.tag || "");
+        if (tag == null) return;
+        const next = columns.map((c, j) =>
+          j === i ? { ...c, name: name.trim() || c.name, tag: tag.trim() || null } : c);
+        applyMatrix(await putColumns(next));
+      }),
+      mk("×", "Remove", async () => {
+        if (!confirm(`Remove the column “${col.name}”? Typed values in it are lost.`)) return;
+        applyMatrix(await putColumns(columns.filter((_, j) => j !== i)));
+      }),
+    );
+    th.append(tools);
+    hrow.append(th);
+  });
+  thead.append(hrow);
+  table.append(thead);
+
+  const tbody = el("tbody");
+  for (const row of rows) {
+    const tr = el("tr");
+    const th = el("th", "mx-paper");
+    const link = el("a", null, row.title || row.paper_id);
+    link.href = `#/paper/${encodeURIComponent(row.paper_id)}`;
+    th.append(link);
+    const by = [byline(row), row.year].filter(Boolean).join(", ");
+    if (by) th.append(el("div", "muted", by));
+    tr.append(th);
+    for (const col of columns) tr.append(matrixCell(row, col));
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  wrap.append(table);
+}
+
+// One cell: an editable value, plus provenance when it came from a tag.
+function matrixCell(row, col) {
+  const cell = row.cells[col.id] || { value: "", source: "", derived: "", highlights: [] };
+  const td = el("td", "mx-cell" + (cell.source ? " mx-" + cell.source : ""));
+
+  const input = el("textarea", "mx-input");
+  input.rows = 2;
+  input.value = cell.value || "";
+  input.setAttribute("aria-label", `${col.name} for ${row.title || row.paper_id}`);
+  input.placeholder = col.tag ? `(tag: ${col.tag})` : "";
+  let timer = null;
+  const commit = async () => {
+    if (input.value === (cell.value || "")) return;
+    try {
+      applyMatrix(await putCell(row.paper_id, col.id, input.value));
+    } catch (e) {
+      setStatus("could not save cell: " + e.message, "error");
+    }
+  };
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(commit, 700); });
+  input.addEventListener("blur", () => { clearTimeout(timer); commit(); });
+  input.addEventListener("keydown", (e) => e.stopPropagation());
+  td.append(input);
+
+  // Where the value came from, and a way back to the highlight behind it.
+  if (cell.highlights && cell.highlights.length) {
+    const src = el("div", "mx-src");
+    for (const h of cell.highlights) {
+      const a = el("a", null, h.page ? `p.${h.page}` : "source");
+      a.href = paperHref({ paper_id: row.paper_id, page: h.page, id: h.id });
+      a.title = h.text || "";
+      src.append(a);
+    }
+    if (cell.source === "manual") {
+      // Make the override explicit rather than silently hiding the highlights.
+      src.append(el("span", "muted", "overridden"));
+      const undo = el("button", "mx-tool", "use tag");
+      undo.type = "button";
+      undo.title = `Clear the typed value and go back to: ${cell.derived}`;
+      undo.addEventListener("click", async () => {
+        applyMatrix(await putCell(row.paper_id, col.id, ""));
+      });
+      src.append(undo);
+    }
+    td.append(src);
+  }
+  return td;
+}
+
+function exportMatrix(fmt) {
+  // A plain navigation: the endpoint sets Content-Disposition.
+  window.location.href = `/api/matrix/export?format=${encodeURIComponent(fmt)}`;
 }
 
 // ---- Home ---------------------------------------------------------------------
@@ -2151,6 +2349,25 @@ $("#hls-from").addEventListener("input", onYearInput);
 $("#hls-to").addEventListener("input", onYearInput);
 
 $("#hls-copyquotes").addEventListener("click", copySelectedQuotes);
+
+// --- matrix controls
+$("#mx-addcol").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#mx-newname").value.trim();
+  if (!name) return;
+  const tag = $("#mx-newtag").value.trim().toLowerCase();
+  const cols = [...((mxView.data && mxView.data.columns) || []), { name, tag: tag || null }];
+  try {
+    applyMatrix(await putColumns(cols));
+    $("#mx-newname").value = "";
+    $("#mx-newtag").value = "";
+    $("#mx-newname").focus();
+  } catch (err) {
+    setStatus("could not add column: " + err.message, "error");
+  }
+});
+document.querySelectorAll("[data-export]").forEach((b) =>
+  b.addEventListener("click", () => exportMatrix(b.dataset.export)));
 $("#hls-selnone").addEventListener("click", () => {
   hlsView.selected.clear();
   renderHighlightsView();
