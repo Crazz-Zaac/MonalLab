@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .. import config
+
 API = "https://api.openalex.org/works"
 USER_AGENT = "MonalLab/0.0.1 (local research tool)"
 
@@ -148,3 +150,83 @@ def download_pdf(url: str, dest: Path) -> None:
     if not data[:5].startswith(b"%PDF") and "pdf" not in ctype.lower():
         raise OpenAlexError(f"response was not a PDF (Content-Type: {ctype or 'unknown'})")
     dest.write_bytes(data)
+
+
+# --- citation graph (#61) ----------------------------------------------------
+# OpenAlex exposes references backwards (referenced_works) and citations
+# forwards (filter=cites:). Both are read-only metadata lookups.
+
+MAX_IDS_PER_REQUEST = 50  # OpenAlex's documented ceiling for an OR filter
+
+
+def _params_with_contact(params: dict[str, str]) -> dict[str, str]:
+    """Add the polite-pool mailto *only* if the user opted in via config."""
+    if config.OPENALEX_MAILTO:
+        params = {**params, "mailto": config.OPENALEX_MAILTO}
+    return params
+
+
+def _get_json(params: dict[str, str], path: str = "") -> dict[str, Any]:
+    url = f"{API}{path}?{urllib.parse.urlencode(_params_with_contact(params))}"
+    req = urllib.request.Request(
+        url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        raise OpenAlexError(f"OpenAlex request failed: {e}") from e
+
+
+def short_id(work_id: str) -> str:
+    """"https://openalex.org/W123" -> "W123"; already-short ids pass through."""
+    return str(work_id or "").rstrip("/").rsplit("/", 1)[-1]
+
+
+def work_by_doi(doi: str) -> dict[str, Any] | None:
+    """The full work record for a DOI, or None when OpenAlex has no match."""
+    doi = (doi or "").strip().replace("https://doi.org/", "")
+    if not doi:
+        return None
+    try:
+        work = _get_json({}, path=f"/https://doi.org/{urllib.parse.quote(doi, safe='/.')}")
+    except OpenAlexError:
+        raise
+    return work if work.get("id") else None
+
+
+def works_by_ids(ids: list[str]) -> list[dict[str, Any]]:
+    """Normalized records for OpenAlex ids, batched to stay polite."""
+    shorts = [short_id(i) for i in ids if i]
+    out: list[dict[str, Any]] = []
+    for start in range(0, len(shorts), MAX_IDS_PER_REQUEST):
+        chunk = shorts[start: start + MAX_IDS_PER_REQUEST]
+        data = _get_json({
+            "filter": "openalex_id:" + "|".join(chunk),
+            "per-page": str(len(chunk)),
+        })
+        for work in data.get("results", []):
+            rec = _normalize(work)
+            rec["openalex_id"] = short_id(work.get("id"))
+            rec["cited_by_count"] = work.get("cited_by_count") or 0
+            out.append(rec)
+    return out
+
+
+def citing_works(work_id: str, limit: int = 25) -> list[dict[str, Any]]:
+    """Works that cite this one, most-cited first."""
+    wid = short_id(work_id)
+    if not wid:
+        return []
+    data = _get_json({
+        "filter": f"cites:{wid}",
+        "per-page": str(min(max(limit, 1), 50)),
+        "sort": "cited_by_count:desc",
+    })
+    out = []
+    for work in data.get("results", []):
+        rec = _normalize(work)
+        rec["openalex_id"] = short_id(work.get("id"))
+        rec["cited_by_count"] = work.get("cited_by_count") or 0
+        out.append(rec)
+    return out

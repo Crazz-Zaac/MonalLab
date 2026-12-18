@@ -13,6 +13,12 @@ EMBED_MODEL = os.environ.get("MONAL_EMBED_MODEL", "nomic-embed-text")
 EMBED_DIM = int(os.environ.get("MONAL_EMBED_DIM", "768"))  # nomic-embed-text -> 768
 OLLAMA_URL = os.environ.get("MONAL_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 
+# OpenAlex asks API users for a contact address so it can reach heavy users
+# ("the polite pool"). We never send one by default: an email address is
+# identifying, and discovery requests are meant to leave nothing behind. Set
+# MONAL_OPENALEX_MAILTO yourself if you want to opt in.
+OPENALEX_MAILTO = os.environ.get("MONAL_OPENALEX_MAILTO", "").strip()
+
 # --- Project layout (relative to a project root) -----------------------------
 LITERATURE_DIR = "literature"
 OPEN_ACCESS_DIR = "open_access"

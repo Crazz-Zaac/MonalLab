@@ -450,6 +450,29 @@ def create_app(project: Project | None = None) -> FastAPI:
             return {"source": "none", "sections": []}
         return outline_mod.outline(proj, paper_id, pdf, title=paper.title)
 
+    @app.get("/api/papers/{paper_id}/citegraph")
+    def get_citegraph(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
+        """References and citing papers for one paper (#61).
+
+        Always 200: a lookup failure comes back as `error` so the panel can
+        explain itself rather than the reader breaking.
+        """
+        from ..ingest import citegraph
+
+        _resolve(proj, paper_id)  # 404 for an id that isn't a real paper
+        return citegraph.graph(proj, paper_id, allow_network=not cached_only)
+
+    @app.get("/api/suggested")
+    def get_suggested(limit: int = 25, refresh: bool = False) -> list[dict[str, Any]]:
+        """Papers the library cites but doesn't hold, most co-cited first.
+
+        Cache-only by default, so opening the panel never fires a burst of
+        lookups; `refresh=true` is the explicit "go and fetch".
+        """
+        from ..ingest import citegraph
+
+        return citegraph.suggestions(proj, limit=limit, allow_network=refresh)
+
     @app.post("/api/citations/resolve")
     def resolve_citation(body: CitationQuery) -> dict[str, Any]:
         """Look a reference string up in OpenAlex (disk-cached).
