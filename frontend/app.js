@@ -771,6 +771,8 @@ function renderPapers() {
       ? p.authors.slice(0, 3).join(", ") + ", … " + p.authors[p.authors.length - 1]
       : (p.authors || []).join(", ") || "Unknown authors");
     if (p.tier === "private") sub.append(" ", el("span", "pill private", "private"));
+    const badge = arxivBadge(p.paper_id);
+    if (badge) sub.append(" ", badge);
     t.append(sub);
     const hl = el("td", "num");
     if (p.n_highlights) {
@@ -1093,6 +1095,7 @@ function renderPaperInfo() {
   row("Status", statusSelect(p, () => {
     if (currentView === "papers") renderPapers();
   }));
+  row("arXiv", arxivControls(p));
   row("Library", p.tier === "private" ? "Private" : "Open access");
   row("PDF", p.has_pdf ? "On disk" : "Missing");
   row("Highlights", String((p.highlights || []).length));
@@ -2121,6 +2124,154 @@ function cleanHighlightText(s) {
     .trim();
 }
 
+// ---- arXiv versions (#66) -----------------------------------------------------
+
+// Check results, keyed by paper_id. Populated only by an explicit check — the
+// backend never polls, and neither does this.
+const arxivChecks = new Map();
+
+function arxivCheck(paperId) {
+  return api(`/api/papers/${encodeURIComponent(paperId)}/arxiv`).then((out) => {
+    arxivChecks.set(paperId, out);
+    return out;
+  });
+}
+
+// The badge the paper list shows once a check has run.
+function arxivBadge(paperId) {
+  const info = arxivChecks.get(paperId);
+  if (!info || !info.known) return null;
+  if (info.error) return el("span", "pill", "check failed");
+  if (!info.update_available) return el("span", "pill", `arXiv v${info.latest}`);
+  const b = el("span", "pill update", `v${info.latest} available`);
+  b.title = `You have ${info.have ? "v" + info.have : "an unknown version"}; `
+    + `arXiv is at v${info.latest}${info.updated ? " (" + info.updated.slice(0, 10) + ")" : ""}`;
+  return b;
+}
+
+// After an update: what moved, and what needs a human. Unmatched highlights
+// are the point of this panel — they are never deleted, only listed.
+function migrationReport(paperId, report) {
+  const box = el("div", "mig");
+  const { total = 0, kept = [], moved = [], unmatched = [] } = report || {};
+  box.append(el("div", "mig-h",
+    `${total} highlight${total === 1 ? "" : "s"}: ${kept.length} unchanged, `
+    + `${moved.length} moved, ${unmatched.length} need review`));
+  for (const m of moved) {
+    const row = el("div", "mig-row");
+    row.append(el("span", "mig-tag", `p.${m.from} → p.${m.to}`));
+    row.append(el("span", "mig-text", m.text || ""));
+    box.append(row);
+  }
+  if (unmatched.length) {
+    box.append(el("div", "mig-h", "Not found in the new version — kept as they were:"));
+    for (const u of unmatched) {
+      const row = el("div", "mig-row warn");
+      const link = el("a", "mig-tag", `p.${u.page}`);
+      link.href = paperHref({ paper_id: paperId, page: u.page, id: u.id });
+      row.append(link, el("span", "mig-text", u.text || ""));
+      box.append(row);
+    }
+  }
+  return box;
+}
+
+async function runArxivUpdate(paperId, host, button) {
+  button.disabled = true;
+  button.textContent = "updating…";
+  try {
+    const out = await api(`/api/papers/${encodeURIComponent(paperId)}/arxiv/update`, {
+      method: "POST",
+    });
+    arxivChecks.delete(paperId);
+    host.innerHTML = "";
+    host.append(el("div", "mig-h",
+      `Updated to v${out.version}`
+      + (out.archived_pdf ? ` — previous PDF kept as ${out.archived_pdf}` : "")));
+    host.append(migrationReport(paperId, out.migration));
+    // Reload the paper so the panel, counts and overlays reflect the new PDF.
+    if (state.paperId === paperId) await openPaper(paperId);
+    await refreshLibrary();
+  } catch (e) {
+    button.disabled = false;
+    button.textContent = "Update";
+    setStatus("update failed: " + e.message, "error");
+  }
+}
+
+// The arXiv row for the reader's Info panel: id, version, and the manual
+// check/update actions.
+function arxivControls(paper) {
+  const wrap = el("div", "arx");
+  const host = el("div", "arx-out");
+  const line = el("div", "arx-line");
+
+  const check = el("button", "nbr-act", "Check for updates");
+  check.type = "button";
+  check.addEventListener("click", async () => {
+    check.disabled = true;
+    check.textContent = "checking…";
+    try {
+      const info = await arxivCheck(paper.paper_id);
+      host.innerHTML = "";
+      if (!info.known) {
+        host.append(el("div", "muted", "Not an arXiv paper."));
+      } else if (info.error) {
+        host.append(el("div", "muted", "Could not reach arXiv: " + info.error));
+      } else if (!info.update_available) {
+        host.append(el("div", "muted", `Up to date (arXiv v${info.latest}).`));
+      } else {
+        host.append(el("div", null,
+          `arXiv is at v${info.latest}${info.updated ? ", revised " + info.updated.slice(0, 10) : ""}.`));
+        const go = el("button", "nbr-act", "Update");
+        go.type = "button";
+        go.title = "Download the new version, keep the old PDF, and move highlights";
+        go.addEventListener("click", () => runArxivUpdate(paper.paper_id, host, go));
+        host.append(go);
+      }
+      if (currentView === "papers") renderPapers();
+    } catch (e) {
+      host.innerHTML = "";
+      host.append(el("div", "muted", featureError(e, "The arXiv check")));
+    } finally {
+      check.disabled = false;
+      check.textContent = "Check for updates";
+    }
+  });
+
+  const label = paper.arxiv_id
+    ? `arXiv:${paper.arxiv_id}${paper.arxiv_version ? "v" + paper.arxiv_version : ""}`
+    : "";
+  if (label) line.append(el("span", null, label));
+  line.append(check);
+  wrap.append(line, host);
+  return wrap;
+}
+
+// Papers view: check every arXiv paper, one at a time so we stay polite.
+async function checkAllArxiv(button) {
+  const candidates = lib.papers.filter((p) => p.arxiv_id || /arxiv/i.test(p.doi || ""));
+  if (!candidates.length) {
+    setStatus("no arXiv papers in the library");
+    return;
+  }
+  button.disabled = true;
+  let found = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    button.textContent = `checking ${i + 1}/${candidates.length}…`;
+    try {
+      const info = await arxivCheck(candidates[i].paper_id);
+      if (info.update_available) found += 1;
+    } catch (e) {
+      // One failure shouldn't stop the sweep.
+    }
+    renderPapers();
+  }
+  button.disabled = false;
+  button.textContent = "Check arXiv";
+  setStatus(found ? `${found} paper(s) have a newer version` : "all arXiv papers are current");
+}
+
 // ---- Citation graph (#61) ----------------------------------------------------
 
 const cgView = { mode: "list" };
@@ -2811,6 +2962,7 @@ document.querySelectorAll("[data-export]").forEach((b) =>
   b.addEventListener("click", () => exportMatrix(b.dataset.export)));
 
 // --- BibTeX export / import (#59)
+$("#papers-checkarxiv").addEventListener("click", (e) => checkAllArxiv(e.currentTarget));
 $("#papers-exportbib").addEventListener("click", () => {
   // The endpoint sets Content-Disposition, so a plain navigation downloads it.
   window.location.href = "/api/export/bib";

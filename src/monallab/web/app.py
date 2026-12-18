@@ -159,6 +159,8 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
         "doi": paper.doi,
         "tier": tier,
         "status": paper.status,
+        "arxiv_id": paper.arxiv_id,
+        "arxiv_version": paper.arxiv_version,
         "n_highlights": len(paper.highlights),
         "has_pdf": has_pdf,
     }
