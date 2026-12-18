@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.gzip import GZipMiddleware
@@ -81,6 +81,29 @@ def normalize_tags(tags: list[str]) -> list[str]:
         if tag and tag not in out:
             out.append(tag)
     return out
+
+
+class MatrixColumnIn(BaseModel):
+    """One matrix column. ``tag`` binds it to a highlight tag (None = manual)."""
+
+    id: str | None = None
+    name: str
+    tag: str | None = None
+
+
+class MatrixColumnsIn(BaseModel):
+    """The whole column list, replaced at once.
+
+    Add / rename / reorder / remove are all just "the columns are now this",
+    which keeps ordering unambiguous — a per-column PATCH could not express a
+    reorder without an extra index field.
+    """
+
+    columns: list[MatrixColumnIn]
+
+
+class MatrixCellIn(BaseModel):
+    value: str = ""
 
 
 class CitationQuery(BaseModel):
@@ -272,6 +295,53 @@ def create_app(project: Project | None = None) -> FastAPI:
                 })
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows
+
+    @app.get("/api/matrix")
+    def get_matrix() -> dict[str, Any]:
+        """The matrix resolved against the library (tag cells computed live)."""
+        from ..storage import matrix
+
+        return matrix.build(proj)
+
+    @app.put("/api/matrix/columns")
+    def put_matrix_columns(body: MatrixColumnsIn) -> dict[str, Any]:
+        """Replace the column list, then return the rebuilt matrix."""
+        from ..storage import matrix
+
+        data = matrix.load(proj)
+        data["columns"] = [c.model_dump() for c in body.columns]
+        matrix.save(proj, data)
+        return matrix.build(proj)
+
+    @app.put("/api/matrix/cells/{paper_id}/{column_id}")
+    def put_matrix_cell(paper_id: str, column_id: str, body: MatrixCellIn) -> dict[str, Any]:
+        """Set a manual cell value; an empty value clears it (back to derived)."""
+        from ..storage import matrix
+
+        _resolve(proj, paper_id)  # reject ids that aren't real papers
+        try:
+            matrix.set_cell(proj, paper_id, column_id, body.value)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"unknown column: {column_id}") from None
+        return matrix.build(proj)
+
+    @app.get("/api/matrix/export")
+    def export_matrix(format: str = "csv") -> Response:
+        """Download the matrix as CSV, Markdown or LaTeX."""
+        from ..storage import matrix
+
+        fmt = format.lower()
+        if fmt not in matrix.EXPORTERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unknown format: {format} (use {', '.join(matrix.EXPORTERS)})",
+            )
+        text = matrix.EXPORTERS[fmt](matrix.build(proj))
+        return Response(
+            content=text,
+            media_type=matrix.MEDIA_TYPES[fmt],
+            headers={"Content-Disposition": f'attachment; filename="matrix.{fmt}"'},
+        )
 
     @app.get("/api/papers/{paper_id}")
     def get_paper(paper_id: str) -> dict[str, Any]:

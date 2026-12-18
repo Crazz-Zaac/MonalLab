@@ -39,6 +39,11 @@ class Project:
     def index_db(self) -> Path:
         return self.root / config.INDEX_DIR / config.INDEX_DB
 
+    @property
+    def matrix_file(self) -> Path:
+        """The literature matrix JSON (may not exist yet)."""
+        return self.root / config.MATRIX_FILE
+
     def init(self) -> None:
         for d in (self.open_access, self.private, self.root / config.INDEX_DIR):
             d.mkdir(parents=True, exist_ok=True)

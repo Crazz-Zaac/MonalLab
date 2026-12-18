@@ -19,6 +19,11 @@ OPEN_ACCESS_DIR = "open_access"
 PRIVATE_DIR = "private"
 INDEX_DIR = ".monal"
 INDEX_DB = "index.db"
+# The literature matrix (#60). Deliberately at the project root, not under
+# literature/ — Project.iter_sidecars() globs literature/**/*.json and would
+# otherwise load it as a paper — and not under .monal/, which is rebuildable
+# cache and gitignored. This file is hand-editable and meant to be committed.
+MATRIX_FILE = "matrix.json"
 
 # --- Privacy tiers -----------------------------------------------------------
 TIER_OPEN = "open_access"
