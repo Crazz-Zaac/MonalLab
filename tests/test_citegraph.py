@@ -191,6 +191,34 @@ def test_suggestions_rank_by_how_many_library_papers_cite_them(tmp_path, monkeyp
     assert sorted(out[0]["via"]) == ["p1", "p2", "p3"]
 
 
+def test_suggestion_cache_survives_a_different_limit(tmp_path, monkeypatch):
+    """Records are cached per id, not as a limit-dependent set.
+
+    Caching the joined id set meant asking for a different number of
+    suggestions missed the cache and returned nothing offline.
+    """
+    proj = _project(tmp_path, [
+        Paper(paper_id="p1", title="One", doi="10.1/p1"),
+        Paper(paper_id="p2", title="Two", doi="10.1/p2"),
+    ])
+    works = {"10.1/p1": {"id": "W1", "referenced_works": ["W_SHARED"]},
+             "10.1/p2": {"id": "W2", "referenced_works": ["W_SHARED"]}}
+    monkeypatch.setattr("monallab.ingest.openalex.work_by_doi", lambda doi: works[doi])
+    monkeypatch.setattr("monallab.ingest.openalex.works_by_ids", lambda ids: [
+        _rec("shared2015", "Shared work", oid="W_SHARED")])
+
+    assert citegraph.suggestions(proj, limit=8, allow_network=True)
+
+    def boom(*a, **k):
+        raise AssertionError("should have been served from the per-id cache")
+
+    monkeypatch.setattr("monallab.ingest.openalex.works_by_ids", boom)
+    monkeypatch.setattr("monallab.ingest.openalex.work_by_doi", boom)
+    # A different limit, and offline: still served.
+    out = citegraph.suggestions(proj, limit=25)
+    assert [r["title"] for r in out] == ["Shared work"]
+
+
 def test_suggestions_exclude_papers_already_held(tmp_path, monkeypatch):
     proj = _project(tmp_path, [
         Paper(paper_id="p1", title="One", doi="10.1/p1"),

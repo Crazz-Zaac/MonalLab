@@ -47,6 +47,7 @@ const state = {
   hlColor: "yellow", // color the next highlight is saved with
   cites: null, // { style, byKey: Map } parsed bibliography for the open paper
   outline: null, // { source, sections } section outline (#65)
+  citegraph: null, // { references, cited_by } citation graph (#61)
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -166,7 +167,7 @@ function lastReadPaper() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "matrix", "reader"];
+const VIEWS = ["home", "papers", "highlights", "suggested", "matrix", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -205,7 +206,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", suggested: "Suggested", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -243,6 +244,7 @@ function renderCurrentView() {
   else if (currentView === "papers") renderPapers();
   else if (currentView === "highlights") renderHighlightsView();
   else if (currentView === "matrix") renderMatrixView();
+  else if (currentView === "suggested") renderSuggestedView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -1102,6 +1104,7 @@ function renderPaperInfo() {
 const PANEL_TABS = [
   ["#tab-hl", "#tabpanel-hl"],
   ["#tab-outline", "#tabpanel-outline"],
+  ["#tab-cites", "#tabpanel-cites"],
   ["#tab-info", "#tabpanel-info"],
 ];
 
@@ -1148,6 +1151,7 @@ async function openPaper(paperId, jumpPage) {
   // appear once it lands. Never block opening the paper on it.
   loadCitations(paperId);
   loadOutline(paperId);
+  loadCitegraph(paperId);
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
   // flag — loadPdf distinguishes a genuine 404 from a render error. If the
@@ -2117,6 +2121,211 @@ function cleanHighlightText(s) {
     .trim();
 }
 
+// ---- Citation graph (#61) ----------------------------------------------------
+
+const cgView = { mode: "list" };
+
+// Add-to-library reuses the citation-card path (#56), which resolves a free
+// text query through OpenAlex — a title plus first author and year is enough.
+function addQueryFor(rec) {
+  return [rec.title, (rec.authors || [])[0] || "", rec.year || ""]
+    .filter(Boolean).join(" ").slice(0, 300);
+}
+
+// One neighbour (reference, citing paper or suggestion). `extra` is a line of
+// provenance, e.g. how many of your papers cite it.
+function neighbourCard(rec, extra) {
+  const card = el("article", "nbr" + (rec.in_library ? " owned" : ""));
+  const head = el("div", "nbr-title", rec.title || rec.openalex_id || "Untitled");
+  card.append(head);
+  const bits = [];
+  if ((rec.authors || []).length) {
+    bits.push(rec.authors[0] + (rec.authors.length > 1 ? " et al." : ""));
+  }
+  if (rec.year) bits.push(String(rec.year));
+  if (rec.cited_by_count) bits.push(`${rec.cited_by_count.toLocaleString()} citations`);
+  const meta = el("div", "nbr-meta", bits.join(" · "));
+  card.append(meta);
+  if (extra) card.append(el("div", "nbr-extra", extra));
+
+  const actions = el("div", "nbr-actions");
+  if (rec.in_library) {
+    const open = el("a", "nbr-act", "In library ↗");
+    open.href = `#/paper/${encodeURIComponent(rec.paper_id)}`;
+    actions.append(open);
+  } else {
+    const add = el("button", "nbr-act", "+ Add");
+    add.type = "button";
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      add.textContent = "adding…";
+      try {
+        const out = await api("/api/citations/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: addQueryFor(rec) }),
+        });
+        rec.in_library = true;
+        add.replaceWith(el("span", "nbr-act owned-tag", "✓ Added"));
+        card.classList.add("owned");
+        await refreshLibrary();
+        setStatus(`added ${out.paper_id} — run Reindex to search it`);
+      } catch (e) {
+        add.disabled = false;
+        add.textContent = "+ Add";
+        setStatus("add failed: " + e.message, "error");
+      }
+    });
+    actions.append(add);
+  }
+  const url = rec.oa_url || (rec.doi ? "https://doi.org/" + rec.doi : "");
+  if (url) {
+    const ext = el("a", "nbr-act", "Open ↗");
+    ext.href = url;
+    ext.target = "_blank";
+    ext.rel = "noopener noreferrer";
+    actions.append(ext);
+  }
+  card.append(actions);
+  return card;
+}
+
+async function loadCitegraph(paperId) {
+  state.citegraph = null;
+  renderCitegraph();
+  try {
+    const data = await api(`/api/papers/${encodeURIComponent(paperId)}/citegraph`);
+    if (state.paperId !== paperId) return;
+    state.citegraph = data;
+  } catch (e) {
+    if (state.paperId !== paperId) return;
+    state.citegraph = { error: featureError(e, "The citation graph"), references: [], cited_by: [] };
+  }
+  renderCitegraph();
+}
+
+function renderCitegraph() {
+  const box = $("#citegraph");
+  if (!box) return;
+  box.innerHTML = "";
+  const data = state.citegraph;
+  if (!data) { box.append(el("p", "muted", "Loading…")); return; }
+  if (data.error) { box.append(el("p", "muted", data.error)); return; }
+
+  const refs = data.references || [];
+  const cites = data.cited_by || [];
+  if (!refs.length && !cites.length) {
+    box.append(el("p", "muted", "No references or citing papers found for this paper."));
+    return;
+  }
+  document.querySelectorAll("#cg-mode button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.cg === cgView.mode)));
+
+  if (cgView.mode === "graph") {
+    box.append(citegraphSvg(refs, cites));
+    // The graph is a picture; the list is the accessible path to the same data,
+    // so it stays reachable rather than being replaced.
+    box.append(el("p", "muted", "Switch to List to add papers or use the keyboard."));
+    return;
+  }
+  const section = (title, items) => {
+    if (!items.length) return;
+    box.append(el("h3", "nbr-h", `${title} (${items.length})`));
+    const list = el("div", "nbr-list");
+    for (const rec of items) list.append(neighbourCard(rec));
+    box.append(list);
+  };
+  section("References", refs);
+  section("Cited by", cites);
+}
+
+// A deliberately deterministic radial layout, not a force simulation: this
+// graph is a star — one paper, one hop — where a simulation adds motion and
+// nondeterminism without revealing anything. References fan left, citing
+// papers right, in-library nodes filled.
+function citegraphSvg(refs, cites) {
+  const W = 300, H = 320, cx = W / 2, cy = H / 2;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "cg-svg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label",
+    `Citation graph: ${refs.length} references and ${cites.length} citing papers`);
+  const mk = (tag, attrs) => {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  };
+  const place = (items, sign) => items.slice(0, 12).map((rec, i, arr) => {
+    const spread = Math.min(arr.length, 12);
+    const frac = spread === 1 ? 0.5 : i / (spread - 1);
+    const angle = (-0.8 + frac * 1.6) * Math.PI / 2; // a fan, not a full circle
+    return {
+      rec,
+      x: cx + sign * Math.cos(angle) * 108,
+      y: cy + Math.sin(angle) * 130,
+    };
+  });
+  const nodes = [...place(refs, -1), ...place(cites, 1)];
+  for (const n of nodes) {
+    svg.append(mk("line", { x1: cx, y1: cy, x2: n.x, y2: n.y, class: "cg-edge" }));
+  }
+  for (const n of nodes) {
+    const g = mk("g", { class: "cg-node" + (n.rec.in_library ? " owned" : "") });
+    const c = mk("circle", { cx: n.x, cy: n.y, r: 6 });
+    const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    t.textContent = `${n.rec.title || ""}${n.rec.year ? " (" + n.rec.year + ")" : ""}`
+      + (n.rec.in_library ? " — in library" : "");
+    g.append(c, t);
+    svg.append(g);
+  }
+  svg.append(mk("circle", { cx, cy, r: 9, class: "cg-self" }));
+  return svg;
+}
+
+// ---- Suggested reading (co-citation) -----------------------------------------
+
+const sgView = { items: null, error: "" };
+
+async function renderSuggestedView(refresh) {
+  const list = $("#sg-list");
+  if (!list) return;
+  if (refresh || sgView.items === null) {
+    list.innerHTML = "";
+    list.append(el("p", "muted", refresh ? "Fetching from OpenAlex…" : "Loading…"));
+    try {
+      sgView.items = await api("/api/suggested" + (refresh ? "?refresh=true" : ""));
+      sgView.error = "";
+    } catch (e) {
+      sgView.items = [];
+      sgView.error = featureError(e, "Suggested reading");
+    }
+  }
+  if (currentView !== "suggested") return;
+
+  const items = sgView.items || [];
+  $("#sg-count").textContent = items.length ? `${items.length} suggestions` : "";
+  const nav = $("#nav-suggested");
+  if (nav) nav.textContent = items.length ? String(items.length) : "";
+
+  list.innerHTML = "";
+  if (sgView.error) { list.append(el("p", "muted", sgView.error)); return; }
+  if (!items.length) {
+    list.append(el("p", "muted",
+      "Nothing yet. Open Refresh to fetch reference lists for your papers — "
+      + "suggestions are works that several of them cite."));
+    return;
+  }
+  for (const rec of items) {
+    const via = (rec.via || []).map((id) => {
+      const p = lib.byId.get(id);
+      return (p && p.title) || id;
+    });
+    list.append(neighbourCard(rec,
+      `Cited by ${rec.cited_by_library} of your papers: ${via.join("; ")}`));
+  }
+}
+
 // ---- Section outline (#65) ---------------------------------------------------
 
 // Sections are page-level, not pixel-level: that is all the extraction gives
@@ -2574,6 +2783,13 @@ $("#hls-from").addEventListener("input", onYearInput);
 $("#hls-to").addEventListener("input", onYearInput);
 
 $("#hls-copyquotes").addEventListener("click", copySelectedQuotes);
+
+// --- citation graph / suggested (#61)
+document.querySelectorAll("#cg-mode button").forEach((b) => b.addEventListener("click", () => {
+  cgView.mode = b.dataset.cg;
+  renderCitegraph();
+}));
+$("#sg-refresh").addEventListener("click", () => renderSuggestedView(true));
 
 // --- matrix controls
 $("#mx-addcol").addEventListener("submit", async (e) => {

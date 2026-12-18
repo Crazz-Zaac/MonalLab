@@ -46,6 +46,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
           <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
         </a>
+        <a class="navlink" href="#/suggested" data-view="suggested">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg>
+          <span>Suggested</span><span class="navcount" id="nav-suggested"></span>
+        </a>
         <a class="navlink" href="#/matrix" data-view="matrix">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
           <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
@@ -221,6 +225,23 @@
       </section>
 
       <!-- ===== Reader ===== -->
+      <section id="view-suggested" class="view page-view" aria-labelledby="sg-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="sg-h">Suggested reading</h1>
+            <span class="muted" id="sg-count"></span>
+            <span class="spacer"></span>
+            <button type="button" id="sg-refresh">Refresh from OpenAlex</button>
+          </div>
+          <p class="muted mx-intro">
+            Papers your library cites but doesn't contain, ranked by how many of
+            your papers cite them. Built from cached reference lists, so it works
+            offline; Refresh fetches anything missing.
+          </p>
+          <div id="sg-list" class="hl-list"></div>
+        </div>
+      </section>
+
       <section id="view-matrix" class="view page-view" aria-labelledby="mx-h" hidden>
         <div class="page-inner">
           <div class="page-head">
@@ -281,6 +302,7 @@
           <div class="tabs" role="tablist" aria-label="Paper panel">
             <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true">Highlights <span id="hl-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-outline" aria-controls="tabpanel-outline" aria-selected="false" tabindex="-1">Outline <span id="outline-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-cites" aria-controls="tabpanel-cites" aria-selected="false" tabindex="-1">Citations</button>
             <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1">Info</button>
           </div>
           <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel">
@@ -288,6 +310,13 @@
           </div>
           <div id="tabpanel-outline" role="tabpanel" aria-labelledby="tab-outline" class="tabpanel" hidden>
             <nav id="outline" class="outline" aria-label="Sections"></nav>
+          </div>
+          <div id="tabpanel-cites" role="tabpanel" aria-labelledby="tab-cites" class="tabpanel" hidden>
+            <div class="seg" role="group" aria-label="Citation view" id="cg-mode">
+              <button type="button" data-cg="list" aria-pressed="true">List</button>
+              <button type="button" data-cg="graph" aria-pressed="false">Graph</button>
+            </div>
+            <div id="citegraph"></div>
           </div>
           <div id="tabpanel-info" role="tabpanel" aria-labelledby="tab-info" class="tabpanel" hidden>
             <dl id="paper-info" class="info"></dl>
