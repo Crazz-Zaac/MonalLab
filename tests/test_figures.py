@@ -153,6 +153,75 @@ def test_pages_without_captions_yield_nothing():
     assert figures.figures_from_lines(1, []) == []
 
 
+# --- the pypdf glue, on a real (hand-built) PDF -------------------------------
+
+
+def _pdf_bytes(lines, width=612, height=792):
+    """A one-page PDF with text at known positions, built without a dependency.
+
+    `lines` are (x, y, size, text) in PDF points, y measured from the bottom.
+    The pure tests above cover the parsing; this is what checks that positions
+    come off a real page correctly, which is what `left` and the bands rely on.
+    """
+    content = ["BT"]
+    for x, y, size, text in lines:
+        content.append(f"/F1 {size} Tf 1 0 0 1 {x} {y} Tm ({text}) Tj")
+    content.append("ET")
+    stream = "\n".join(content).encode("latin-1")
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+         f"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>").encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF\n").encode()
+    return bytes(out)
+
+
+def test_page_lines_reports_fractions_of_the_page(tmp_path):
+    pytest.importorskip("pypdf")
+    from pypdf import PdfReader
+
+    pdf = tmp_path / "one.pdf"
+    # x=306 is exactly half of a 612pt page; y=400 from the bottom of 792.
+    pdf.write_bytes(_pdf_bytes([(306, 400, 10, "Figure 1: Centre column")]))
+    (top, bottom, left, text) = figures._page_lines(PdfReader(str(pdf)).pages[0])[0]
+
+    assert left == pytest.approx(0.5)
+    assert bottom == pytest.approx((792 - 400) / 792, abs=1e-4)
+    assert top == pytest.approx((792 - 400 - 10) / 792, abs=1e-4)
+    assert "Figure 1" in text
+
+
+def test_a_real_page_yields_a_whole_caption(tmp_path):
+    """End to end: the caption wraps, and the facing column interleaves it."""
+    pytest.importorskip("pypdf")
+
+    pdf = tmp_path / "two-column.pdf"
+    pdf.write_bytes(_pdf_bytes([
+        (306, 400, 10, "Figure 1: Overview of the model benchmark-"),
+        (73, 396, 10, "other column body text here"),     # between the two lines
+        (306, 388, 10, "ing framework for everything."),
+    ]))
+    (fig,) = figures.build(pdf)["figures"]
+
+    assert fig["caption"] == "Overview of the model benchmarking framework for everything."
+    assert fig["page"] == 1
+
+
 def _project(tmp_path):
     proj = Project(tmp_path)
     proj.init()
