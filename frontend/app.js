@@ -160,7 +160,11 @@ function parseRoute() {
   const parts = path.split("/").filter(Boolean);
   const params = new URLSearchParams(qs || "");
   if (parts[0] === "paper" && parts[1]) {
-    return { view: "reader", paperId: decodeURIComponent(parts[1]), page: Number(params.get("page")) || undefined, params };
+    return {
+      view: "reader", paperId: decodeURIComponent(parts[1]),
+      page: Number(params.get("page")) || undefined,
+      hl: params.get("hl") || undefined, params,
+    };
   }
   return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
 }
@@ -207,6 +211,7 @@ async function route() {
   if (r.view === "reader") {
     if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
     else if (r.page) gotoPage(r.page);
+    if (r.hl) flashHighlight(r.hl);
     return;
   }
   renderCurrentView();
@@ -227,9 +232,36 @@ document.addEventListener("click", (e) => {
 
 // ---- Shared highlight card ---------------------------------------------------
 
-function highlightCard(h, { showPaper = true, compact = false, score = null } = {}) {
+// Link to a highlight: the page to jump to, plus its id so the passage is
+// flashed on arrival (see flashHighlight).
+function paperHref(h) {
+  const qs = new URLSearchParams();
+  if (h.page) qs.set("page", String(h.page));
+  if (h.id) qs.set("hl", h.id);
+  const q = qs.toString();
+  return `#/paper/${encodeURIComponent(h.paper_id)}${q ? "?" + q : ""}`;
+}
+
+function highlightCard(h, { showPaper = true, compact = false, score = null, selectable = false } = {}) {
   const card = el("article", "hlc" + (compact ? " compact" : ""));
   card.style.borderLeftColor = HL_SOLID[h.color] || HL_SOLID.yellow;
+  if (selectable) {
+    // Pick hits to copy as cited quotes. Keyed by hlKey so a selection survives
+    // re-renders (filtering, grouping) without holding on to DOM nodes.
+    const key = hlKey(h);
+    const pick = el("input", "hlc-pick");
+    pick.type = "checkbox";
+    pick.checked = hlsView.selected.has(key);
+    pick.setAttribute("aria-label", "Select this highlight for copying");
+    pick.addEventListener("click", (ev) => ev.stopPropagation());
+    pick.addEventListener("change", () => {
+      if (pick.checked) hlsView.selected.add(key); else hlsView.selected.delete(key);
+      card.classList.toggle("picked", pick.checked);
+      updateSelectionBar();
+    });
+    if (pick.checked) card.classList.add("picked");
+    card.append(pick);
+  }
   const text = el("p", "hlc-text clamped", cleanHighlightText(h.text || h.note));
   card.append(text);
   if (!compact && h.note && h.text) card.append(el("p", "hlc-note", h.note));
@@ -267,7 +299,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null } = 
       } catch (e) { setStatus("clipboard blocked", "error"); }
     });
     const open = el("a", "open", h.page ? `Open at p.${h.page}` : "Open");
-    open.href = `#/paper/${encodeURIComponent(h.paper_id)}${h.page ? "?page=" + h.page : ""}`;
+    open.href = paperHref(h);
     // Edit notes/tags without leaving the library-wide view.
     const note = el("button", null, h.note || (h.tags || []).length ? "Note ✎" : "+ Note");
     note.type = "button";
@@ -286,7 +318,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null } = 
   } else {
     card.append(meta);
     const link = el("a", "stretched");
-    link.href = `#/paper/${encodeURIComponent(h.paper_id)}${h.page ? "?page=" + h.page : ""}`;
+    link.href = paperHref(h);
     link.setAttribute("aria-label", `Open ${cleanHighlightText(h.text || h.note).slice(0, 60)} at page ${h.page || "?"}`);
     card.append(link);
   }
@@ -446,7 +478,40 @@ function renderPapers() {
 
 // ---- Highlights ---------------------------------------------------------------
 
-const hlsView = { q: "", mode: "semantic", group: "paper", color: "all", paper: null, tag: null, results: null, resultsKey: "", error: "" };
+const hlsView = {
+  q: "", mode: "semantic", group: "paper", color: "all", paper: null, tag: null,
+  results: null, resultsKey: "", error: "",
+  // Evidence view (#58): year range narrows client-side, and `selected` holds
+  // highlight keys picked for "copy as cited quotes".
+  from: null, to: null, selected: new Set(),
+};
+
+// Year of the paper a highlight belongs to (the highlight itself has none).
+function hlYear(h) {
+  const p = lib.byId.get(h.paper_id);
+  const y = (p && p.year) || h.year;
+  return Number.isFinite(y) ? y : null;
+}
+
+function inYearRange(h) {
+  if (hlsView.from == null && hlsView.to == null) return true;
+  const y = hlYear(h);
+  if (y == null) return false; // an undated paper can't satisfy a year filter
+  if (hlsView.from != null && y < hlsView.from) return false;
+  if (hlsView.to != null && y > hlsView.to) return false;
+  return true;
+}
+
+// One Markdown blockquote per hit, with a citation key, ready to paste into a
+// related-work draft. paper_id is already the stable citation key (see #59).
+function citedQuote(h) {
+  const p = lib.byId.get(h.paper_id) || {};
+  const bits = [byline(p), p.title || h.title, h.page ? `p. ${h.page}` : ""].filter(Boolean);
+  const body = cleanHighlightText(h.text || h.note).replace(/\n/g, " ");
+  let out = `> ${body}\n>\n> — ${bits.join(", ")} [@${h.paper_id}]`;
+  if (h.note && h.text) out += `\n>\n> Note: ${h.note}`;
+  return out + "\n";
+}
 const HL_ORDER = ["yellow", "green", "blue", "pink", "orange"];
 
 const hlKey = (h) => `${h.paper_id}|${h.page || ""}|${cleanHighlightText(h.text || h.note).slice(0, 80)}`;
@@ -481,6 +546,46 @@ async function runHighlightSearch() {
   hlsView.resultsKey = key;
 }
 
+// Selection bar for "copy as cited quotes". Counts only what is currently
+// shown, so a hidden pick can't silently inflate the number.
+function updateSelectionBar() {
+  const bar = $("#hls-selbar");
+  if (!bar) return;
+  const n = selectedShown().length;
+  bar.hidden = n === 0;
+  $("#hls-selcount").textContent = `${n} selected`;
+}
+
+function selectedShown() {
+  return (hlsView.shown || []).filter((h) => hlsView.selected.has(hlKey(h)));
+}
+
+async function copySelectedQuotes() {
+  const picked = selectedShown();
+  if (!picked.length) return;
+  // Group by paper so the pasted block reads as evidence per source.
+  const groups = new Map();
+  for (const h of picked) {
+    if (!groups.has(h.paper_id)) groups.set(h.paper_id, []);
+    groups.get(h.paper_id).push(h);
+  }
+  const blocks = [];
+  for (const [pid, items] of groups) {
+    const p = lib.byId.get(pid) || {};
+    items.sort((a, b) => (a.page || 0) - (b.page || 0));
+    const heading = [p.title || items[0].title || pid, (p.year || items[0].year) || ""]
+      .filter(Boolean).join(", ");
+    blocks.push(`### ${heading}\n\n` + items.map(citedQuote).join("\n"));
+  }
+  const out = blocks.join("\n");
+  try {
+    await navigator.clipboard.writeText(out);
+    setStatus(`copied ${picked.length} quote${picked.length === 1 ? "" : "s"}`);
+  } catch (e) {
+    setStatus("clipboard blocked", "error");
+  }
+}
+
 async function renderHighlightsView() {
   const list = $("#hls-list");
   let all;
@@ -495,8 +600,11 @@ async function renderHighlightsView() {
   if (currentView !== "highlights") return;
   const searching = !!hlsView.q;
   const base = searching ? hlsView.results : all;
+  // Narrowing is all client-side on the cached result set, so changing a filter
+  // never re-queries the embedding model.
   const byColorTag = base.filter((h) => (hlsView.color === "all" || h.color === hlsView.color)
-    && (!hlsView.tag || (h.tags || []).includes(hlsView.tag)));
+    && (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
+    && inYearRange(h));
   const shown = byColorTag.filter((h) => !hlsView.paper || h.paper_id === hlsView.paper);
   hlsView.shown = shown;
 
@@ -510,7 +618,7 @@ async function renderHighlightsView() {
   const colors = $("#hls-colors");
   colors.innerHTML = "";
   const pool = base.filter((h) => (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
-    && (!hlsView.paper || h.paper_id === hlsView.paper));
+    && (!hlsView.paper || h.paper_id === hlsView.paper) && inYearRange(h));
   for (const c of ["all", ...HL_ORDER]) {
     const n = c === "all" ? pool.length : pool.filter((h) => h.color === c).length;
     if (c !== "all" && !n && hlsView.color !== c) continue;
@@ -554,22 +662,33 @@ async function renderHighlightsView() {
       if (!groups.has(h.paper_id)) groups.set(h.paper_id, []);
       groups.get(h.paper_id).push(h);
     }
-    for (const [pid, items] of groups) {
+    // Best-scoring paper first when searching (a group is only as relevant as
+    // its strongest hit); otherwise keep the incoming newest-first order.
+    const ordered = searching
+      ? [...groups].sort((a, b) =>
+          Math.max(...b[1].map((h) => h.score || 0)) - Math.max(...a[1].map((h) => h.score || 0)))
+      : [...groups];
+    for (const [pid, items] of ordered) {
       const sec = el("section", "hl-group");
       const head = el("h2", "hl-group-h");
       const p = lib.byId.get(pid);
+      const year = (p && p.year) || items[0].year;
       const a = el("a", null, (p && p.title) || items[0].title || pid);
       a.href = `#/paper/${encodeURIComponent(pid)}`;
-      head.append(a, el("span", "muted", `${items.length} highlight${items.length === 1 ? "" : "s"}`));
+      head.append(a);
+      if (year) head.append(el("span", "muted", String(year)));
+      head.append(el("span", "muted", `${items.length} highlight${items.length === 1 ? "" : "s"}`));
       sec.append(head);
       if (!searching) items.sort((x, y) => (x.page || 0) - (y.page || 0));
-      for (const h of items) { const c = highlightCard(h, { showPaper: false, score: searching ? h.score : null }); sec.append(c); cards.push(c); }
+      for (const h of items) { const c = highlightCard(h, { showPaper: false, score: searching ? h.score : null, selectable: true }); sec.append(c); cards.push(c); }
       list.append(sec);
     }
   } else {
-    for (const h of shown) { const c = highlightCard(h, { score: searching ? h.score : null }); list.append(c); cards.push(c); }
+    for (const h of shown) { const c = highlightCard(h, { score: searching ? h.score : null, selectable: true }); list.append(c); cards.push(c); }
   }
   for (const c of cards) addMoreToggle(c, c.querySelector(".hlc-text"), ".hlc-meta");
+
+  updateSelectionBar();
 
   // Side panel: counts per paper and the tag cloud.
   const side = $("#hls-bypaper");
@@ -1066,6 +1185,35 @@ function drawPageHighlights(p) {
       d.title = h.text || h.note || "";
       p.hlLayer.appendChild(d);
     }
+  }
+}
+
+// Briefly outline one saved highlight after jumping to it, so you can see
+// which passage the evidence view sent you to (#58). Waits for the page to
+// render, since the rect overlay only exists once it has.
+async function flashHighlight(hid, tries = 24) {
+  const hls = (state.paper && state.paper.highlights) || [];
+  const h = hls.find((x) => x.id === hid);
+  if (!h || !h.page) return;
+  gotoPage(h.page);
+  const p = state.pages[h.page - 1];
+  for (let i = 0; i < tries && (!p || !p.hlLayer); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!p || !p.hlLayer) return;
+  for (const r of h.rects || []) {
+    const d = el("div", "hl-flash");
+    d.style.left = (r.x * 100) + "%";
+    d.style.top = (r.y * 100) + "%";
+    d.style.width = (r.w * 100) + "%";
+    d.style.height = (r.h * 100) + "%";
+    p.hlLayer.appendChild(d);
+    // Remove after the animation so a re-render isn't left with stale nodes.
+    setTimeout(() => d.remove(), 2200);
+  }
+  const first = (h.rects || [])[0];
+  if (first) {
+    p.div.scrollIntoView({ block: "center" });
   }
 }
 
@@ -1984,6 +2132,29 @@ document.querySelectorAll("#hls-group button").forEach((b) => b.addEventListener
   renderHighlightsView();
 }));
 $("#hls-export").addEventListener("click", exportHighlightsMarkdown);
+
+// Year range: debounced so typing "2019" doesn't filter on "2", "20", "201".
+let yearTimer = null;
+const onYearInput = () => {
+  clearTimeout(yearTimer);
+  yearTimer = setTimeout(() => {
+    const read = (sel) => {
+      const v = parseInt($(sel).value, 10);
+      return Number.isFinite(v) ? v : null;
+    };
+    hlsView.from = read("#hls-from");
+    hlsView.to = read("#hls-to");
+    renderHighlightsView();
+  }, 350);
+};
+$("#hls-from").addEventListener("input", onYearInput);
+$("#hls-to").addEventListener("input", onYearInput);
+
+$("#hls-copyquotes").addEventListener("click", copySelectedQuotes);
+$("#hls-selnone").addEventListener("click", () => {
+  hlsView.selected.clear();
+  renderHighlightsView();
+});
 
 // Reader panel tabs (arrow keys move between them, per the ARIA tabs pattern).
 $("#tab-hl").addEventListener("click", () => selectTab("#tab-hl"));

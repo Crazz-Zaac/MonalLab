@@ -464,3 +464,40 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .swatch[data-color=pink]   { background: #ff8cbe; }
 .swatch[data-color=orange] { background: #ffaa5a; }
 .empty { color: var(--muted); padding: 8px; }
+
+/* --- Evidence view: year filter, hit selection, flash-on-open (#58) --- */
+.filter-label {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
+}
+.year-input {
+  width: 78px; font: inherit; font-size: 13px; padding: 4px 8px;
+  border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text);
+}
+.selbar {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0 2px;
+  padding: 6px 10px; border: 1px solid var(--accent-dim); border-radius: 8px;
+  background: var(--panel-2); font-size: 12px;
+}
+.selbar[hidden] { display: none; }
+.selbar button { font-size: 12px; padding: 3px 9px; border-radius: 6px; }
+
+/* The checkbox sits in the card's top-right; the card already has padding. */
+.hlc { position: relative; }
+.hlc-pick { position: absolute; top: 8px; right: 8px; cursor: pointer; }
+.hlc.picked { border-color: var(--accent-dim); background: var(--panel-2); }
+
+/* A saved highlight, briefly outlined after the evidence view jumps to it. */
+.hl-flash {
+  position: absolute; border-radius: 2px;
+  outline: 2px solid var(--accent); outline-offset: 1px;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: hl-flash 2s ease-out forwards;
+}
+@keyframes hl-flash {
+  0%, 55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-flash { animation: none; opacity: 1; }
+}
