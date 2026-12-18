@@ -28,6 +28,21 @@ jobs:
         # and skipped here; the schema + seed tests are stdlib-only.
         run: pytest -q -m "not requires_ollama"
 
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Parse check
+        run: node --check frontend/app.js
+      - name: Run tests
+        # No dependencies and no browser: app.js is run in a vm context against
+        # a stub DOM, which covers its pure logic. See tests/frontend/.
+        run: node --test "tests/frontend/*.test.mjs"
+
   lint:
     name: ruff (non-blocking)
     runs-on: ubuntu-latest

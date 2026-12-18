@@ -48,6 +48,7 @@ const state = {
   cites: null, // { style, byKey: Map } parsed bibliography for the open paper
   outline: null, // { source, sections } section outline (#65)
   citegraph: null, // { references, cited_by } citation graph (#61)
+  figures: null, // { figures } figure/table gallery (#63)
 };
 
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
@@ -1107,6 +1108,7 @@ function renderPaperInfo() {
 const PANEL_TABS = [
   ["#tab-hl", "#tabpanel-hl"],
   ["#tab-outline", "#tabpanel-outline"],
+  ["#tab-figs", "#tabpanel-figs"],
   ["#tab-cites", "#tabpanel-cites"],
   ["#tab-info", "#tabpanel-info"],
 ];
@@ -1154,6 +1156,7 @@ async function openPaper(paperId, jumpPage) {
   // appear once it lands. Never block opening the paper on it.
   loadCitations(paperId);
   loadOutline(paperId);
+  loadFigures(paperId);
   loadCitegraph(paperId);
 
   // Always attempt to load the PDF rather than trusting a (cacheable) has_pdf
@@ -1175,6 +1178,7 @@ function resetToolbar() {
 
 function teardownPdf() {
   if (state.io) { state.io.disconnect(); state.io = null; }
+  clearThumbCache(); // these canvases were rasterised from the outgoing document
   if (state.pdfDoc) { try { state.pdfDoc.destroy(); } catch (e) { /* ignore */ } }
   state.pdfDoc = null;
   state.pages = [];
@@ -2477,6 +2481,465 @@ async function renderSuggestedView(refresh) {
   }
 }
 
+// ---- Figure and table gallery (#63) -----------------------------------------
+
+// Extraction is caption-driven (see ingest/figures.py): every caption is found,
+// but a region only resolves when the artwork leaves a text-free band on the
+// page, which is roughly a quarter of them. So the gallery is built around the
+// caption, and the region is an extra: present it when we have it, and let you
+// draw it when we don't, rather than cropping a guess.
+const figView = {
+  kind: "all", // "all" | "figure" | "table"
+};
+
+// Page canvases rendered for thumbnails, keyed by page number. Several figures
+// usually share a page, so the render is paid once. Capped and evicted oldest
+// first: a full-page canvas is ~0.7 MB and a long paper has many pages.
+const THUMB_WIDTH = 320;
+const THUMB_CACHE_MAX = 12;
+const thumbCache = new Map(); // page -> Promise<canvas>
+
+function clearThumbCache() {
+  for (const task of thumbCache.values()) {
+    Promise.resolve(task).then((c) => { if (c) { c.width = 0; c.height = 0; } }, () => {});
+  }
+  thumbCache.clear();
+}
+
+// Render one page to its own canvas at `width` CSS px. Not the viewer's canvas:
+// that one is sized for reading and is evicted as you scroll.
+async function renderPageCanvas(pageNo, width) {
+  const page = await state.pdfDoc.getPage(pageNo);
+  const base = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: Math.max(0.05, width / base.width) });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.floor(vp.width));
+  canvas.height = Math.max(1, Math.floor(vp.height));
+  await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+  return canvas;
+}
+
+function thumbPage(pageNo) {
+  let task = thumbCache.get(pageNo);
+  if (!task) {
+    task = renderPageCanvas(pageNo, THUMB_WIDTH);
+    thumbCache.set(pageNo, task);
+    task.catch(() => thumbCache.delete(pageNo)); // let a failed render retry
+    while (thumbCache.size > THUMB_CACHE_MAX) {
+      const oldest = thumbCache.keys().next().value;
+      const dropped = thumbCache.get(oldest);
+      thumbCache.delete(oldest);
+      Promise.resolve(dropped).then((c) => { if (c) { c.width = 0; c.height = 0; } }, () => {});
+    }
+  }
+  return task;
+}
+
+// The PDF is loaded after the figure list arrives, and the panel may be opened
+// before either. Wait rather than drawing an empty tile.
+async function waitForPdf(tries = 40) {
+  for (let i = 0; i < tries && !state.pdfDoc; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return state.pdfDoc;
+}
+
+// --- figure identity and saved regions ---------------------------------------
+
+// A figure is identified by its label and page, which is what a saved highlight
+// can carry back: the highlight's text starts with "Figure 3:", so the region
+// you drew is found again after a reload without a second place to store it.
+// ("Figure 3:" does not match "Figure 30: …" — the colon is part of the test.)
+const figHeading = (fig) => `${fig.label}:`;
+const figText = (fig) => `${fig.label}: ${fig.caption}`.trim();
+
+function savedFigureHighlight(fig) {
+  const hls = (state.paper && state.paper.highlights) || [];
+  return hls.find((h) => h.page === fig.page && (h.text || "").startsWith(figHeading(fig))) || null;
+}
+
+// The detected region, or the one you drew (stored as the highlight's rect).
+function figRegion(fig) {
+  if (fig.region) return fig.region;
+  const saved = savedFigureHighlight(fig);
+  const rect = saved && (saved.rects || [])[0];
+  return rect || null;
+}
+
+// --- loading and rendering ----------------------------------------------------
+
+async function loadFigures(paperId) {
+  state.figures = null;
+  $("#figs-count").textContent = "";
+  try {
+    const data = await api(`/api/papers/${encodeURIComponent(paperId)}/figures`);
+    if (state.paperId !== paperId) return; // moved on while it was extracting
+    state.figures = data;
+  } catch (e) {
+    if (state.paperId !== paperId) return;
+    state.figures = { figures: [], error: featureError(e, "The figure gallery") };
+  }
+  renderFigures();
+}
+
+function visibleFigures() {
+  const all = (state.figures && state.figures.figures) || [];
+  return figView.kind === "all" ? all : all.filter((f) => f.kind === figView.kind);
+}
+
+function renderFigures() {
+  const box = $("#figures");
+  if (!box) return;
+  box.innerHTML = "";
+  const data = state.figures;
+  const all = (data && data.figures) || [];
+  $("#figs-count").textContent = all.length ? `(${all.length})` : "";
+  document.querySelectorAll("#fig-kind button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.kind === figView.kind)));
+
+  if (!all.length) {
+    let msg = "Loading…";
+    if (data && data.error) msg = data.error;
+    else if (data) msg = "No figure or table captions found in this PDF.";
+    box.append(el("p", "muted", msg));
+    return;
+  }
+  const shown = visibleFigures();
+  if (!shown.length) {
+    box.append(el("p", "muted", `No ${figView.kind}s in this paper.`));
+    return;
+  }
+  for (const fig of shown) box.append(figureCard(fig));
+  observeThumbs(box);
+}
+
+function figureCard(fig) {
+  const card = el("div", "fig-card");
+  const region = figRegion(fig);
+  const saved = savedFigureHighlight(fig);
+
+  const thumb = el("button", "fig-thumb");
+  thumb.type = "button";
+  thumb.dataset.page = String(fig.page);
+  if (region) thumb.dataset.region = JSON.stringify(region);
+  thumb.setAttribute("aria-label", `${fig.label}, page ${fig.page} — go to it`);
+  thumb.title = `Go to ${fig.label} (page ${fig.page})`;
+  thumb.append(el("span", "fig-thumb-wait", "…"));
+  thumb.append(el("span", "fig-badge", fig.label));
+  thumb.addEventListener("click", () => jumpToFigure(fig));
+  card.append(thumb);
+
+  const cap = el("p", "fig-cap clamped", fig.caption || "(no caption text)");
+  card.append(cap);
+
+  const acts = el("div", "fig-acts");
+  if (region && !saved) {
+    acts.append(action("Save", `Save ${fig.label} as an area highlight`,
+      () => saveFigureHighlight(fig)));
+  } else if (saved) {
+    const mark = action("Saved ✓", "Show the saved highlight for this figure",
+      () => { selectTab("#tab-hl"); flashHighlight(saved.id); });
+    mark.classList.add("fig-saved");
+    acts.append(mark);
+  }
+  if (!fig.region) {
+    acts.append(action(saved ? "Redraw" : "Mark region",
+      "Draw this figure's box on the page, then save it",
+      () => markFigureRegion(fig)));
+  }
+  if (region) {
+    acts.append(action("PNG",
+      "Download this region as a PNG, with its caption as a .txt beside it",
+      () => exportFigurePng(fig)));
+  }
+  acts.append(action("Caption", "Copy the caption with its citation key",
+    () => copyFigureCaption(fig)));
+  card.append(acts);
+
+  if (!region) {
+    card.append(el("p", "fig-note",
+      "Region not detected — this figure has text packed around it. Mark it to crop and export."));
+  }
+  // The clamp needs the node measured, so defer until it is in the document.
+  setTimeout(() => addMoreToggle(card, cap, ".fig-acts"), 0);
+  return card;
+}
+
+function action(label, title, onClick) {
+  const b = el("button", "fig-act", label);
+  b.type = "button";
+  b.title = title;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+// Thumbnails render only once their card is actually on screen: a 30-figure
+// paper would otherwise rasterise 20 pages the moment the tab opens.
+let thumbObserver = null;
+
+function observeThumbs(box) {
+  if (thumbObserver) thumbObserver.disconnect();
+  thumbObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      thumbObserver.unobserve(e.target);
+      drawThumb(e.target);
+    }
+  }, { root: box.closest(".panel"), rootMargin: "200px" });
+  box.querySelectorAll(".fig-thumb").forEach((t) => thumbObserver.observe(t));
+}
+
+async function drawThumb(thumb) {
+  const pageNo = Number(thumb.dataset.page);
+  const region = thumb.dataset.region ? JSON.parse(thumb.dataset.region) : null;
+  const paperId = state.paperId;
+  if (!(await waitForPdf())) return;
+  let src;
+  try {
+    src = await thumbPage(pageNo);
+  } catch (e) {
+    thumb.querySelector(".fig-thumb-wait").textContent = "p. " + pageNo;
+    return;
+  }
+  // The panel may have moved to another paper while the page rasterised.
+  if (state.paperId !== paperId || !thumb.isConnected) return;
+  const out = el("canvas", "fig-img");
+  const r = region || { x: 0, y: 0, w: 1, h: 1 };
+  const sx = Math.round(r.x * src.width), sy = Math.round(r.y * src.height);
+  const sw = Math.max(1, Math.round(r.w * src.width));
+  const sh = Math.max(1, Math.round(r.h * src.height));
+  out.width = sw;
+  out.height = sh;
+  out.getContext("2d").drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+  if (!region) out.classList.add("fig-img-page"); // the whole page, not a crop
+  const wait = thumb.querySelector(".fig-thumb-wait");
+  if (wait) wait.replaceWith(out); else thumb.prepend(out);
+}
+
+// --- actions ------------------------------------------------------------------
+
+// Go to the figure, and outline the region when we know it — the same flash the
+// evidence view uses, so "where did it send me" reads the same everywhere.
+async function jumpToFigure(fig) {
+  gotoPage(fig.page);
+  const region = figRegion(fig);
+  if (!region) return;
+  const p = await waitForRenderedPage(fig.page);
+  if (!p || !p.hlLayer) return;
+  const d = el("div", "hl-flash");
+  d.style.left = (region.x * 100) + "%";
+  d.style.top = (region.y * 100) + "%";
+  d.style.width = (region.w * 100) + "%";
+  d.style.height = (region.h * 100) + "%";
+  p.hlLayer.appendChild(d);
+  setTimeout(() => d.remove(), 2200);
+}
+
+async function waitForRenderedPage(pageNo, tries = 24) {
+  for (let i = 0; i < tries; i++) {
+    const p = state.pages[pageNo - 1];
+    if (p && p.rendered && p.hlLayer) return p;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return state.pages[pageNo - 1] || null;
+}
+
+// Store the figure as an area highlight: one rect plus the caption as its text,
+// so it is searchable by caption and shows up in the highlights panel like any
+// other piece of evidence.
+async function saveFigureHighlight(fig, rect) {
+  const region = rect || figRegion(fig);
+  if (!region) return;
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: figText(fig),
+        page: fig.page,
+        rects: [region],
+        color: state.hlColor,
+        tags: [fig.kind],
+      }),
+    });
+    await refreshCurrentPaperMeta();
+    setStatus(`${fig.label} saved as a highlight`);
+  } catch (e) {
+    setStatus("save failed: " + e.message, "error");
+  }
+}
+
+// Draw the region yourself when extraction could not find it. The same capture
+// is what equation clipping (#64) needs, so it is kept separate from the figure.
+async function markFigureRegion(fig) {
+  gotoPage(fig.page);
+  setStatus(`drag a box around ${fig.label} (Esc to cancel)`);
+  const rect = await captureArea(fig.page);
+  if (!rect) { setStatus(""); return; }
+  const saved = savedFigureHighlight(fig);
+  if (saved) {
+    // Redrawing replaces the old box rather than leaving two for one figure.
+    try {
+      await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(saved.id)}`,
+        { method: "DELETE" });
+    } catch (e) { /* fall through: a duplicate is better than losing the box */ }
+  }
+  await saveFigureHighlight(fig, rect);
+}
+
+// --- area capture (shared with #64) -------------------------------------------
+
+// Rubber-band one rectangle over a page and return it in fractional page
+// coordinates, or null if cancelled. Resolves once; the overlay is always
+// removed, including on cancel.
+function captureArea(pageNo) {
+  return new Promise((resolve) => {
+    waitForRenderedPage(pageNo).then((p) => {
+      if (!p) { resolve(null); return; }
+      const overlay = el("div", "area-capture");
+      let box = null;
+      let start = null;
+      let done = false;
+
+      const finish = (rect) => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+        overlay.remove();
+        resolve(rect);
+      };
+      const frac = (ev) => {
+        const b = p.div.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)),
+          y: Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height)),
+        };
+      };
+      const onDown = (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        start = frac(ev);
+        box = el("div", "area-box");
+        overlay.append(box);
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      };
+      const onMove = (ev) => {
+        if (!start) return;
+        const now = frac(ev);
+        const r = rectBetween(start, now);
+        box.style.left = (r.x * 100) + "%";
+        box.style.top = (r.y * 100) + "%";
+        box.style.width = (r.w * 100) + "%";
+        box.style.height = (r.h * 100) + "%";
+      };
+      const onUp = (ev) => {
+        if (!start) { finish(null); return; }
+        const r = rectBetween(start, frac(ev));
+        // A click rather than a drag is a cancel, not a zero-sized figure.
+        finish(r.w < 0.02 || r.h < 0.01 ? null : r);
+      };
+      const onKey = (ev) => {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        finish(null);
+      };
+      overlay.addEventListener("pointerdown", onDown);
+      window.addEventListener("keydown", onKey, true);
+      p.div.appendChild(overlay);
+    });
+  });
+}
+
+function rectBetween(a, b) {
+  const round = (v) => Math.round(v * 1e5) / 1e5;
+  return {
+    x: round(Math.min(a.x, b.x)),
+    y: round(Math.min(a.y, b.y)),
+    w: round(Math.abs(a.x - b.x)),
+    h: round(Math.abs(a.y - b.y)),
+  };
+}
+
+// --- export -------------------------------------------------------------------
+
+// The citation key is the paper id (#59) — the same key the .bib export emits,
+// so the caption pastes into a document that \input's that file.
+function figureCaptionText(fig) {
+  const p = state.paper || {};
+  const who = [byline(p), p.venue].filter(Boolean).join(" · ");
+  return `${fig.label}: ${fig.caption}\n— ${p.title || p.paper_id}${who ? ", " + who : ""}`
+    + `, p. ${fig.page}. \\cite{${p.paper_id}}`;
+}
+
+async function copyFigureCaption(fig) {
+  const text = figureCaptionText(fig);
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus(`${fig.label} caption copied, with \\cite{${(state.paper || {}).paper_id}}`);
+  } catch (e) {
+    setStatus("copy failed — the browser blocked clipboard access", "error");
+  }
+}
+
+const PNG_WIDTH = 1600; // render the page this wide before cropping
+
+function figureFileName(fig) {
+  const pid = (state.paper || {}).paper_id || "paper";
+  return `${pid}-${fig.label.toLowerCase().replace(/\s+/g, "-")}-p${fig.page}`;
+}
+
+// A PNG of the region, rendered from the PDF at export resolution rather than
+// scaled up from the thumbnail or lifted off the viewer's canvas (whose zoom
+// level is whatever you happened to be reading at).
+async function exportFigurePng(fig) {
+  const region = figRegion(fig);
+  if (!region || !(await waitForPdf())) return;
+  setStatus(`rendering ${fig.label}…`);
+  let src = null;
+  try {
+    src = await renderPageCanvas(fig.page, PNG_WIDTH);
+    const sx = Math.round(region.x * src.width), sy = Math.round(region.y * src.height);
+    const sw = Math.max(1, Math.round(region.w * src.width));
+    const sh = Math.max(1, Math.round(region.h * src.height));
+    const out = document.createElement("canvas");
+    out.width = sw;
+    out.height = sh;
+    const ctx = out.getContext("2d");
+    // Flatten onto white: PDF pages render on transparency, and a transparent
+    // figure dropped into dark slides is unreadable.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    const blob = await new Promise((r) => out.toBlob(r, "image/png"));
+    if (!blob) throw new Error("the browser could not encode the image");
+    downloadBlob(blob, figureFileName(fig) + ".png");
+    out.width = 0;
+    out.height = 0;
+    // Caption and citation travel with the image, as the issue asks: the text
+    // file sits beside the PNG so attribution is not lost on the way to slides.
+    downloadBlob(new Blob([figureCaptionText(fig) + "\n"], { type: "text/plain" }),
+      figureFileName(fig) + ".txt");
+    setStatus(`${fig.label} exported as PNG + caption`);
+  } catch (e) {
+    setStatus("export failed: " + e.message, "error");
+  } finally {
+    if (src) { src.width = 0; src.height = 0; }
+  }
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+}
+
 // ---- Section outline (#65) ---------------------------------------------------
 
 // Sections are page-level, not pixel-level: that is all the extraction gives
@@ -2814,6 +3277,7 @@ async function refreshCurrentPaperMeta() {
   renderHighlights();
   renderPaperInfo();
   renderOutline(); // per-section counts follow the highlights
+  renderFigures(); // a figure's "Saved" state and drawn region live in a highlight
   redrawAllHighlights();
   await refreshLibrary();
 }
@@ -2942,6 +3406,12 @@ document.querySelectorAll("#cg-mode button").forEach((b) => b.addEventListener("
 }));
 $("#sg-refresh").addEventListener("click", () => renderSuggestedView(true));
 
+// --- figure gallery (#63)
+document.querySelectorAll("#fig-kind button").forEach((b) => b.addEventListener("click", () => {
+  figView.kind = b.dataset.kind;
+  renderFigures();
+}));
+
 // --- matrix controls
 $("#mx-addcol").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2995,8 +3465,13 @@ $("#hls-selnone").addEventListener("click", () => {
 });
 
 // Reader panel tabs (arrow keys move between them, per the ARIA tabs pattern).
-$("#tab-hl").addEventListener("click", () => selectTab("#tab-hl"));
-$("#tab-info").addEventListener("click", () => selectTab("#tab-info"));
+// Delegated, so every tab in PANEL_TABS is clickable: Outline and Citations
+// were each added with a panel but without a click handler of their own, which
+// left them reachable by arrow key only.
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const tab = e.target && e.target.closest('[role="tab"]');
+  if (tab && tab.id) selectTab("#" + tab.id);
+});
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
   // Wrap around the tab list rather than toggling, now that there are three.

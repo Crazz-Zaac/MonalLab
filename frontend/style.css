@@ -308,7 +308,9 @@ h1 { font-size: 22px; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
   grid-template-rows: minmax(0, 1fr); overflow: hidden;
 }
 .panel { background: var(--panel); overflow-y: auto; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
-.tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+/* Wraps to a second row: five tabs with their counts no longer fit across a
+   320px panel, and a wrapped strip beats hiding one behind a scroll. */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 1; }
 .tabs [role=tab] {
   border: 0; border-radius: 0; background: none; padding: 8px 10px; color: var(--muted);
   border-bottom: 2px solid transparent; margin-bottom: -1px;
@@ -635,4 +637,54 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .mig-tag:hover { text-decoration: underline; }
 .mig-text {
   color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* --- Figure and table gallery (#63) --- */
+/* One card per caption. The panel is 320px, so this is a single column there
+   and a real grid if the panel is ever widened. */
+.figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.fig-card {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px; display: flex; flex-direction: column; gap: 6px;
+}
+/* The thumbnail is the jump-to-page control, so it is a button, not an image. */
+.fig-thumb {
+  position: relative; display: block; width: 100%; padding: 0; overflow: hidden;
+  background: #fff; border: 1px solid var(--line); border-radius: 6px;
+  min-height: 56px; cursor: pointer;
+}
+.fig-thumb:hover { border-color: var(--accent); }
+.fig-img { display: block; width: 100%; height: auto; }
+/* A whole-page thumbnail stands in when no region was found; cap its height so
+   one undetected figure doesn't push the rest of the gallery off screen. */
+.fig-img-page { width: auto; height: auto; max-width: 100%; max-height: 220px; margin: 0 auto; }
+.fig-thumb-wait {
+  display: grid; place-items: center; min-height: 56px; color: var(--muted); font-size: 18px;
+}
+.fig-badge {
+  position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 9px;
+  font-size: 11px; font-weight: 600; color: #1a1300;
+  background: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+.fig-cap { margin: 0; font-size: 12px; line-height: 1.4; }
+.fig-cap.clamped {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.fig-card .more {
+  align-self: flex-start; padding: 0 6px; font-size: 11px;
+  background: none; border: none; color: var(--accent-text); cursor: pointer;
+}
+.fig-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.fig-act { padding: 2px 8px; font-size: 11px; border-radius: 6px; }
+.fig-saved { color: var(--accent-text); border-color: var(--accent-dim); }
+.fig-note { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* --- Area capture: drag a box over a page (#63, shared with #64) --- */
+.area-capture {
+  position: absolute; inset: 0; z-index: 4; cursor: crosshair;
+  background: rgba(0, 0, 0, .06);
+}
+.area-box {
+  position: absolute; border: 1px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
