@@ -1,11 +1,12 @@
 /**
  * Equations as LaTeX (#64), driven through the real index.html.
  *
- * Detection runs on text items recorded with PDF.js 3.11.174 from five real
- * arXiv pages (tests/frontend/fixtures/math-pages.json): "Attention Is All You
- * Need" pp. 4-6 and "Auto-Encoding Variational Bayes" p. 3, both with a
- * Times body and Computer Modern maths, and Perelman's "The entropy formula
- * for the Ricci flow" (math/0211159) p. 5, set entirely in Computer Modern.
+ * Detection runs on text items recorded with PDF.js 3.11.174 from ten real
+ * arXiv pages (tests/frontend/fixtures/math-pages.json), each kept because a
+ * rule below was wrong on it: "Attention Is All You Need" pp. 4-6, VAE p. 3,
+ * DDPM p. 3 and GCN p. 7 (Times body, Computer Modern maths); Perelman's
+ * math/0211159 p. 5 and U-Net p. 4 (all Computer Modern); BatchNorm p. 1 and
+ * MAML p. 3 (two columns).
  * Prose letters in the fixture are masked to "x"; positions, sizes, fonts,
  * maths and equation numbers are as PDF.js reported them.
  *
@@ -364,4 +365,98 @@ test("'∑ LaTeX' appears on highlights over maths only, and fills in that highl
   const patch = h.calls.fetches.find((f) => f.method === "PATCH");
   assert.match(patch.url, /\/highlights\/h2$/);
   assert.deepEqual(plain(patch.body), { latex: ATTN, latex_source: "arxiv" });
+});
+
+
+// --- regressions found by checking detection against the LaTeX source of 15
+// papers (every number the detector reports there now exists in the source,
+// on the same page) -------------------------------------------------------------
+
+test("tall align rows: one equation per number, prose above left out", async () => {
+  const { MathDetect } = await reader();
+
+  const eqs = MathDetect.detect(items("ddpm-p3"));
+
+  // (8)'s band reached up into ", we can write:" (prose full of inline maths)
+  // and was dropped; (9) and (10) shared a band; and "(9)" sat on a line of
+  // its own below its row.
+  assert.deepEqual(plain(eqs.map((e) => e.number)), ["5", "6", "7", "8", "9", "10"]);
+  assert.match(eqs.find((e) => e.number === "9").text, /^L t − 1 − C = E/);
+  assert.match(eqs.find((e) => e.number === "8").text, /^L t − 1 = E/);
+});
+
+test("a results table is not equations, and '(185s)' is not a number", async () => {
+  const { MathDetect } = await reader();
+
+  // GCN's Table 2: numbers in maths mode, and a timing "(185s)" in a cell.
+  assert.deepEqual(plain(MathDetect.detect(items("gcn-p7"))), []);
+});
+
+test("in two columns, each column is read on its own", async () => {
+  const { MathDetect } = await reader();
+
+  const bn = MathDetect.detect(items("bn-p1"));
+  // An equation in each column shared a baseline and came back as one.
+  assert.ok(bn.length >= 4);
+  for (const e of bn) {
+    assert.ok(e.rect.x + e.rect.w < 0.5 || e.rect.x > 0.5, `spans both columns: ${e.text}`);
+  }
+
+  // A left-column equation number sits left of the page's middle.
+  const maml = MathDetect.detect(items("maml-p3"));
+  const one = maml.find((e) => e.number === "1"), two = maml.find((e) => e.number === "2");
+  assert.ok(one && one.rect.x < 0.5, "(1), in the left column");
+  assert.ok(two && two.rect.x > 0.5, "(2), in the right column");
+});
+
+test("the limits under a sum stay in the equation's crop", async () => {
+  const { MathDetect } = await reader();
+  const page = items("maml-p3");
+  const two = MathDetect.detect(page).find((e) => e.number === "2");
+
+  // "x(j), y(j) ~ T_i" is set in script size an em below the line; it was cut
+  // out of the crop, and OCR then read a different sum.
+  const limit = page.find((it) => it.str.includes("∼") && it.h < 0.011 && it.x > 0.5 && it.y > two.rect.y - 0.05);
+  assert.ok(limit, "the fixture has the limit");
+  assert.ok(limit.y <= two.rect.y + two.rect.h && limit.y >= two.rect.y, "inside the crop");
+});
+
+test("a Computer Modern display line is not mistaken for prose", async () => {
+  const { MathDetect } = await reader();
+
+  // "E = sum w(x) log(p(x))": brackets, digits and "log" are in the body font
+  // in a CM paper; counted as prose, they got the whole line dropped.
+  assert.deepEqual(plain(MathDetect.detect(items("unet-p4")).map((e) => e.number)), ["1"]);
+});
+
+test("numbers: appendix and subequation forms count, cell values do not", async () => {
+  const { MathDetect } = await reader();
+  const line = (num) => [
+    { str: "a", x: 0.4, y: 0.5, w: 0.01, h: 0.0126, font: "CMMI10" },
+    { str: "=", x: 0.42, y: 0.5, w: 0.01, h: 0.0126, font: "CMR10" },
+    { str: "b + c", x: 0.44, y: 0.5, w: 0.05, h: 0.0126, font: "CMMI10" },
+    { str: num, x: 0.8, y: 0.5, w: 0.03, h: 0.0126, font: "Times-Roman" },
+  ];
+  const prose = [0.1, 0.12, 0.14, 0.16].map((y) => (
+    { str: "x".repeat(70), x: 0.17, y, w: 0.66, h: 0.0126, font: "Times-Roman" }));
+  const num = (s) => (MathDetect.detect(prose.concat(line(s)))[0] || {}).number;
+
+  assert.equal(num("(A.1)"), "A.1");
+  assert.equal(num("(B2)"), "B2");
+  assert.equal(num("(12b)"), "12b");
+  assert.equal(num("(3.2.1)"), "3.2.1");
+  assert.ok(!num("(185s)"), "a timing in a table cell gives no number");
+});
+
+test("a table row of maths cells, set apart by wide gaps, is not an equation", async () => {
+  const { MathDetect } = await reader();
+  const prose = [0.1, 0.12, 0.14, 0.16].map((y) => (
+    { str: "x".repeat(70), x: 0.17, y, w: 0.66, h: 0.0126, font: "Times-Roman" }));
+  const cell = (x, str) => ({ str, x, y: 0.5, w: 0.05, h: 0.0126, font: "CMMI10" });
+  const row = [cell(0.3, "r = 1"), cell(0.42, "r = 2"), cell(0.54, "r = 4"), cell(0.66, "r = 8")];
+
+  assert.deepEqual(plain(MathDetect.detect(prose.concat(row))), []);
+  // The same symbols set close together, as an equation would be, are one.
+  const eq = [cell(0.3, "r = 1"), cell(0.36, "+ q"), cell(0.42, "= 2")];
+  assert.equal(MathDetect.detect(prose.concat(eq)).length, 1);
 });
