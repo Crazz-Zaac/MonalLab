@@ -13,6 +13,15 @@ EMBED_MODEL = os.environ.get("MONAL_EMBED_MODEL", "nomic-embed-text")
 EMBED_DIM = int(os.environ.get("MONAL_EMBED_DIM", "768"))  # nomic-embed-text -> 768
 OLLAMA_URL = os.environ.get("MONAL_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 
+# --- Equations as LaTeX (#64) ------------------------------------------------
+# Model files for the optional equation OCR (`pip install "monallab[math]"`,
+# then `monal math download`). Shared by every project, so they live in the
+# user's cache directory rather than in one project's .monal/.
+MATH_MODEL_DIR = os.environ.get("MONAL_MATH_MODEL_DIR") or os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+    "monallab", "latexocr",
+)
+
 # OpenAlex asks API users for a contact address so it can reach heavy users
 # ("the polite pool"). We never send one by default: an email address is
 # identifying, and discovery requests are meant to leave nothing behind. Set

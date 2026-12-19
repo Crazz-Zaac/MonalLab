@@ -45,6 +45,37 @@ pip install -e .
 # (dev extras: pip install -e ".[dev]")
 ```
 
+### Optional: LaTeX for equation highlights
+
+Select an equation in the reader and get its LaTeX. The reader tries the
+cheapest method that works for the paper:
+
+1. **The paper's own LaTeX (arXiv papers).** The arXiv e-print is fetched once,
+   when you first ask for an equation, and cached under `.monal/equations/`.
+   The equation is matched by the number printed beside it, or by its symbols,
+   and comes back exactly as the authors wrote it. This needs nothing installed.
+2. **Recognition from the page (any PDF).** An optional local model reads the
+   selected region. It is [RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR)
+   (Apache-2.0): pix2tex converted to ONNX, so no PyTorch, and about 0.4–1.5 s
+   per equation on a laptop CPU. It loads on first use, so `monal serve` starts
+   no slower.
+
+```bash
+pip install "monallab[math]"   # Python 3.10–3.12 (the engine doesn't support 3.13 yet)
+monal math download            # once: ~180 MB, checked against pinned SHA-256 sums
+monal math status              # is it ready?
+```
+
+After the download, recognition makes **no network requests**: the model files
+are only ever fetched by `monal math download`, never implicitly. They live in
+`~/.cache/monallab/latexocr/` (override with `MONAL_MATH_MODEL_DIR`) and are
+shared by all your projects. Results are cached per (paper, page, region).
+
+Recognition is good on typical formulas and weak on long words set in maths
+(`lrate = d_model^{-0.5} …`), so every result is labelled **from source** or
+**recognised**, and you can correct it before saving. Without the extra,
+arXiv-source equations and typing LaTeX by hand still work.
+
 ## Quick demo (30 seconds)
 
 Load a few bundled sample papers and feel the wedge before committing your own
@@ -175,8 +206,11 @@ src/monallab/
   ingest/
     pdf.py             # pypdf metadata + best-effort highlight extraction
     openalex.py        # OpenAlex discovery + open-access PDF fetch (stdlib only)
+    arxiv_source.py    # equations + macros from an arXiv e-print (read in memory)
+    equations.py       # per-paper equation cache, page placement, region matching
   llm/
     embeddings.py      # local Ollama embeddings (stdlib only)
+    latexocr.py        # optional local equation OCR (RapidLaTeXOCR, loaded on first use)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
   web/                 # Phase-1 reading + highlighter backend (FastAPI)

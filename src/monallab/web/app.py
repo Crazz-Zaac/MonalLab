@@ -60,6 +60,10 @@ class HighlightIn(BaseModel):
     color: str = "yellow"
     tags: list[str] = []
     rects: list[Rect] = []
+    # LaTeX for an equation highlight (#64); empty for every other kind.
+    latex: str = ""
+    # Where it came from: "arxiv", "ocr" or "manual" (see Highlight).
+    latex_source: str = ""
 
 
 class HighlightPatch(BaseModel):
@@ -67,6 +71,41 @@ class HighlightPatch(BaseModel):
 
     note: str | None = None
     tags: list[str] | None = None
+    latex: str | None = None
+    latex_source: str | None = None
+
+
+LATEX_SOURCES = {"", "arxiv", "ocr", "manual"}
+
+
+def _latex_source(value: str, latex: str) -> str:
+    if value not in LATEX_SOURCES:
+        raise HTTPException(status_code=400,
+                            detail=f"latex_source must be one of {sorted(LATEX_SOURCES)}")
+    # LaTeX with no stated origin was typed by the user.
+    return value or ("manual" if latex else "")
+
+
+class EquationMatchIn(BaseModel):
+    """A region the user selected, described by what PDF.js found in it."""
+
+    page: int | None = None
+    number: str = ""    # the "(n)" printed beside the region, if found
+    text: str = ""      # the region's extracted text (garbled maths is fine)
+
+
+class EquationOcrIn(BaseModel):
+    """A cropped equation as a base64 PNG (optionally a data: URL).
+
+    Base64 in JSON rather than a multipart upload: the rest of the API is JSON,
+    a canvas gives base64 directly via toDataURL, and multipart would add
+    python-multipart as a dependency for this one route. ``page`` and ``bbox``
+    (page fractions) key the result cache; without them nothing is cached.
+    """
+
+    image: str
+    page: int | None = None
+    bbox: Rect | None = None
 
 
 def normalize_tags(tags: list[str]) -> list[str]:
@@ -616,6 +655,8 @@ def create_app(project: Project | None = None) -> FastAPI:
                 {"x": clamp(r.x), "y": clamp(r.y), "w": clamp(r.w), "h": clamp(r.h)}
                 for r in body.rects
             ],
+            latex=body.latex.strip(),
+            latex_source=_latex_source(body.latex_source, body.latex.strip()),
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)
@@ -638,8 +679,125 @@ def create_app(project: Project | None = None) -> FastAPI:
             h.note = body.note
         if body.tags is not None:
             h.tags = normalize_tags(body.tags)
+        if body.latex is not None:
+            h.latex = body.latex.strip()
+            # Editing the LaTeX without saying where it came from is a manual
+            # correction, so it can no longer claim to be from source or OCR.
+            h.latex_source = _latex_source(body.latex_source or "", h.latex)
+        elif body.latex_source is not None:
+            h.latex_source = _latex_source(body.latex_source, h.latex)
+        if not h.latex:
+            h.latex_source = ""
         save_sidecar(paper, sc)
-        return {"id": h.id, "note": h.note, "tags": h.tags}
+        return {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex,
+                "latex_source": h.latex_source}
+
+    @app.get("/api/latex/status")
+    def latex_status() -> dict[str, Any]:
+        """Whether equation OCR is installed here (#64).
+
+        Gates the OCR path in the UI, so it must be quick and must never fail:
+        "off" is a normal answer, not an error. The arXiv-source path and
+        manual entry work either way.
+        """
+        from ..llm import latexocr
+
+        return latexocr.status()
+
+    @app.get("/api/papers/{paper_id}/equations")
+    def paper_equations(paper_id: str) -> dict[str, Any]:
+        """Every equation in the paper's arXiv LaTeX source (#64).
+
+        Fetches the e-print once, when first asked, then serves the cache.
+        "source": "none" (200) for a paper with no arXiv source; 502 when the
+        download fails, e.g. offline.
+        """
+        from ..ingest import equations
+        from ..ingest.arxiv import ArxivError
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        try:
+            return equations.source_equations(proj, paper_id, paper, pdf if pdf.exists() else None)
+        except ArxivError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
+
+    @app.post("/api/papers/{paper_id}/equations/match")
+    def match_equation(paper_id: str, body: EquationMatchIn) -> dict[str, Any]:
+        """The arXiv-source LaTeX for a selected region, if there is one.
+
+        Always 200: "source": "none" with a reason (not on arXiv, offline, no
+        confident match) tells the client to fall back to OCR or manual entry.
+        """
+        from ..ingest import equations
+        from ..ingest.arxiv import ArxivError
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        try:
+            src = equations.source_equations(proj, paper_id, paper, pdf if pdf.exists() else None)
+        except ArxivError as e:
+            return {"source": "none", "reason": f"arXiv source unavailable: {e}"}
+        if src["source"] != "arxiv":
+            return {"source": "none", "reason": src["reason"]}
+        found = equations.match(src["equations"], page=body.page, number=body.number,
+                                text=body.text)
+        eq = found["equation"]
+        if eq is None:
+            return {"source": "none", "reason": "no equation in the source matched this region"}
+        row = found["row"]
+        latex = row["latex"] if row else eq["latex"]
+        return {
+            "source": "arxiv",
+            "latex": latex,
+            "katex": latex if row else eq["katex"],
+            "number": row["number"] if row else (eq["numbers"][0] if eq["numbers"] else ""),
+            "label": eq["label"],
+            "by": found["by"],
+            "score": found["score"],
+            "macros": src["macros"],
+        }
+
+    @app.post("/api/papers/{paper_id}/equations/ocr")
+    def ocr_equation(paper_id: str, body: EquationOcrIn) -> dict[str, Any]:
+        """Recognise one cropped equation locally (#64). No network request.
+
+        503 (not 500) when the optional engine isn't installed: the feature is
+        off, which the client reports as such rather than as a failure.
+        """
+        import base64
+
+        from ..ingest import equations
+        from ..llm import latexocr
+
+        sc, _tier, _paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        pdf_or_none = pdf if pdf.exists() else None
+        key = (equations.bbox_key(body.page, body.bbox.model_dump())
+               if body.page is not None and body.bbox is not None else "")
+        if key:
+            hit = equations.cached_ocr(proj, paper_id, pdf_or_none, key)
+            if hit:
+                return {"source": "ocr", **hit, "cached": True}
+
+        raw = body.image.strip()
+        if raw.startswith("data:"):
+            _header, _, raw = raw.partition(",")
+        try:
+            image = base64.b64decode(raw, validate=True)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(status_code=400, detail=f"image is not valid base64: {e}") from e
+        if len(image) > latexocr.MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="image too large")
+        try:
+            result = latexocr.to_latex(image)
+        except latexocr.LatexOcrUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        except latexocr.LatexOcrError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        if key:
+            equations.store_ocr(proj, paper_id, pdf_or_none, key, result)
+        return {"source": "ocr", **result, "cached": False}
 
     @app.get("/api/tags")
     def list_tags() -> dict[str, Any]:
