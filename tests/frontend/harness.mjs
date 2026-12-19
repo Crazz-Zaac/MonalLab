@@ -13,8 +13,13 @@ import { createDocument, makeEvent } from "./minidom.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-/** A stand-in PDF document. Pages are `width` x `height` at scale 1. */
-function fakePdf({ pages = 12, width = 612, height = 792 } = {}) {
+/**
+ * A stand-in PDF document. Pages are `width` x `height` at scale 1.
+ * `text` maps a page number to items in frontend/mathdetect.js's shape
+ * ({ str, x, y, w, h, font }, page fractions); they are served the way PDF.js
+ * serves text content, with fonts resolvable through page.commonObjs.
+ */
+function fakePdf({ pages = 12, width = 612, height = 792, text = {} } = {}) {
   const rendered = [];
   const doc = {
     numPages: pages,
@@ -22,7 +27,11 @@ function fakePdf({ pages = 12, width = 612, height = 792 } = {}) {
     rendered,                       // [{ page, scale, canvas }] in render order
     destroy() { doc.destroyed = true; },
     getPage: (num) => Promise.resolve({
-      getViewport: ({ scale }) => ({ width: width * scale, height: height * scale, scale }),
+      getViewport: ({ scale }) => ({
+        width: width * scale, height: height * scale, scale,
+        // PDF space (origin bottom-left) to viewport space, as PDF.js does.
+        convertToViewportPoint: (x, y) => [x * scale, (height - y) * scale],
+      }),
       render: ({ canvasContext, viewport }) => {
         const canvas = canvasContext.canvas;
         // Size is snapshotted: the caller frees the canvas when it is done.
@@ -30,10 +39,25 @@ function fakePdf({ pages = 12, width = 612, height = 792 } = {}) {
                         width: canvas.width, height: canvas.height });
         return { promise: Promise.resolve() };
       },
-      getTextContent: () => Promise.resolve({ items: [] }),
+      getTextContent: () => Promise.resolve({ items: pdfjsItems(text[num] || [], width, height) }),
+      getOperatorList: () => Promise.resolve({}),
+      commonObjs: {
+        has: (name) => name.startsWith("font:"),
+        get: (name) => ({ name: name.slice(5) }),
+      },
     }),
   };
   return doc;
+}
+
+/** mathdetect-shaped items -> PDF.js text items (transform in PDF space). */
+function pdfjsItems(items, width, height) {
+  return items.map((it) => ({
+    str: it.str,
+    width: it.w * width,
+    transform: [it.h * height, 0, 0, it.h * height, it.x * width, height - it.y * height],
+    fontName: "font:" + it.font,
+  }));
 }
 
 export function load({ pdf = fakePdf() } = {}) {
@@ -149,6 +173,8 @@ export function load({ pdf = fakePdf() } = {}) {
 
   ctx.globalThis = ctx;
   vm.createContext(ctx);
+  // The page loads mathdetect.js before app.js; so does the harness.
+  vm.runInContext(readFileSync(root + "frontend/mathdetect.js", "utf8"), ctx);
   vm.runInContext(readFileSync(root + "frontend/app.js", "utf8"), ctx);
 
   const run = (code) => vm.runInContext(code, ctx);

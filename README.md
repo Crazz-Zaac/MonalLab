@@ -47,8 +47,15 @@ pip install -e .
 
 ### Optional: LaTeX for equation highlights
 
-Select an equation in the reader and get its LaTeX. The reader tries the
-cheapest method that works for the paper:
+Click **∑ Equation** in the reader's toolbar (or press `E`): the equations on
+the visible pages are outlined, found from the fonts PDF.js reports (TeX sets
+maths in its own fonts, such as CMMI and CMSY), so no detection model is
+involved. Click one, or drag a box around any region. A text selection that
+contains maths also offers **∑ LaTeX**, and so does any saved highlight with
+maths under it. The LaTeX opens with a KaTeX preview, labelled **from source**
+or **recognised**, for you to correct before saving it to the highlight.
+
+The reader gets the LaTeX by the cheapest method that works for the paper:
 
 1. **The paper's own LaTeX (arXiv papers).** The arXiv e-print is fetched once,
    when you first ask for an equation, and cached under `.monal/equations/`.
@@ -70,6 +77,11 @@ After the download, recognition makes **no network requests**: the model files
 are only ever fetched by `monal math download`, never implicitly. They live in
 `~/.cache/monallab/latexocr/` (override with `MONAL_MATH_MODEL_DIR`) and are
 shared by all your projects. Results are cached per (paper, page, region).
+
+To measure all of this on real papers (detection against each paper's LaTeX
+source, matching by text, and with `--ocr` the recognition quality and time):
+`python scripts/eval_equations.py` (needs `node`; it downloads 15 arXiv papers
+once into `~/.cache/monallab/eval-equations/`).
 
 Recognition is good on typical formulas and weak on long words set in maths
 (`lrate = d_model^{-0.5} …`), so every result is labelled **from source** or
@@ -219,8 +231,10 @@ src/monallab/
   cli.py               # the `monal` command
 frontend/              # web UI, served by `monal serve` (not bundled in the wheel)
   index.html  app.js  style.css
+  mathdetect.js        #   finds equations from PDF.js font info (pure, tested on real pages)
   assets/              #   MonalLab logos
   vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
+  vendor/katex/        #   KaTeX (MIT), renders equation highlights offline
   vision/index.html    #   MonalLab Vision: self-contained image/video review (/vision/)
 tests/
   test_schema.py       # round-trips the sidecar format
