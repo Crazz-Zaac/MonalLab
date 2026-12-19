@@ -15,6 +15,11 @@
       var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
       if (t === "light" || t === "night" || t === "dark")
         document.documentElement.setAttribute("data-theme", t);
+      // Collapsed panels (#82), applied before paint for the same reason.
+      if (localStorage.getItem("monal-nav") === "rail")
+        document.documentElement.setAttribute("data-nav", "rail");
+      if (localStorage.getItem("monal-panel") === "closed")
+        document.documentElement.setAttribute("data-panel", "closed");
     } catch (e) { /* storage blocked — fall back to the default dark theme */ }
   </script>
   <!-- Inter, vendored (no network needed). -->
@@ -30,7 +35,7 @@
 <body>
   <div class="app">
     <!-- App navigation: one place to move between the library's views. -->
-    <aside class="nav" aria-label="MonalLab">
+    <aside class="nav" id="app-nav" aria-label="MonalLab">
       <a class="brand" href="#/home" aria-label="MonalLab home">
         <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
         <span>MonalLab</span>
@@ -80,6 +85,11 @@
           <span>Videos</span>
         </a>
       </nav>
+
+      <!-- Collapse to an icon rail (#82). The visible text is the accessible
+           name; app.js swaps it between "Collapse" and "Expand menu". -->
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
+              aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
     </aside>
 
     <div class="main">
@@ -306,13 +316,18 @@
           <div id="pages" class="pages" tabindex="0"></div>
         </main>
 
-        <aside class="panel" aria-label="This paper">
+        <aside class="panel" id="reader-panel" aria-label="This paper">
+          <div class="panel-head">
           <div class="tabs" role="tablist" aria-label="Paper panel">
             <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true">Highlights <span id="hl-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-outline" aria-controls="tabpanel-outline" aria-selected="false" tabindex="-1">Outline <span id="outline-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-figs" aria-controls="tabpanel-figs" aria-selected="false" tabindex="-1">Figures <span id="figs-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-cites" aria-controls="tabpanel-cites" aria-selected="false" tabindex="-1">Citations</button>
             <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1">Info</button>
+          </div>
+          <!-- Outside the tablist: it is not a tab. -->
+          <button id="panel-hide" class="panel-hide" type="button" aria-controls="reader-panel"
+                  aria-expanded="true" title="Hide this panel to widen the page (P)"><span aria-hidden="true">»</span> Hide</button>
           </div>
           <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel">
             <div id="highlights" class="highlights"></div>
@@ -339,6 +354,9 @@
             <dl id="paper-info" class="info"></dl>
           </div>
         </aside>
+        <!-- Shown in the panel's place while it is hidden (#82), as in Vision. -->
+        <button id="panel-rail" class="rail" type="button" aria-controls="reader-panel"
+                aria-expanded="false" title="Show the paper panel (P)"><b aria-hidden="true">«</b><span>Paper panel</span></button>
       </section>
     </div>
   </div>

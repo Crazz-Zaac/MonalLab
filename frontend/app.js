@@ -3856,6 +3856,55 @@ function setTheme(theme) {
   try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
 }
 
+// ---- Collapsible navigation and reader panel (#82) ---------------------------
+// The state lives on <html> (data-nav="rail", data-panel="closed") so the CSS
+// can lay out from it, and in localStorage so it survives a reload; the inline
+// script in index.html applies it before the first paint.
+const NAV_KEY = "monal-nav";
+const PANEL_KEY = "monal-panel";
+
+const navCollapsed = () => document.documentElement.getAttribute("data-nav") === "rail";
+const panelCollapsed = () => document.documentElement.getAttribute("data-panel") === "closed";
+
+// Keep each toggle's state and accessible name in step with the layout. The
+// visible text is the name (WCAG 2.5.3); in the icon rail it is the glyph,
+// with the words kept for assistive tech.
+function syncLayoutControls() {
+  const nav = navCollapsed();
+  const panel = panelCollapsed();
+  const nt = $("#nav-toggle");
+  nt.setAttribute("aria-expanded", String(!nav));
+  nt.querySelector(".nt-glyph").textContent = nav ? "»" : "«";
+  nt.querySelector(".nt-label").textContent = nav ? "Expand menu" : "Collapse";
+  nt.title = nav ? "Expand the menu (L)" : "Collapse the menu to icons (L)";
+  $("#panel-hide").setAttribute("aria-expanded", String(!panel));
+  $("#panel-rail").setAttribute("aria-expanded", String(!panel));
+}
+
+function setLayout(attr, key, collapsed, value) {
+  const root = document.documentElement;
+  if (collapsed) root.setAttribute(attr, value);
+  else root.removeAttribute(attr);
+  try { localStorage.setItem(key, collapsed ? value : "open"); } catch (e) { /* storage blocked */ }
+  syncLayoutControls();
+  refitReader(); // the page column changed width
+}
+
+function toggleNav() {
+  setLayout("data-nav", NAV_KEY, !navCollapsed(), "rail");
+}
+
+function togglePanel() {
+  const closing = !panelCollapsed();
+  const active = document.activeElement;
+  const focusInPanel = !!(active && active.closest && active.closest("#reader-panel"));
+  setLayout("data-panel", PANEL_KEY, closing, "closed");
+  // Don't leave focus on a control that just disappeared: hand it to the
+  // control that brings the panel back, and back again.
+  if (closing && focusInPanel) $("#panel-rail").focus();
+  else if (!closing && active === $("#panel-rail")) $("#panel-hide").focus();
+}
+
 function cycleTheme() {
   setTheme(THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length]);
 }
@@ -3887,6 +3936,14 @@ $("#cite-card").addEventListener("mouseleave", scheduleHideCiteCard);
 $("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
 
 document.addEventListener("selectionchange", onSelectionChange);
+$("#nav-toggle").addEventListener("click", toggleNav);
+$("#panel-hide").addEventListener("click", togglePanel);
+$("#panel-rail").addEventListener("click", togglePanel);
+// In the icon rail a link shows only its icon: give each a tooltip with its name.
+document.querySelectorAll(".navlink").forEach((a) => {
+  if (!a.title) a.title = (a.querySelector("span") || a).textContent.trim();
+});
+syncLayoutControls();
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
 $("#eq-mode").addEventListener("click", startEquationCapture);
@@ -4053,6 +4110,14 @@ document.addEventListener("keydown", (e) => {
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
   // "/" jumps to search from anywhere, like most research tools.
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { $("#gq").focus(); e.preventDefault(); return; }
+  // "l" collapses the menu (any view), "p" the reader's panel (#82); the same
+  // letters Vision uses for its list.
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "l" || e.key === "L") { toggleNav(); e.preventDefault(); return; }
+    if ((e.key === "p" || e.key === "P") && currentView === "reader") {
+      togglePanel(); e.preventDefault(); return;
+    }
+  }
   if (currentView !== "reader" || !state.pdfDoc) return;
   // "n" opens the note editor for the focused highlight, else the first one.
   if (e.key === "n" || e.key === "N") {
@@ -4094,7 +4159,10 @@ $("#pages").addEventListener("scroll", scheduleCurrentPageUpdate, { passive: tru
 window.addEventListener("scroll", scheduleCurrentPageUpdate, { passive: true });
 
 let resizeTimer = null;
-window.addEventListener("resize", () => {
+// Re-apply the active fit when the page column changes width: a window resize,
+// or a collapsed/expanded panel (#82). Goes through applyScale, which keeps the
+// reading position anchored (the zoom -> page 1 bug, #53, came from not doing so).
+function refitReader() {
   if (!state.fitMode || !state.pages.length) return;
   // Hidden reader: #pages is 0 px wide, so a fit now would shrink to the
   // minimum zoom. Refit when the reader is shown again instead.
@@ -4104,7 +4172,8 @@ window.addEventListener("resize", () => {
     if (state.fitMode === "page") fitToPage();
     else fitToWidth();
   }, 150);
-});
+}
+window.addEventListener("resize", refitReader);
 
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
 loadTagVocab(); // tag suggestions; failure is non-fatal

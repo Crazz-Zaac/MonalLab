@@ -309,7 +309,9 @@ test("a click rather than a drag cancels, and leaves no highlight", async () => 
   await drag(h, 2, { x: 0.5, y: 0.5 }, { x: 0.505, y: 0.5 });
 
   assert.equal(h.calls.fetches.filter((f) => f.method === "POST").length, 0);
-  assert.equal(h.$('.page[data-page="2"] .area-capture'), null, "the overlay is removed");
+  // assert.ok on a boolean: a failing assert.equal on an element formats the
+  // whole page tree (see minidom.mjs) and can exhaust memory.
+  assert.ok(!h.$('.page[data-page="2"] .area-capture'), "the overlay is removed");
 });
 
 test("Escape cancels the capture", async () => {
@@ -324,7 +326,7 @@ test("Escape cancels the capture", async () => {
   }
   await h.settle(5);
 
-  assert.equal(h.$('.page[data-page="2"] .area-capture'), null);
+  assert.ok(!h.$('.page[data-page="2"] .area-capture'), "the overlay is removed");
   assert.equal(h.calls.fetches.filter((f) => f.method === "POST").length, 0);
 });
 

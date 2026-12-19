@@ -13,6 +13,11 @@
 
 let RECT_COUNTER = 0;
 
+// A failing assert prints the values it compared. Left to the default, Node
+// walks an element's parentNode / ownerDocument / childNodes and formats the
+// whole page tree, which ran this machine out of memory. Print a tag instead.
+const INSPECT = Symbol.for("nodejs.util.inspect.custom");
+
 class TextNode {
   constructor(text) {
     this.nodeType = 3;
@@ -21,9 +26,16 @@ class TextNode {
   }
   get textContent() { return this.data; }
   set textContent(v) { this.data = String(v); }
+  [INSPECT]() { return `#text(${JSON.stringify(this.data.slice(0, 40))})`; }
 }
 
 export class Element {
+  [INSPECT]() {
+    const id = this.getAttribute("id");
+    const cls = this.getAttribute("class");
+    return `<${this.tagName.toLowerCase()}${id ? "#" + id : ""}${cls ? "." + cls.split(/\s+/).join(".") : ""}>`;
+  }
+
   constructor(tag, ownerDocument) {
     this.nodeType = 1;
     this.tagName = String(tag).toUpperCase();

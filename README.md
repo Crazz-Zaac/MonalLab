@@ -165,6 +165,12 @@ Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
 a matching highlight. PDF.js is **vendored locally** (not a CDN), so rendering
 works fully offline.
 
+To give the page more width, collapse the left menu to an icon rail (`L`, or
+**« Collapse** at its foot) and hide the paper panel on the right (`P`, or
+**» Hide** in its tab strip). Each comes back from its rail, and both choices are
+remembered across reloads. In fit-to-width or fit-page mode, the page re-fits to
+the new width.
+
 ## Vision tool (optional)
 
 The same server also hosts **MonalLab Vision** at
