@@ -141,6 +141,13 @@ monal search "long-range dependencies" --keyword
 
 # See exactly what's in the index (counts + per-highlight, needs no Ollama)
 monal inspect db           # add --full to stop truncating snippets
+
+# Remove things (moved to .monal/trash/, never unlinked)
+monal rm kipf2017 --pdf-only   # just the PDF: the paper and its highlights stay
+monal rm kipf2017              # the whole paper: PDF, sidecar and highlights
+monal trash list               # what's in the trash
+monal trash restore <entry>    # put it back (refuses to overwrite anything)
+monal trash empty --yes        # delete for good: the only irreversible step
 ```
 
 ## Reading UI (Phase 1, optional)
@@ -159,6 +166,12 @@ sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
 `monal search`) and the UI operate on identical files. See
 [docs/stack.md](docs/stack.md) for why this is a FastAPI web app rather than a
 Rust/Tauri rewrite.
+
+To remove a paper, use **Delete PDF** or **Delete** on its row in Papers, or in
+the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: the
+paper still opens and shows them. *Delete* takes the sidecar too, so its
+highlights and notes go and leave search. Both show exactly what will move
+first, put the files in `.monal/trash/`, and offer **Undo** in the status bar.
 
 Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
 (`←` / `→`, or type a page number), and sidebar search that jumps to the page of

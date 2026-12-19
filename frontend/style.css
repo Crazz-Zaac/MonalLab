@@ -793,3 +793,10 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .rail:hover { background: var(--panel-2); color: var(--accent-text); }
 .rail b { font-size: 15px; line-height: 1; }
 .rail span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; letter-spacing: .05em; white-space: nowrap; }
+
+/* --- Deleting a PDF or a paper (#81) --- */
+.remove-acts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.remove-act { font-size: 11px; padding: 2px 8px; }
+.remove-act.danger { color: #f0a0a0; border-color: #553; }
+.remove-cell { text-align: right; white-space: nowrap; }
+.status-undo { font-size: 12px; padding: 1px 8px; margin-left: 4px; }

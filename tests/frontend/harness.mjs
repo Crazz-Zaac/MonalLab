@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { createDocument, makeEvent } from "./minidom.mjs";
+import { createDocument, makeEvent, Element } from "./minidom.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -136,6 +136,8 @@ export function load({ pdf = fakePdf() } = {}) {
       }
     },
     ResizeObserver: class { observe() {} disconnect() {} },
+    // For `v instanceof Node` (renderPaperInfo); minidom's elements are the nodes.
+    Node: Element,
     fetch: (url, opts = {}) => {
       calls.fetches.push({
         url,

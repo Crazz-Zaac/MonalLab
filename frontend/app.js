@@ -758,7 +758,7 @@ function renderPapers() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
-    td.colSpan = 7;
+    td.colSpan = 8;
     tr.append(td);
     body.append(tr);
     return;
@@ -787,7 +787,7 @@ function renderPapers() {
     st.append(statusSelect(p, () => renderPapers()));
     tr.append(t, st, el("td", "num", p.year ? String(p.year) : "—"), el("td", null, p.venue || "—"), hl,
       el("td", p.has_pdf ? "ok" : "warn", p.has_pdf ? "On disk" : "Missing"),
-      el("td", "muted nowrap", timeAgo(opened(p))));
+      el("td", "muted nowrap", timeAgo(opened(p))), removeCell(p));
     body.append(tr);
   }
 }
@@ -1104,6 +1104,114 @@ function renderPaperInfo() {
   const c = state.cites;
   row("References", c && c.byKey.size ? `${c.byKey.size} parsed (${c.style === "numeric" ? "numbered" : "author–year"})` : "None parsed");
   row("Paper ID", p.paper_id);
+  row("Remove", removeButtons(p));
+}
+
+// ---- Deleting a PDF or a paper, into the trash (#81) --------------------------
+// Two separate actions: the sidecar (highlights, notes) is the asset and the
+// PDF is replaceable. Both confirm first with the exact files and what is
+// lost, move files to .monal/trash rather than unlinking them, and offer Undo.
+
+const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB`
+  : `${(n / 1048576).toFixed(1)} MB`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function removeButtons(p) {
+  const wrap = el("span", "remove-acts");
+  const title = p.title || p.paper_id;
+  if (p.has_pdf) {
+    const b = el("button", "remove-act", "Delete PDF");
+    b.type = "button";
+    // The visible text leads the name (WCAG 2.5.3); the title says which paper.
+    b.setAttribute("aria-label", `Delete PDF of ${title}`);
+    b.title = "Move this paper's PDF to the trash; its highlights stay";
+    b.addEventListener("click", (e) => { e.stopPropagation(); deleteFromLibrary(p.paper_id, true); });
+    wrap.append(b);
+  }
+  const d = el("button", "remove-act danger", "Delete");
+  d.type = "button";
+  d.setAttribute("aria-label", `Delete ${title}`);
+  d.title = "Move this paper, its PDF and its highlights to the trash";
+  d.addEventListener("click", (e) => { e.stopPropagation(); deleteFromLibrary(p.paper_id, false); });
+  wrap.append(d);
+  return wrap;
+}
+
+function removeCell(p) {
+  const td = el("td", "remove-cell");
+  td.append(removeButtons(p));
+  return td;
+}
+
+// The confirmation, built from the server's plan of what would move.
+function deleteMessage(plan, pdfOnly) {
+  const files = plan.files.map((f) => `  ${f.path.split("/").pop()}  (${fmtSize(f.bytes)})`).join("\n");
+  const head = pdfOnly ? `Move the PDF of “${plan.title}” to the trash?` : `Move “${plan.title}” to the trash?`;
+  let fate;
+  if (pdfOnly) fate = `The paper and its ${plural(plan.n_highlights, "highlight")} stay.`;
+  else if (plan.highlights_lost) {
+    fate = `Its ${plural(plan.highlights_lost, "highlight")} and their notes go with it, and leave search.`;
+  } else fate = "It has no highlights.";
+  const priv = plan.tier === "private" ? "\nThis is a private paper." : "";
+  return `${head}\n\n${files}\n\n${fate}${priv}\n\n`
+    + "You can undo this straight after, or later with `monal trash restore`.";
+}
+
+async function deleteFromLibrary(paperId, pdfOnly) {
+  const id = encodeURIComponent(paperId);
+  let plan;
+  try {
+    plan = await api(`/api/papers/${id}/delete-plan?pdf_only=${pdfOnly}`);
+  } catch (e) {
+    setStatus(featureError(e, "Deleting"), "error");
+    return;
+  }
+  if (!plan.files.length) { setStatus("This paper has no PDF on disk."); return; }
+  if (!confirm(deleteMessage(plan, pdfOnly))) return;
+  let out;
+  try {
+    out = await api(pdfOnly ? `/api/papers/${id}/pdf` : `/api/papers/${id}`, { method: "DELETE" });
+  } catch (e) {
+    setStatus("delete failed: " + e.message, "error");
+    return;
+  }
+  await afterRemoval(paperId, pdfOnly);
+  showUndo(pdfOnly ? `PDF of “${plan.title}” moved to the trash.` : `“${plan.title}” moved to the trash.`,
+    out.entry, paperId);
+}
+
+// Bring every view in line without a reload.
+async function afterRemoval(paperId, pdfOnly) {
+  const open = state.paperId === paperId;
+  if (open && !pdfOnly) {
+    // The paper is gone: leave the reader rather than show a dead page.
+    teardownPdf();
+    state.paperId = null;
+    state.paper = null;
+    if (currentView === "reader") location.hash = "#/papers";
+  }
+  try { await refreshLibrary(); } catch (e) { setStatus(e.message, "error"); }
+  if (open && pdfOnly) await openPaper(paperId); // shows "no PDF on disk", with the highlights
+}
+
+function showUndo(msg, entry, paperId) {
+  setStatus(msg);
+  const b = el("button", "status-undo", "Undo");
+  b.type = "button";
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const r = await api(`/api/trash/${encodeURIComponent(entry)}/restore`, { method: "POST" });
+      await refreshLibrary();
+      if (state.paperId === paperId) await openPaper(paperId); // the PDF is back
+      setStatus(r.kind === "paper" && r.n_highlights
+        ? "Restored. Reindex to make its highlights searchable again." : "Restored.");
+    } catch (e) {
+      b.disabled = false;
+      setStatus("undo failed: " + e.message, "error");
+    }
+  });
+  $("#status").append(" ", b);
 }
 
 const PANEL_TABS = [
