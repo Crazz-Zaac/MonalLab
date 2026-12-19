@@ -78,6 +78,11 @@ are only ever fetched by `monal math download`, never implicitly. They live in
 `~/.cache/monallab/latexocr/` (override with `MONAL_MATH_MODEL_DIR`) and are
 shared by all your projects. Results are cached per (paper, page, region).
 
+To measure all of this on real papers (detection against each paper's LaTeX
+source, matching by text, and with `--ocr` the recognition quality and time):
+`python scripts/eval_equations.py` (needs `node`; it downloads 15 arXiv papers
+once into `~/.cache/monallab/eval-equations/`).
+
 Recognition is good on typical formulas and weak on long words set in maths
 (`lrate = d_model^{-0.5} …`), so every result is labelled **from source** or
 **recognised**, and you can correct it before saving. Without the extra,
