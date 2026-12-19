@@ -1,0 +1,326 @@
+From be7a584e4f16e568e014c28be87dfb56d92959ad Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 12:45:29 +0100
+Subject: [PATCH] fix(reader): equation mode toggles off, survives zoom/scroll,
+ ends with the paper (#64)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- A second press of the ∑ Equation button (or "e") now turns the mode off
+  instead of doing nothing.
+- Zooming or scrolling freed the page DOM and its capture overlays, leaving
+  the button pressed with nothing to click; pages now get their overlay back
+  as they (re)render.
+- Opening another paper or leaving the Reader cancels the mode.
+- Detected-equation outlines load per page, so the mode is live at once.
+- Regression tests for the toggle and the re-render.
+---
+ frontend/app.js                            | 188 ++++++++++++---------
+ tests/frontend/equation-latex.dom.test.mjs |  42 +++++
+ 2 files changed, 152 insertions(+), 78 deletions(-)
+
+diff --git a/frontend/app.js b/frontend/app.js
+index b88bcc4..f31a67d 100644
+--- a/frontend/app.js
++++ b/frontend/app.js
+@@ -201,6 +201,7 @@ function showView(view) {
+   if (view !== "reader") {
+     $("#floating").hidden = true;
+     hideCiteCard();
++    if (activeCapture) activeCapture.cancel();
+   } else if (readerNeedsRefit && state.pages.length) {
+     // The window was resized while the reader was hidden (0 px wide), so the
+     // fit was skipped then; redo it now that the pages have a real width.
+@@ -1403,6 +1404,8 @@ async function renderPage(p) {
+     }
+     if (p.citeLayer === citeLayer) drawPageCitations(p);
+     p.rendered = true;
++    // An equation/figure capture in progress covers pages as they (re)render.
++    if (activeCapture) activeCapture.addPage(p);
+   } catch (e) {
+     // A render failure on the raw file is the real broken-xref signal (metadata
+     // reads fine, content doesn't) — repair the whole document and reload once.
+@@ -2797,76 +2800,95 @@ function captureArea(pageNo) {
+   return captureRegion([pageNo]).then((r) => (r ? r.rect : null));
+ }
+ 
++// The capture in progress, if any: { cancel(), addPage(p) }. Only one runs at
++// a time; starting another, opening another paper or leaving the reader
++// cancels it.
++let activeCapture = null;
++
+ // Rubber-band one rectangle over any of `pageNos` (those rendered), and
+ // resolve { page, rect } in fractional page coordinates, or null if cancelled
+-// (Escape, or a click rather than a drag). `suggestions` maps a page number to
+-// regions offered as one-click targets ({ rect, ... }); picking one resolves
++// (Escape, a click rather than a drag, the toolbar button again, or
++// activeCapture.cancel()). With `anyPage`, pages that render later (scrolled
++// to, or redrawn after a zoom) get an overlay too, so the mode survives
++// scrolling and zooming. `suggestions(pageNo)` returns (a promise of) regions
++// offered as one-click targets ({ rect, ... }); picking one resolves
+ // { page, rect, picked }. Resolves once; every overlay is always removed.
+-function captureRegion(pageNos, { suggestions = null } = {}) {
++function captureRegion(pageNos, { suggestions = null, anyPage = false } = {}) {
++  if (activeCapture) activeCapture.cancel();
+   return new Promise((resolve) => {
+-    Promise.all(pageNos.map((n) => waitForRenderedPage(n))).then((found) => {
+-      const pages = found.filter(Boolean);
+-      if (!pages.length) { resolve(null); return; }
+-      const overlays = [];
+-      let box = null;
+-      let start = null;
+-      let active = null; // the page the drag started on
+-      let done = false;
+-
+-      const finish = (result) => {
+-        if (done) return;
+-        done = true;
+-        window.removeEventListener("pointermove", onMove);
+-        window.removeEventListener("pointerup", onUp);
+-        window.removeEventListener("keydown", onKey, true);
+-        for (const o of overlays) o.remove();
+-        resolve(result);
+-      };
+-      const frac = (p, ev) => {
+-        const b = p.div.getBoundingClientRect();
+-        return {
+-          x: Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)),
+-          y: Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height)),
+-        };
+-      };
+-      const onDown = (p, overlay) => (ev) => {
+-        if (ev.button !== 0) return;
+-        ev.preventDefault();
+-        const pick = ev.target && ev.target.closest ? ev.target.closest(".eq-suggest") : null;
+-        if (pick && pick.region) {
+-          finish({ page: p.num, rect: pick.region.rect, picked: pick.region });
+-          return;
+-        }
+-        active = p;
+-        start = frac(p, ev);
+-        box = el("div", "area-box");
+-        overlay.append(box);
+-        window.addEventListener("pointermove", onMove);
+-        window.addEventListener("pointerup", onUp);
+-      };
+-      const onMove = (ev) => {
+-        if (!start) return;
+-        const r = rectBetween(start, frac(active, ev));
+-        box.style.left = (r.x * 100) + "%";
+-        box.style.top = (r.y * 100) + "%";
+-        box.style.width = (r.w * 100) + "%";
+-        box.style.height = (r.h * 100) + "%";
+-      };
+-      const onUp = (ev) => {
+-        if (!start) { finish(null); return; }
+-        const r = rectBetween(start, frac(active, ev));
+-        // A click rather than a drag is a cancel, not a zero-sized region.
+-        finish(r.w < 0.02 || r.h < 0.01 ? null : { page: active.num, rect: r });
+-      };
+-      const onKey = (ev) => {
+-        if (ev.key !== "Escape") return;
+-        ev.preventDefault();
+-        ev.stopPropagation();
+-        finish(null);
++    const overlays = new Map(); // page number -> overlay
++    let box = null;
++    let start = null;
++    let active = null; // the page the drag started on
++    let done = false;
++
++    const finish = (result) => {
++      if (done) return;
++      done = true;
++      window.removeEventListener("pointermove", onMove);
++      window.removeEventListener("pointerup", onUp);
++      window.removeEventListener("keydown", onKey, true);
++      for (const o of overlays.values()) o.remove();
++      overlays.clear();
++      if (activeCapture === handle) activeCapture = null;
++      resolve(result);
++    };
++    const frac = (p, ev) => {
++      const b = p.div.getBoundingClientRect();
++      return {
++        x: Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)),
++        y: Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height)),
+       };
+-      for (const p of pages) {
+-        const overlay = el("div", "area-capture");
+-        for (const region of (suggestions && suggestions.get(p.num)) || []) {
++    };
++    const onDown = (p, overlay) => (ev) => {
++      if (ev.button !== 0) return;
++      ev.preventDefault();
++      const pick = ev.target && ev.target.closest ? ev.target.closest(".eq-suggest") : null;
++      if (pick && pick.region) {
++        finish({ page: p.num, rect: pick.region.rect, picked: pick.region });
++        return;
++      }
++      active = p;
++      start = frac(p, ev);
++      box = el("div", "area-box");
++      overlay.append(box);
++      window.addEventListener("pointermove", onMove);
++      window.addEventListener("pointerup", onUp);
++    };
++    const onMove = (ev) => {
++      if (!start) return;
++      const r = rectBetween(start, frac(active, ev));
++      box.style.left = (r.x * 100) + "%";
++      box.style.top = (r.y * 100) + "%";
++      box.style.width = (r.w * 100) + "%";
++      box.style.height = (r.h * 100) + "%";
++    };
++    const onUp = (ev) => {
++      if (!start) { finish(null); return; }
++      const r = rectBetween(start, frac(active, ev));
++      // A click rather than a drag is a cancel, not a zero-sized region.
++      finish(r.w < 0.02 || r.h < 0.01 ? null : { page: active.num, rect: r });
++    };
++    const onKey = (ev) => {
++      if (ev.key !== "Escape") return;
++      ev.preventDefault();
++      ev.stopPropagation();
++      finish(null);
++    };
++    // Put an overlay on a rendered page (again, if a re-render wiped it).
++    const addPage = (p) => {
++      if (done || !p || !p.rendered || !p.hlLayer) return;
++      if (!anyPage && !pageNos.includes(p.num)) return;
++      const old = overlays.get(p.num);
++      if (old && old.parentNode === p.div) return;
++      const overlay = el("div", "area-capture");
++      overlay.addEventListener("pointerdown", onDown(p, overlay));
++      p.div.appendChild(overlay);
++      overlays.set(p.num, overlay);
++      if (!suggestions) return;
++      Promise.resolve(suggestions(p.num)).then((regions) => {
++        if (done || overlays.get(p.num) !== overlay) return;
++        for (const region of regions || []) {
+           const s = el("button", "eq-suggest");
+           s.type = "button";
+           s.region = region;
+@@ -2878,11 +2900,14 @@ function captureRegion(pageNos, { suggestions = null } = {}) {
+           s.style.height = (region.rect.h * 100) + "%";
+           overlay.append(s);
+         }
+-        overlay.addEventListener("pointerdown", onDown(p, overlay));
+-        p.div.appendChild(overlay);
+-        overlays.push(overlay);
+-      }
+-      window.addEventListener("keydown", onKey, true);
++      }, () => {});
++    };
++    const handle = { cancel: () => finish(null), addPage };
++    activeCapture = handle;
++    window.addEventListener("keydown", onKey, true);
++    Promise.all(pageNos.map((n) => waitForRenderedPage(n))).then((found) => {
++      found.forEach(addPage);
++      if (!anyPage && !overlays.size) finish(null);
+     });
+   });
+ }
+@@ -2927,6 +2952,7 @@ const LATEX_SOURCE_LABEL = {
+ };
+ 
+ function resetEquations() {
++  if (activeCapture) activeCapture.cancel(); // its overlays belong to the outgoing PDF
+   eqView.items.clear();
+   closeEquationDialog();
+ }
+@@ -3271,23 +3297,29 @@ async function saveEquation(d, latex) {
+ // The toolbar's equation mode: detected equations on the visible pages are
+ // outlined and can be picked with one click; or drag a box around any region.
+ async function startEquationCapture() {
+-  if (!state.pdfDoc || eqView.capturing) return;
+-  const button = $("#eq-mode");
++  // The toolbar button (and "e") toggle: pressing it again turns the mode off.
++  if (eqView.capturing) {
++    if (activeCapture) activeCapture.cancel();
++    return;
++  }
++  if (!state.pdfDoc) return;
+   const pages = state.pages.filter((p) => p.rendered && p.hlLayer).map((p) => p.num);
+   if (!pages.length) return;
++  const button = $("#eq-mode");
+   eqView.capturing = true;
+   button.setAttribute("aria-pressed", "true");
+-  setStatus("click a detected equation, or drag a box around one (Esc to cancel)");
++  setStatus("click a detected equation, or drag a box around one (Esc or ∑ again to cancel)");
++  let got = null;
+   try {
+-    const suggestions = new Map();
+-    await Promise.all(pages.map(async (n) => suggestions.set(n, await detectedEquations(n))));
+-    const got = await captureRegion(pages, { suggestions });
+-    setStatus("");
+-    if (got) await convertRegion(got.page, got.rect, { picked: got.picked });
++    // Suggestions load per page as it appears, so the mode is live at once.
++    got = await captureRegion(pages, { suggestions: detectedEquations, anyPage: true });
+   } finally {
+     eqView.capturing = false;
+     button.setAttribute("aria-pressed", "false");
++    setStatus("");
+   }
++  // Off before converting, so the button is free while OCR runs.
++  if (got) await convertRegion(got.page, got.rect, { picked: got.picked });
+ }
+ 
+ // From the selection popup: the selected text's lines, as one region.
+diff --git a/tests/frontend/equation-latex.dom.test.mjs b/tests/frontend/equation-latex.dom.test.mjs
+index 68e129e..2015242 100644
+--- a/tests/frontend/equation-latex.dom.test.mjs
++++ b/tests/frontend/equation-latex.dom.test.mjs
+@@ -309,6 +309,48 @@ test("Escape closes the dialog; a click without a drag cancels equation mode", a
+   assert.equal(dialog(h).hidden, true);
+ });
+ 
++test("the equation button toggles: a second press (or \"e\") turns the mode off", async () => {
++  const { h } = await reader();
++  const pressed = () => h.$("#eq-mode").getAttribute("aria-pressed");
++
++  h.$("#eq-mode").click();
++  await h.settle(10);
++  assert.equal(pressed(), "true");
++  assert.ok(h.$$(".area-capture").length > 0);
++
++  h.$("#eq-mode").click();
++  await h.settle(10);
++  assert.equal(pressed(), "false", "a second press turns it off");
++  assert.equal(h.$$(".area-capture").length, 0, "and removes every overlay");
++  assert.equal(h.calls.fetches.length, 0, "nothing was asked for");
++
++  h.$("#eq-mode").click();
++  await h.settle(10);
++  assert.equal(pressed(), "true", "and it can be turned on again");
++});
++
++test("equation mode survives a page re-render (zoom, scroll) and ends with the paper", async () => {
++  const { h } = await reader();
++  h.$("#eq-mode").click();
++  await h.settle(10);
++
++  // A zoom or a scroll frees the page DOM and draws it again.
++  const p1 = h.lex("state").pages[0];
++  p1.div.innerHTML = "";
++  p1.div.appendChild(p1.hlLayer);
++  h.lex("activeCapture").addPage(p1);
++  await h.settle(10);
++  assert.ok(h.$('.page[data-page="1"] .area-capture'), "the redrawn page is covered again");
++  assert.equal(h.$("#eq-mode").getAttribute("aria-pressed"), "true");
++
++  // Opening another paper cancels it instead of leaving it pressed.
++  h.lex("resetEquations")();
++  await h.settle(10);
++  assert.equal(h.$("#eq-mode").getAttribute("aria-pressed"), "false");
++  assert.equal(h.$$(".area-capture").length, 0);
++  assert.equal(h.lex("activeCapture"), null);
++});
++
+ // --- highlight cards ---------------------------------------------------------
+ 
+ test("a highlight with LaTeX shows it rendered, labelled, and copyable", async () => {
+-- 
+2.43.0
+

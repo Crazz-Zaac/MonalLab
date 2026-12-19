@@ -309,6 +309,48 @@ test("Escape closes the dialog; a click without a drag cancels equation mode", a
   assert.equal(dialog(h).hidden, true);
 });
 
+test("the equation button toggles: a second press (or \"e\") turns the mode off", async () => {
+  const { h } = await reader();
+  const pressed = () => h.$("#eq-mode").getAttribute("aria-pressed");
+
+  h.$("#eq-mode").click();
+  await h.settle(10);
+  assert.equal(pressed(), "true");
+  assert.ok(h.$$(".area-capture").length > 0);
+
+  h.$("#eq-mode").click();
+  await h.settle(10);
+  assert.equal(pressed(), "false", "a second press turns it off");
+  assert.equal(h.$$(".area-capture").length, 0, "and removes every overlay");
+  assert.equal(h.calls.fetches.length, 0, "nothing was asked for");
+
+  h.$("#eq-mode").click();
+  await h.settle(10);
+  assert.equal(pressed(), "true", "and it can be turned on again");
+});
+
+test("equation mode survives a page re-render (zoom, scroll) and ends with the paper", async () => {
+  const { h } = await reader();
+  h.$("#eq-mode").click();
+  await h.settle(10);
+
+  // A zoom or a scroll frees the page DOM and draws it again.
+  const p1 = h.lex("state").pages[0];
+  p1.div.innerHTML = "";
+  p1.div.appendChild(p1.hlLayer);
+  h.lex("activeCapture").addPage(p1);
+  await h.settle(10);
+  assert.ok(h.$('.page[data-page="1"] .area-capture'), "the redrawn page is covered again");
+  assert.equal(h.$("#eq-mode").getAttribute("aria-pressed"), "true");
+
+  // Opening another paper cancels it instead of leaving it pressed.
+  h.lex("resetEquations")();
+  await h.settle(10);
+  assert.equal(h.$("#eq-mode").getAttribute("aria-pressed"), "false");
+  assert.equal(h.$$(".area-capture").length, 0);
+  assert.equal(h.lex("activeCapture"), null);
+});
+
 // --- highlight cards ---------------------------------------------------------
 
 test("a highlight with LaTeX shows it rendered, labelled, and copyable", async () => {
