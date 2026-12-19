@@ -470,3 +470,24 @@ def test_running_headers_and_page_numbers_are_dropped_but_references_kept():
     assert "\n45\n" not in text
     assert "Dwivedi, Joshi, Luu" not in text
     assert "Pointer networks." in text
+
+
+def test_bibliography_cache_is_redone_when_the_parser_changes(tmp_path, monkeypatch):
+    """A parse cached by an older parser must not outlive a parser fix."""
+    proj = _project(tmp_path)
+    pdf = tmp_path / "p.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    calls = []
+
+    def fake_parse(path):
+        calls.append(path)
+        return {"style": "numeric", "entries": [{"key": "1", "raw": "x"}]}
+
+    monkeypatch.setattr(citations, "parse_pdf", fake_parse)
+    citations.bibliography(proj, "p", pdf)
+    citations.bibliography(proj, "p", pdf)
+    assert len(calls) == 1  # cached
+
+    monkeypatch.setattr(citations, "BIB_PARSER_VERSION", citations.BIB_PARSER_VERSION + 1)
+    citations.bibliography(proj, "p", pdf)
+    assert len(calls) == 2  # re-parsed after the version bump

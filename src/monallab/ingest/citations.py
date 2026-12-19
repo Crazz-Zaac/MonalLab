@@ -333,8 +333,15 @@ def _write_cache(path: Path, payload: dict[str, Any]) -> None:
         pass  # cache is an optimisation; never fail the request over it
 
 
+# Bump whenever parsing changes what it returns: cached parses carry this and
+# are re-done when it differs. (Keyed on the PDF's mtime alone, fixes to the
+# parser never reached papers parsed before them.)
+BIB_PARSER_VERSION = 2
+
+
 def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
-    """Parsed bibliography for a paper, cached against the PDF's mtime."""
+    """Parsed bibliography for a paper, cached against the PDF's mtime and the
+    parser version."""
     path = _cache_path(project, "bib", paper_id)
     try:
         stamp = pdf_path.stat().st_mtime_ns
@@ -342,11 +349,11 @@ def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
         return {"style": "none", "entries": []}
 
     cached = _read_cache(path)
-    if cached and cached.get("stamp") == stamp:
+    if cached and cached.get("stamp") == stamp and cached.get("parser") == BIB_PARSER_VERSION:
         return {k: cached[k] for k in ("style", "entries")}
 
     parsed = parse_pdf(pdf_path)
-    _write_cache(path, {"stamp": stamp, **parsed})
+    _write_cache(path, {"stamp": stamp, "parser": BIB_PARSER_VERSION, **parsed})
     return parsed
 
 
