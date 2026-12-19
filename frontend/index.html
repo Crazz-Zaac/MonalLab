@@ -19,10 +19,13 @@
   </script>
   <!-- Inter, vendored (no network needed). -->
   <link rel="stylesheet" href="vendor/inter/inter.css" />
+  <!-- KaTeX (MIT), vendored like PDF.js: equations render offline (#64) -->
+  <link rel="stylesheet" href="vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="style.css" />
   <!-- PDF.js (Apache-2.0), vendored locally so the app works fully offline.
        defer: don't block parsing; runs before the (also deferred) app.js. -->
   <script defer src="vendor/pdfjs/pdf.min.js"></script>
+  <script defer src="vendor/katex/katex.min.js"></script>
 </head>
 <body>
   <div class="app">
@@ -295,6 +298,9 @@
               <button id="zoom-in" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
               <button id="zoom-fit" type="button" title="Fit to width" aria-label="Fit to width">Width</button>
               <button id="zoom-fitpage" type="button" title="Fit whole page in view" aria-label="Fit page">Page</button>
+              <span class="sep"></span>
+              <button id="eq-mode" type="button" aria-pressed="false"
+                      title="Equation as LaTeX: pick a detected equation or drag a box (E)">∑ Equation</button>
             </div>
           </div>
           <div id="pages" class="pages" tabindex="0"></div>
@@ -342,6 +348,8 @@
     <button id="make-highlight" type="button" title="Highlight in the selected color">+ Highlight</button>
     <button id="make-highlight-note" type="button"
             title="Highlight and write a note (the note editor opens focused)">+ Note</button>
+    <button id="make-latex" type="button" hidden
+            title="This selection contains maths: get it as LaTeX">∑ LaTeX</button>
     <span id="swatches" class="swatches" role="group" aria-label="Highlight color">
       <button type="button" class="swatch" data-color="yellow" title="Yellow" aria-label="Yellow"></button>
       <button type="button" class="swatch" data-color="green" title="Green" aria-label="Green"></button>
@@ -355,6 +363,10 @@
   <div id="cite-card" class="cite-card" hidden role="dialog"
        aria-label="Cited reference"></div>
 
+  <!-- Equation as LaTeX (#64): filled by app.js -->
+  <div id="eq-dialog" class="eq-dialog" role="dialog" aria-modal="false" hidden></div>
+
+  <script defer src="mathdetect.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

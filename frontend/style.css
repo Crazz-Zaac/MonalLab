@@ -688,3 +688,57 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
   position: absolute; border: 1px dashed var(--accent);
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
+
+/* --- Equations as LaTeX (#64) --- */
+#eq-mode[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent-dim); font-weight: 600; }
+/* Detected equations, outlined while equation mode waits for a pick. */
+.eq-suggest {
+  position: absolute; padding: 0; cursor: pointer; border-radius: 3px;
+  border: 1px dashed var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.eq-suggest:hover, .eq-suggest:focus-visible {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-style: solid;
+}
+.eq-dialog {
+  position: fixed; z-index: 45; left: 50%; bottom: 18px; transform: translateX(-50%);
+  width: min(600px, calc(100vw - 24px)); max-height: min(70vh, 620px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, .45); padding: 12px 14px; font-size: 13px;
+}
+.eq-dialog[hidden] { display: none; }
+.eq-dialog[aria-busy="true"] .eq-detail::after { content: " …"; }
+.eq-head { display: flex; align-items: center; gap: 8px; }
+.eq-title { font-size: 14px; margin: 0; }
+.eq-close { margin-left: auto; padding: 0 8px; font-size: 16px; line-height: 1.4; }
+.eq-detail { margin: 6px 0; color: var(--muted); font-size: 12px; }
+.eq-warn { margin: 6px 0; color: #e0a040; font-size: 12px; }
+/* Where the LaTeX came from: exact source, an unchecked recognition, or typed. */
+.eq-src {
+  font-size: 10px; text-transform: uppercase; letter-spacing: .5px;
+  padding: 1px 6px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted);
+}
+.eq-src:empty { display: none; }
+.eq-src[data-source="arxiv"] { color: #4fae6b; border-color: #4fae6b; }
+.eq-src[data-source="ocr"] { color: #e0a040; border-color: #e0a040; }
+.eq-preview {
+  min-height: 2.4em; overflow-x: auto; overflow-y: hidden; padding: 4px 2px;
+  font-size: 15px;
+}
+.eq-preview .katex-display { margin: .4em 0; }
+.eq-raw { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }
+.eq-input {
+  width: 100%; box-sizing: border-box; resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px;
+}
+.eq-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+.eq-save { background: var(--accent); color: #1a1a1a; font-weight: 700; border: none; }
+.eq-copy, .eq-save { font-size: 12px; }
+.eq-copy:disabled, .eq-save:disabled { opacity: .5; cursor: default; }
+.hl-eq { margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 4px; }
+.hl-eq .eq-preview { font-size: 13px; }
+.hl-eq-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.hl-eq-btn { font-size: 11px; padding: 1px 7px; }

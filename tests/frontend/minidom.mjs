@@ -234,6 +234,11 @@ function initCanvas(canvas) {
   });
   canvas.toBlob = (cb, type) =>
     cb({ type, isBlob: true, canvas, width: canvas.width, height: canvas.height });
+  // A stand-in PNG; the size is recorded the same way toBlob records it.
+  canvas.toDataURL = (type) => {
+    canvas.encoded = { type, width: canvas.width, height: canvas.height };
+    return `data:${type || "image/png"};base64,iVBORw0KGgo=`;
+  };
 }
 
 function asNode(node, doc) {

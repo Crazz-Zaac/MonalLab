@@ -1179,6 +1179,7 @@ function resetToolbar() {
 function teardownPdf() {
   if (state.io) { state.io.disconnect(); state.io = null; }
   clearThumbCache(); // these canvases were rasterised from the outgoing document
+  resetEquations();  // text items and any open dialog belong to the outgoing PDF
   if (state.pdfDoc) { try { state.pdfDoc.destroy(); } catch (e) { /* ignore */ } }
   state.pdfDoc = null;
   state.pages = [];
@@ -2069,6 +2070,7 @@ function onSelectionChange() {
   floating.style.top = Math.max(8, rect.top - 40) + "px";
   floating.style.left = rect.left + "px";
   floating.hidden = false;
+  updateSelectionMaths(selectionPage(sel));
 }
 
 function setHlColor(color) {
@@ -2790,37 +2792,53 @@ async function markFigureRegion(fig) {
 // --- area capture (shared with #64) -------------------------------------------
 
 // Rubber-band one rectangle over a page and return it in fractional page
-// coordinates, or null if cancelled. Resolves once; the overlay is always
-// removed, including on cancel.
+// coordinates, or null if cancelled.
 function captureArea(pageNo) {
+  return captureRegion([pageNo]).then((r) => (r ? r.rect : null));
+}
+
+// Rubber-band one rectangle over any of `pageNos` (those rendered), and
+// resolve { page, rect } in fractional page coordinates, or null if cancelled
+// (Escape, or a click rather than a drag). `suggestions` maps a page number to
+// regions offered as one-click targets ({ rect, ... }); picking one resolves
+// { page, rect, picked }. Resolves once; every overlay is always removed.
+function captureRegion(pageNos, { suggestions = null } = {}) {
   return new Promise((resolve) => {
-    waitForRenderedPage(pageNo).then((p) => {
-      if (!p) { resolve(null); return; }
-      const overlay = el("div", "area-capture");
+    Promise.all(pageNos.map((n) => waitForRenderedPage(n))).then((found) => {
+      const pages = found.filter(Boolean);
+      if (!pages.length) { resolve(null); return; }
+      const overlays = [];
       let box = null;
       let start = null;
+      let active = null; // the page the drag started on
       let done = false;
 
-      const finish = (rect) => {
+      const finish = (result) => {
         if (done) return;
         done = true;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("keydown", onKey, true);
-        overlay.remove();
-        resolve(rect);
+        for (const o of overlays) o.remove();
+        resolve(result);
       };
-      const frac = (ev) => {
+      const frac = (p, ev) => {
         const b = p.div.getBoundingClientRect();
         return {
           x: Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)),
           y: Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height)),
         };
       };
-      const onDown = (ev) => {
+      const onDown = (p, overlay) => (ev) => {
         if (ev.button !== 0) return;
         ev.preventDefault();
-        start = frac(ev);
+        const pick = ev.target && ev.target.closest ? ev.target.closest(".eq-suggest") : null;
+        if (pick && pick.region) {
+          finish({ page: p.num, rect: pick.region.rect, picked: pick.region });
+          return;
+        }
+        active = p;
+        start = frac(p, ev);
         box = el("div", "area-box");
         overlay.append(box);
         window.addEventListener("pointermove", onMove);
@@ -2828,8 +2846,7 @@ function captureArea(pageNo) {
       };
       const onMove = (ev) => {
         if (!start) return;
-        const now = frac(ev);
-        const r = rectBetween(start, now);
+        const r = rectBetween(start, frac(active, ev));
         box.style.left = (r.x * 100) + "%";
         box.style.top = (r.y * 100) + "%";
         box.style.width = (r.w * 100) + "%";
@@ -2837,9 +2854,9 @@ function captureArea(pageNo) {
       };
       const onUp = (ev) => {
         if (!start) { finish(null); return; }
-        const r = rectBetween(start, frac(ev));
-        // A click rather than a drag is a cancel, not a zero-sized figure.
-        finish(r.w < 0.02 || r.h < 0.01 ? null : r);
+        const r = rectBetween(start, frac(active, ev));
+        // A click rather than a drag is a cancel, not a zero-sized region.
+        finish(r.w < 0.02 || r.h < 0.01 ? null : { page: active.num, rect: r });
       };
       const onKey = (ev) => {
         if (ev.key !== "Escape") return;
@@ -2847,9 +2864,25 @@ function captureArea(pageNo) {
         ev.stopPropagation();
         finish(null);
       };
-      overlay.addEventListener("pointerdown", onDown);
+      for (const p of pages) {
+        const overlay = el("div", "area-capture");
+        for (const region of (suggestions && suggestions.get(p.num)) || []) {
+          const s = el("button", "eq-suggest");
+          s.type = "button";
+          s.region = region;
+          s.title = region.number ? `Equation (${region.number})` : "Detected equation";
+          s.setAttribute("aria-label", s.title);
+          s.style.left = (region.rect.x * 100) + "%";
+          s.style.top = (region.rect.y * 100) + "%";
+          s.style.width = (region.rect.w * 100) + "%";
+          s.style.height = (region.rect.h * 100) + "%";
+          overlay.append(s);
+        }
+        overlay.addEventListener("pointerdown", onDown(p, overlay));
+        p.div.appendChild(overlay);
+        overlays.push(overlay);
+      }
       window.addEventListener("keydown", onKey, true);
-      p.div.appendChild(overlay);
     });
   });
 }
@@ -2862,6 +2895,484 @@ function rectBetween(a, b) {
     w: round(Math.abs(a.x - b.x)),
     h: round(Math.abs(a.y - b.y)),
   };
+}
+
+// --- equations as LaTeX (#64) ---------------------------------------------------
+//
+// A region of a page (drawn, picked from the detected equations, or taken from
+// a text selection) becomes LaTeX by the cheapest route that works:
+//   1. the paper's own arXiv source, matched by the printed "(n)" or the text;
+//   2. the optional local OCR, on a crop rendered at the size it reads best;
+//   3. typing it, when neither is available.
+// The result opens in a dialog to check, correct and save; what is saved
+// records which route it came by.
+
+const eqView = {
+  items: new Map(),      // page -> Promise<text items> (see frontend/mathdetect.js)
+  status: null,          // Promise</api/latex/status>, asked once per session
+  macros: new Map(),     // paperId -> Promise<author macros> for KaTeX
+  dialog: null,          // the open dialog's state, if any
+  capturing: false,      // equation mode is waiting for a region
+};
+
+// Glyph size, in pixels per em, at which the OCR model reads best. Measured:
+// below ~16 px and above ~30 px accuracy fell off sharply.
+const OCR_EM_PX = 24;
+const OCR_MAX_PX = 2400; // the widest crop sent, after scaling
+
+const LATEX_SOURCE_LABEL = {
+  arxiv: "from source",
+  ocr: "recognised",
+  manual: "typed",
+};
+
+function resetEquations() {
+  eqView.items.clear();
+  closeEquationDialog();
+}
+
+// Text items for one page, with the embedded font of each. Loading the
+// operator list is what makes PDF.js resolve the page's fonts, so this also
+// works for a page that has not been drawn yet.
+function pageItems(pageNo) {
+  let task = eqView.items.get(pageNo);
+  if (!task) {
+    const doc = state.pdfDoc;
+    task = (async () => {
+      const page = await doc.getPage(pageNo);
+      if (page.getOperatorList) await page.getOperatorList();
+      const tc = await page.getTextContent();
+      const fontOf = (name) => {
+        try {
+          return page.commonObjs && page.commonObjs.has(name)
+            ? (page.commonObjs.get(name) || {}).name || "" : "";
+        } catch (e) { return ""; }
+      };
+      return MathDetect.fromPdfjs(tc, page.getViewport({ scale: 1 }), fontOf);
+    })();
+    eqView.items.set(pageNo, task);
+    task.catch(() => eqView.items.delete(pageNo));
+  }
+  return task;
+}
+
+async function detectedEquations(pageNo) {
+  try {
+    return MathDetect.detect(await pageItems(pageNo));
+  } catch (e) {
+    return [];
+  }
+}
+
+// Does any maths font fall inside one of these rects on `pageNo`?
+async function regionHasMaths(pageNo, rects) {
+  try {
+    const items = await pageItems(pageNo);
+    return rects.some((r) => MathDetect.describe(items, r).maths);
+  } catch (e) {
+    return false;
+  }
+}
+
+function unionRect(rects) {
+  const x0 = Math.min(...rects.map((r) => r.x)), y0 = Math.min(...rects.map((r) => r.y));
+  const x1 = Math.max(...rects.map((r) => r.x + r.w)), y1 = Math.max(...rects.map((r) => r.y + r.h));
+  const round = (v) => Math.round(v * 1e5) / 1e5;
+  return { x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0) };
+}
+
+function latexStatus() {
+  if (!eqView.status) {
+    eqView.status = api("/api/latex/status").catch((e) => ({
+      available: false, detail: featureError(e, "Equation OCR"),
+    }));
+  }
+  return eqView.status;
+}
+
+// Author macros (\R, \dmodel, ...) so source equations render as in the paper.
+// Only asked for once a source equation is on screen; served from the cache
+// the match already filled, so it costs no second download.
+function paperMacros(paperId) {
+  let task = eqView.macros.get(paperId);
+  if (!task) {
+    task = api(`/api/papers/${encodeURIComponent(paperId)}/equations`)
+      .then((r) => (r && r.macros) || {}, () => ({}));
+    eqView.macros.set(paperId, task);
+  }
+  return task;
+}
+
+// Render LaTeX into `target` with KaTeX, or show the source when KaTeX is
+// unavailable. Never throws: bad LaTeX renders as KaTeX's red error text.
+function renderTex(target, latex, macros) {
+  target.textContent = "";
+  const tex = typeof katex !== "undefined" ? katex : null;
+  if (!tex || !latex) {
+    target.textContent = latex || "";
+    target.classList.add("eq-raw");
+    return;
+  }
+  target.classList.remove("eq-raw");
+  try {
+    tex.render(latex, target, {
+      displayMode: true,
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,        // no \href, \includegraphics or raw HTML from a paper
+      maxExpand: 500,
+      macros: { ...(macros || {}) }, // KaTeX writes into this; never share it
+    });
+  } catch (e) {
+    target.textContent = latex;
+    target.classList.add("eq-raw");
+  }
+}
+
+// Render the region to a PNG data URL at the size the OCR model reads best:
+// `size` is the region's font size as a fraction of the page height.
+async function cropForOcr(pageNo, rect, size) {
+  const page = await state.pdfDoc.getPage(pageNo);
+  const base = page.getViewport({ scale: 1 });
+  const emPt = (size > 0 ? size : 0.0125) * base.height;
+  let scale = OCR_EM_PX / Math.max(4, emPt);
+  scale = Math.min(scale, OCR_MAX_PX / Math.max(1, rect.w * base.width));
+  const src = await renderPageCanvas(pageNo, base.width * scale);
+  const out = document.createElement("canvas");
+  try {
+    const sx = Math.round(rect.x * src.width), sy = Math.round(rect.y * src.height);
+    const sw = Math.max(1, Math.round(rect.w * src.width));
+    const sh = Math.max(1, Math.round(rect.h * src.height));
+    out.width = sw;
+    out.height = sh;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#ffffff"; // the model was trained on black on white
+    ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    return out.toDataURL("image/png");
+  } finally {
+    src.width = 0; src.height = 0;
+    out.width = 0; out.height = 0;
+  }
+}
+
+// Region -> LaTeX. `opts`: { rects, text, highlightId, picked }.
+async function convertRegion(pageNo, rect, opts = {}) {
+  const paperId = state.paperId;
+  const dlg = openEquationDialog({ page: pageNo, rect, ...opts, paperId });
+  let info = { text: "", number: "", maths: false, size: 0 };
+  try {
+    info = MathDetect.describe(await pageItems(pageNo), rect);
+  } catch (e) { /* no text layer: OCR can still read the pixels */ }
+  if (opts.picked && opts.picked.number && !info.number) info.number = opts.picked.number;
+  dlg.text = opts.text || info.text;
+  dlg.number = info.number;
+
+  dlg.working("Looking for this equation in the paper's source…");
+  let match = null;
+  try {
+    match = await api(`/api/papers/${encodeURIComponent(paperId)}/equations/match`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page: pageNo, number: info.number, text: dlg.text }),
+    });
+  } catch (e) { /* an older server, or offline: fall through to OCR */ }
+  if (!dlg.isOpen()) return;
+  if (match && match.source === "arxiv") {
+    dlg.number = match.number || dlg.number;
+    dlg.show({ latex: match.latex, source: "arxiv", macros: match.macros,
+      detail: match.number ? `arXiv source, equation (${match.number})` : "arXiv source" });
+    return;
+  }
+
+  const st = await latexStatus();
+  if (!dlg.isOpen()) return;
+  if (!st.available) {
+    dlg.show({ latex: "", source: "manual",
+      detail: (match && match.reason ? `Not in the paper's source (${match.reason}). ` : "")
+        + (st.detail || "Equation OCR is off.") + " You can type the LaTeX instead." });
+    return;
+  }
+  dlg.working("Recognising the equation on this machine…");
+  try {
+    const image = await cropForOcr(pageNo, rect, info.size);
+    const out = await api(`/api/papers/${encodeURIComponent(paperId)}/equations/ocr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image, page: pageNo, bbox: rect }),
+    });
+    if (!dlg.isOpen()) return;
+    dlg.show({ latex: out.latex, source: "ocr", warning: out.warning,
+      detail: "Recognised from the page image. Check it against the page." });
+  } catch (e) {
+    if (!dlg.isOpen()) return;
+    dlg.show({ latex: "", source: "manual",
+      detail: `Could not recognise this region (${e.message}). You can type the LaTeX instead.` });
+  }
+}
+
+// --- the dialog ---
+
+function closeEquationDialog() {
+  const d = eqView.dialog;
+  if (!d) return;
+  eqView.dialog = null;
+  clearTimeout(d.timer);
+  document.removeEventListener("keydown", d.onKey, true);
+  const box = $("#eq-dialog");
+  box.hidden = true;
+  box.innerHTML = "";
+  if (d.returnFocus && d.returnFocus.focus) d.returnFocus.focus();
+}
+
+// The dialog shows the LaTeX, a live KaTeX preview and where the result came
+// from; editing it turns it into the user's own ("typed"), which is what is
+// then saved. Returns a small handle for convertRegion to drive.
+function openEquationDialog(ctx) {
+  closeEquationDialog();
+  const box = $("#eq-dialog");
+  box.innerHTML = "";
+  const d = {
+    ctx, text: ctx.text || "", number: "", source: "manual", original: "", macros: null,
+    timer: null, returnFocus: document.activeElement,
+  };
+  eqView.dialog = d;
+
+  const head = el("div", "eq-head");
+  const title = el("h2", "eq-title", "Equation as LaTeX");
+  title.id = "eq-dialog-title";
+  const badge = el("span", "eq-src");
+  const close = el("button", "eq-close", "×");
+  close.type = "button";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", closeEquationDialog);
+  head.append(title, badge, close);
+
+  const detail = el("p", "eq-detail");
+  detail.setAttribute("role", "status");
+  const warn = el("p", "eq-warn");
+  warn.hidden = true;
+  const preview = el("div", "eq-preview");
+  preview.setAttribute("aria-label", "Rendered equation");
+  const label = el("label", "hl-edit-label", "LaTeX");
+  label.htmlFor = "eq-latex";
+  const input = el("textarea", "eq-input");
+  input.id = "eq-latex";
+  input.rows = 3;
+  input.spellcheck = false;
+  input.placeholder = "\\frac{a}{b}";
+  input.value = "";
+  input.disabled = true;
+
+  const copy = el("button", "eq-copy", "Copy LaTeX");
+  copy.type = "button";
+  const save = el("button", "eq-save", ctx.highlightId ? "Save to highlight" : "Save as highlight");
+  save.type = "button";
+  const actions = el("div", "eq-actions");
+  actions.append(copy, save);
+
+  const setSource = (src) => {
+    d.source = src;
+    badge.textContent = LATEX_SOURCE_LABEL[src] || "";
+    badge.dataset.source = src;
+  };
+  const draw = () => renderTex(preview, input.value.trim(), d.macros);
+  const sync = () => {
+    copy.disabled = save.disabled = !input.value.trim();
+  };
+
+  input.addEventListener("input", () => {
+    // Any edit makes it the user's own: it no longer claims to be exact
+    // source or an unchecked recognition.
+    if (d.source !== "manual" && input.value !== d.original) setSource("manual");
+    clearTimeout(d.timer);
+    d.timer = setTimeout(draw, 150);
+    sync();
+  });
+  input.addEventListener("keydown", (e) => e.stopPropagation()); // shortcuts stay off
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(input.value.trim());
+      setStatus("LaTeX copied");
+    } catch (e) {
+      setStatus("copy failed — the browser blocked clipboard access", "error");
+    }
+  });
+  save.addEventListener("click", () => saveEquation(d, input.value.trim()));
+
+  d.onKey = (e) => {
+    if (eqView.dialog !== d) return; // a stale listener from an earlier dialog
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeEquationDialog(); }
+  };
+  document.addEventListener("keydown", d.onKey, true);
+
+  box.append(head, detail, warn, preview, label, input, actions);
+  box.setAttribute("aria-labelledby", title.id);
+  box.hidden = false;
+  setSource("manual");
+  sync();
+
+  d.isOpen = () => eqView.dialog === d;
+  d.working = (msg) => {
+    detail.textContent = msg;
+    box.setAttribute("aria-busy", "true");
+  };
+  d.show = ({ latex, source, detail: msg, warning, macros }) => {
+    box.removeAttribute("aria-busy");
+    d.original = latex || "";
+    d.macros = macros || null;
+    title.textContent = d.number ? `Equation (${d.number})` : "Equation as LaTeX";
+    detail.textContent = msg || "";
+    warn.textContent = warning || "";
+    warn.hidden = !warning;
+    input.disabled = false;
+    input.value = latex || "";
+    setSource(source);
+    draw();
+    sync();
+    input.focus();
+  };
+  return d;
+}
+
+async function saveEquation(d, latex) {
+  const { ctx } = d;
+  if (!latex) return;
+  const source = d.source;
+  try {
+    if (ctx.highlightId) {
+      await patchHighlight(ctx.paperId, ctx.highlightId, { latex, latex_source: source });
+    } else {
+      const fallback = d.number ? `Equation (${d.number})` : "Equation";
+      await api(`/api/papers/${encodeURIComponent(ctx.paperId)}/highlights`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: d.text || fallback,
+          page: ctx.page,
+          rects: ctx.rects && ctx.rects.length ? ctx.rects : [ctx.rect],
+          color: state.hlColor,
+          tags: ["equation"],
+          latex,
+          latex_source: source,
+        }),
+      });
+    }
+    closeEquationDialog();
+    if (state.paperId === ctx.paperId) await refreshCurrentPaperMeta();
+    setStatus("equation saved");
+  } catch (e) {
+    setStatus("save failed: " + e.message, "error");
+  }
+}
+
+// --- entry points ---
+
+// The toolbar's equation mode: detected equations on the visible pages are
+// outlined and can be picked with one click; or drag a box around any region.
+async function startEquationCapture() {
+  if (!state.pdfDoc || eqView.capturing) return;
+  const button = $("#eq-mode");
+  const pages = state.pages.filter((p) => p.rendered && p.hlLayer).map((p) => p.num);
+  if (!pages.length) return;
+  eqView.capturing = true;
+  button.setAttribute("aria-pressed", "true");
+  setStatus("click a detected equation, or drag a box around one (Esc to cancel)");
+  try {
+    const suggestions = new Map();
+    await Promise.all(pages.map(async (n) => suggestions.set(n, await detectedEquations(n))));
+    const got = await captureRegion(pages, { suggestions });
+    setStatus("");
+    if (got) await convertRegion(got.page, got.rect, { picked: got.picked });
+  } finally {
+    eqView.capturing = false;
+    button.setAttribute("aria-pressed", "false");
+  }
+}
+
+// From the selection popup: the selected text's lines, as one region.
+function latexFromSelection() {
+  const sel = window.getSelection();
+  const page = sel ? selectionPage(sel) : null;
+  const rects = page ? selectionRects(page) : [];
+  if (!rects.length) return;
+  const text = sel.toString().trim();
+  $("#floating").hidden = true;
+  sel.removeAllRanges();
+  convertRegion(page, unionRect(rects), { rects, text });
+}
+
+// Show "∑ LaTeX" in the selection popup only when the selection holds maths.
+let selectionMathsToken = 0;
+async function updateSelectionMaths(page) {
+  const button = $("#make-latex");
+  const token = ++selectionMathsToken;
+  button.hidden = true;
+  if (!page || !state.pdfDoc) return;
+  const rects = selectionRects(page);
+  if (!rects.length) return;
+  const maths = await regionHasMaths(page, rects);
+  if (token === selectionMathsToken) button.hidden = !maths;
+}
+
+// The LaTeX block on a highlight card: rendered equation, where it came from,
+// and copy / edit actions.
+function highlightEquation(h, paperId) {
+  const wrap = el("div", "hl-eq");
+  const preview = el("div", "eq-preview");
+  renderTex(preview, h.latex, null);
+  if (h.latex_source === "arxiv") {
+    paperMacros(paperId).then((m) => { if (Object.keys(m).length) renderTex(preview, h.latex, m); });
+  }
+  const row = el("div", "hl-eq-meta");
+  const badge = el("span", "eq-src", LATEX_SOURCE_LABEL[h.latex_source] || "typed");
+  badge.dataset.source = h.latex_source || "manual";
+  const copy = el("button", "hl-eq-btn", "Copy LaTeX");
+  copy.type = "button";
+  copy.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(h.latex);
+      setStatus("LaTeX copied");
+    } catch (e) {
+      setStatus("copy failed — the browser blocked clipboard access", "error");
+    }
+  });
+  const edit = el("button", "hl-eq-btn", "edit");
+  edit.type = "button";
+  edit.title = "Correct the LaTeX";
+  edit.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const dlg = openEquationDialog({
+      page: h.page, rect: (h.rects || [])[0], rects: h.rects, highlightId: h.id, paperId,
+    });
+    dlg.text = h.text;
+    const macros = h.latex_source === "arxiv" ? await paperMacros(paperId) : null;
+    if (!dlg.isOpen()) return;
+    dlg.show({ latex: h.latex, source: h.latex_source || "manual", macros,
+      detail: "Edit the LaTeX and save it back to this highlight." });
+  });
+  row.append(badge, copy, edit);
+  wrap.append(preview, row);
+  wrap.addEventListener("click", (e) => e.stopPropagation());
+  return wrap;
+}
+
+// "∑ LaTeX" on a highlight with no LaTeX yet, shown once maths is found
+// under it (the page's fonts are checked in the background).
+async function offerLatexFor(h, meta) {
+  if (h.latex || !h.page || !(h.rects || []).length || !state.pdfDoc) return;
+  if (h.page > state.pdfDoc.numPages) return;
+  if (!(await regionHasMaths(h.page, h.rects))) return;
+  if (!meta.parentNode) return; // the panel was redrawn meanwhile
+  const b = el("button", "hl-eq-btn", "∑ LaTeX");
+  b.type = "button";
+  b.title = "Get this highlight's maths as LaTeX";
+  b.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    convertRegion(h.page, unionRect(h.rects), { rects: h.rects, text: h.text, highlightId: h.id });
+  });
+  meta.insertBefore(b, meta.querySelector(".del"));
 }
 
 // --- export -------------------------------------------------------------------
@@ -3231,6 +3742,7 @@ function renderHighlights() {
       for (const t of h.tags) tagRow.append(el("span", "hl-tag", t));
       card.append(tagRow);
     }
+    if (h.latex) card.append(highlightEquation(h, state.paperId));
     const meta = el("div", "hmeta");
     meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
     const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
@@ -3245,6 +3757,7 @@ function renderHighlights() {
     del.addEventListener("click", (ev) => { ev.stopPropagation(); deleteHighlight(h.id); });
     meta.append(del);
     card.append(meta);
+    offerLatexFor(h, meta); // adds "∑ LaTeX" if there is maths under it
     if (h.page) card.addEventListener("click", () => gotoPage(h.page));
     box.appendChild(card);
     addMoreToggle(card, htext); // after insertion so overflow can be measured
@@ -3343,6 +3856,8 @@ $("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
 
 document.addEventListener("selectionchange", onSelectionChange);
 $("#make-highlight").addEventListener("click", () => makeHighlight());
+$("#make-latex").addEventListener("click", latexFromSelection);
+$("#eq-mode").addEventListener("click", startEquationCapture);
 $("#make-highlight-note").addEventListener("click", () => makeHighlight(null, true));
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
   // mousedown would clear the selection before we read it; click keeps it.
@@ -3521,6 +4036,12 @@ document.addEventListener("keydown", (e) => {
         return;
       }
     }
+  }
+  // "e" starts equation mode (#64).
+  if ((e.key === "e" || e.key === "E") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    startEquationCapture();
+    e.preventDefault();
+    return;
   }
   if (e.key === "ArrowRight" || e.key === "PageDown") { gotoPage(state.currentPage + 1); e.preventDefault(); }
   else if (e.key === "ArrowLeft" || e.key === "PageUp") { gotoPage(state.currentPage - 1); e.preventDefault(); }
