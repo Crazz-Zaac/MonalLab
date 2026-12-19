@@ -11,8 +11,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "fastapi>=0.110", "httpx>=0.27"]
+dev = ["pytest>=8.0", "fastapi>=0.110", "httpx>=0.27", "Pillow>=9.2"]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
+# Equation OCR (#64): RapidLaTeXOCR, ONNX Runtime, no PyTorch. The engine
+# supports Python <3.13 only. It imports `requests` without declaring it, and
+# breaks on tokenizers 1.x (Tokenizer.decode was removed), hence those two pins.
+math = [
+    "rapid-latex-ocr>=0.0.9; python_version < '3.13'",
+    "tokenizers>=0.13.2,<0.23; python_version < '3.13'",
+    "requests>=2; python_version < '3.13'",
+]
 
 [project.scripts]
 monal = "monallab.cli:main"

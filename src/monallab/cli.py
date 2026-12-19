@@ -8,6 +8,7 @@
     monal inspect db [--full]                 show what's in the local index
     monal serve [--host H --port N]           open the local reading/highlight web UI
                                               (image/video review tool at /vision/)
+    monal math status | download              optional equation OCR (#64)
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
 
@@ -424,6 +425,47 @@ def cmd_list(args) -> None:
         print(f"{pid[:30]:30} {n:>4} {tier:12} {title[:60]}")
 
 
+def cmd_math_status(args) -> None:
+    from .llm import latexocr
+
+    st = latexocr.status()
+    print(f"engine     {st['engine']}: "
+          + ("installed" if st["engine_installed"]
+             else 'not installed (pip install "monallab[math]")'))
+    print(f"model      {st['model_dir']}: "
+          + ("present" if st["models_present"] else "not downloaded"))
+    print("equation OCR is " + ("ready" if st["available"] else "off"))
+    if st["detail"]:
+        print(st["detail"])
+
+
+def cmd_math_download(args) -> None:
+    from .llm import latexocr
+
+    missing = latexocr.missing_models()
+    if not missing:
+        print(f"model already present in {latexocr.model_dir()}")
+        return
+    total = sum(latexocr.MODEL_FILES[n][1] for n in missing)
+    print(f"downloading {len(missing)} file(s), {total / 1e6:.0f} MB, to {latexocr.model_dir()}")
+    print(f"  from {latexocr.MODEL_URL} (checked against pinned SHA-256 sums)")
+    last = {"pct": -1}
+
+    def progress(name: str, got: int, size: int) -> None:
+        pct = got * 100 // size
+        if pct != last["pct"] and (pct % 10 == 0 or got == size):
+            last["pct"] = pct
+            print(f"  {name:20} {pct:3d}%", flush=True)
+
+    try:
+        latexocr.download_models(progress=progress)
+    except latexocr.LatexOcrError as e:
+        raise SystemExit(f"download failed: {e}") from None
+    print("done. Recognition now runs offline."
+          + ("" if latexocr.engine_installed() else
+             ' Install the engine too: pip install "monallab[math]"'))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="monal", description="MonalLab Phase 0 wedge")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -488,6 +530,12 @@ def build_parser() -> argparse.ArgumentParser:
     s_db = isub.add_parser("db", help="show what's stored in the local index db")
     s_db.add_argument("--full", action="store_true", help="don't truncate snippets")
     s_db.set_defaults(func=cmd_inspect_db)
+
+    s = sub.add_parser("math", help="equation OCR: status, model download (#64)")
+    msub = s.add_subparsers(dest="target", required=True)
+    msub.add_parser("status", help="is equation OCR installed?").set_defaults(func=cmd_math_status)
+    msub.add_parser("download", help="fetch the OCR model once (~180 MB, verified)").set_defaults(
+        func=cmd_math_download)
 
     s = sub.add_parser("search", help="search your highlights")
     s.add_argument("query")

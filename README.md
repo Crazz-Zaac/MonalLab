@@ -47,21 +47,34 @@ pip install -e .
 
 ### Optional: LaTeX for equation highlights
 
-Area-select an equation in the reader and get its LaTeX. This needs a local
-[pix2tex / LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) server, which
-you run yourself — it is not a dependency of MonalLab, because its model stack
-(torch, transformers) is a couple of gigabytes and nobody should pay for that to
-read a PDF:
+Select an equation in the reader and get its LaTeX. The reader tries the
+cheapest method that works for the paper:
+
+1. **The paper's own LaTeX (arXiv papers).** The arXiv e-print is fetched once,
+   when you first ask for an equation, and cached under `.monal/equations/`.
+   The equation is matched by the number printed beside it, or by its symbols,
+   and comes back exactly as the authors wrote it. This needs nothing installed.
+2. **Recognition from the page (any PDF).** An optional local model reads the
+   selected region. It is [RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR)
+   (Apache-2.0): pix2tex converted to ONNX, so no PyTorch, and about 0.4–1.5 s
+   per equation on a laptop CPU. It loads on first use, so `monal serve` starts
+   no slower.
 
 ```bash
-pip install "pix2tex[api]"                               # in its own venv
-python -m uvicorn pix2tex.api.app:app --port 8502        # first run fetches the model
+pip install "monallab[math]"   # Python 3.10–3.12 (the engine doesn't support 3.13 yet)
+monal math download            # once: ~180 MB, checked against pinned SHA-256 sums
+monal math status              # is it ready?
 ```
 
-The reader finds it on `http://127.0.0.1:8502` (override with
-`MONAL_LATEX_OCR_URL`). Images are sent to that address and nowhere else. With
-no server running, the equation control is simply absent and everything else
-works as before.
+After the download, recognition makes **no network requests**: the model files
+are only ever fetched by `monal math download`, never implicitly. They live in
+`~/.cache/monallab/latexocr/` (override with `MONAL_MATH_MODEL_DIR`) and are
+shared by all your projects. Results are cached per (paper, page, region).
+
+Recognition is good on typical formulas and weak on long words set in maths
+(`lrate = d_model^{-0.5} …`), so every result is labelled **from source** or
+**recognised**, and you can correct it before saving. Without the extra,
+arXiv-source equations and typing LaTeX by hand still work.
 
 ## Quick demo (30 seconds)
 
@@ -193,9 +206,11 @@ src/monallab/
   ingest/
     pdf.py             # pypdf metadata + best-effort highlight extraction
     openalex.py        # OpenAlex discovery + open-access PDF fetch (stdlib only)
+    arxiv_source.py    # equations + macros from an arXiv e-print (read in memory)
+    equations.py       # per-paper equation cache, page placement, region matching
   llm/
     embeddings.py      # local Ollama embeddings (stdlib only)
-    latexocr.py        # local pix2tex image->LaTeX client (stdlib only, optional)
+    latexocr.py        # optional local equation OCR (RapidLaTeXOCR, loaded on first use)
   storage/
     index.py           # SQLite + sqlite-vec + FTS5: build & search
   web/                 # Phase-1 reading + highlighter backend (FastAPI)

@@ -1,19 +1,20 @@
-"""Local LaTeX OCR for equation highlights (#64).
+"""Local equation OCR (#64): RapidLaTeXOCR, loaded in-process on first use.
 
-The real model (pix2tex) is gigabytes of torch and is not installed here or in
-CI, so what is tested is everything around it: the wire protocol, which is
-checked against a stub server over a real socket, the normalisation of what a
-model returns, and the behaviour when no server is running.
-
-The protocol was taken from pix2tex 0.1.4's own api/app.py: `GET /` is a health
-check and `POST /predict/` takes a multipart upload under the field name
-"file", returning the expression as a JSON string.
+The real engine and its 180 MB of weights are not installed in CI, so the
+engine is replaced by a fake with the same call signature
+(``engine(image_bytes) -> (latex, seconds)``). What is tested is everything
+around it: that the model is never downloaded implicitly, that downloads are
+verified, the clean-up and runaway guard, the result cache, and the behaviour
+when the optional extra is absent.
 """
 from __future__ import annotations
 
-import email
+import hashlib
+import io
 import json
+import sys
 import threading
+import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -21,167 +22,65 @@ import pytest
 from monallab.llm import latexocr
 from monallab.schemas import Highlight, Paper, load_sidecar, save_sidecar
 
+PIL = pytest.importorskip("PIL")
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from monallab.core.project import Project  # noqa: E402
 from monallab.web import create_app  # noqa: E402
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"pretend this is a cropped equation"
+
+def _png(w: int = 120, h: int = 40) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), "white").save(buf, format="PNG")
+    return buf.getvalue()
 
 
-class _Stub(BaseHTTPRequestHandler):
-    """Stands in for pix2tex's API server. Behaviour comes from the class attrs."""
+PNG = _png()
 
-    latex = "\\frac{a}{b}"
-    predict_status = 200
-    health_status = 200
-    received: list[dict] = []
 
-    def log_message(self, *_args):   # keep the test output clean
-        pass
+class FakeEngine:
+    """Stands in for rapid_latex_ocr.LaTeXOCR: returns queued answers."""
 
-    def do_GET(self):               # noqa: N802 — BaseHTTPRequestHandler's naming
-        self._send(self.health_status, json.dumps(
-            {"message": "OK", "status-code": 200, "data": {}}).encode())
+    def __init__(self, *answers: str):
+        self.answers = list(answers) or ["x^2"]
+        self.sizes: list[tuple[int, int]] = []
 
-    def do_POST(self):              # noqa: N802
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length)
-        # Parse the upload with the stdlib's own parser rather than trusting
-        # our encoder's word for it.
-        raw = b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body
-        parsed = email.message_from_bytes(raw)
-        parts = [p for p in parsed.walk() if not p.is_multipart()]
-        type(self).received.append({
-            "path": self.path,
-            "parts": [{
-                "name": p.get_param("name", header="content-disposition"),
-                "filename": p.get_filename(),
-                "content_type": p.get_content_type(),
-                "data": p.get_payload(decode=True),
-            } for p in parts],
-        })
-        if self.predict_status != 200:
-            self._send(self.predict_status, b'{"detail":"model exploded"}')
-            return
-        self._send(200, json.dumps(self.latex).encode())
-
-    def _send(self, status, payload):
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+    def __call__(self, data: bytes):
+        self.sizes.append(Image.open(io.BytesIO(data)).size)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, 0.01
 
 
 @pytest.fixture
-def ocr_server():
-    """A stub OCR server on a real loopback port; yields its URL."""
-    _Stub.received = []
-    _Stub.latex = "\\frac{a}{b}"
-    _Stub.predict_status = 200
-    _Stub.health_status = 200
-    server = HTTPServer(("127.0.0.1", 0), _Stub)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+def installed(monkeypatch, tmp_path):
+    """Pretend the extra and the model are installed; no real engine loads."""
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: True)
+    monkeypatch.setattr(latexocr, "missing_models", lambda directory=None: [])
+    monkeypatch.setattr("monallab.config.MATH_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(latexocr, "_engine", None)
+
+    def use(engine):
+        monkeypatch.setattr(latexocr, "_load_engine", lambda: engine)
+        return engine
+
+    return use
 
 
-def _unused_url() -> str:
-    """A port nothing is listening on, for the "not installed" path."""
-    import socket
+@pytest.fixture
+def no_network(monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("recognition must not touch the network")
 
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    return f"http://127.0.0.1:{port}"
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
 
 
-# --- the wire protocol --------------------------------------------------------
-
-
-def test_the_image_is_posted_the_way_pix2tex_expects(ocr_server):
-    got = latexocr.to_latex(PNG, url=ocr_server, filename="eq.png")
-
-    assert got == "\\frac{a}{b}"
-    (call,) = _Stub.received
-    assert call["path"] == "/predict/", "pix2tex serves prediction at /predict/"
-    (part,) = call["parts"]
-    assert part["name"] == "file", "the field name pix2tex reads"
-    assert part["filename"] == "eq.png"
-    assert part["content_type"] == "image/png"
-    assert part["data"] == PNG, "the bytes survive the encoding intact"
-
-
-def test_a_hostile_filename_cannot_break_out_of_the_header(ocr_server):
-    """The filename lands inside a header, so quotes and CRLFs must not survive."""
-    latexocr.to_latex(PNG, url=ocr_server, filename='a"\r\nX-Evil: 1\r\n\r\nb.png')
-
-    (call,) = _Stub.received
-    (part,) = call["parts"]
-    assert part["filename"] == 'a___X-Evil__1____b.png', "quote and both CRLFs replaced"
-    # One part, with its bytes intact: proof the injected CRLFs did not split
-    # the body into extra headers or parts.
-    assert part["data"] == PNG
-
-
-def test_a_server_error_is_reported_not_swallowed(ocr_server):
-    _Stub.predict_status = 500
-
-    with pytest.raises(latexocr.LatexOcrError) as e:
-        latexocr.to_latex(PNG, url=ocr_server)
-
-    assert "500" in str(e.value)
-    assert not isinstance(e.value, latexocr.LatexOcrUnavailable), (
-        "a server that answered is broken, not absent"
-    )
-
-
-def test_an_empty_answer_is_an_error_not_an_empty_highlight(ocr_server):
-    _Stub.latex = "   "
-
-    with pytest.raises(latexocr.LatexOcrError, match="no equation"):
-        latexocr.to_latex(PNG, url=ocr_server)
-
-
-def test_an_oversized_image_is_refused_before_it_is_sent(ocr_server):
-    with pytest.raises(latexocr.LatexOcrError, match="over the"):
-        latexocr.to_latex(b"x" * (latexocr.MAX_IMAGE_BYTES + 1), url=ocr_server)
-
-    assert _Stub.received == [], "nothing should have been uploaded"
-
-
-# --- the feature being off ------------------------------------------------------
-
-
-def test_no_server_means_unavailable_with_the_command_to_start_one():
-    url = _unused_url()
-
-    with pytest.raises(latexocr.LatexOcrUnavailable) as e:
-        latexocr.to_latex(PNG, url=url)
-
-    assert "pix2tex[api]" in str(e.value), "say how to turn it on"
-    assert url in str(e.value)
-
-
-def test_status_answers_rather_than_raising(ocr_server):
-    assert latexocr.status(url=ocr_server)["available"] is True
-
-    off = latexocr.status(url=_unused_url(), timeout=1.0)
-    assert off["available"] is False
-    assert "pix2tex" in off["detail"]
-    assert off["url"].startswith("http://127.0.0.1:"), "report which server was tried"
-
-
-# --- normalising what a model returns ---------------------------------------------
+# --- clean-up and the runaway guard ------------------------------------------
 
 
 @pytest.mark.parametrize(("raw", "want"), [
@@ -193,8 +92,23 @@ def test_status_answers_rather_than_raising(ocr_server):
     ("```latex\n\\sum_{i=1}^n i\n```", "\\sum_{i=1}^n i"),
     ("a +\n  b", "a + b"),
     ("  \\alpha  ", "\\alpha"),
-    # Only one layer comes off, and a lone delimiter inside is left alone.
     ("$$a$ + $b$$", "a$ + $b"),
+    # Two inline expressions are not one wrapped expression.
+    ("$a$ + $b$", "$a$ + $b$"),
+    # Spacing the model appends after the last symbol is dropped...
+    (r"\sum_{i=1}^{n}i=\frac{n(n+1)}{2}\quad\quad{\mathrm{~}}",
+     r"\sum_{i=1}^{n}i=\frac{n(n+1)}{2}"),
+    (r"\frac{\sqrt{\pi}}{2}\,", r"\frac{\sqrt{\pi}}{2}"),
+    # The printed equation number is the paper's, not the expression's (seen
+    # for real on a crop of "Attention Is All You Need")...
+    (r"\mathrm{softmax}(x)V\qquad\qquad(1)", r"\mathrm{softmax}(x)V"),
+    (r"a=b \quad (2.1a)", "a=b"),
+    # ...but a bracketed term with no spacing before it is maths.
+    (r"f(1)", r"f(1)"),
+    (r"x^{2}+(3)", r"x^{2}+(3)"),
+    (r"x^{2} + (3)", r"x^{2} + (3)"),
+    # ...and punctuation is the paper's, and stays.
+    (r"x=1\,.", r"x=1\,."),
     ("", ""),
 ])
 def test_clean_latex(raw, want):
@@ -202,23 +116,211 @@ def test_clean_latex(raw, want):
 
 
 def test_a_dollar_sign_in_real_maths_is_not_mistaken_for_a_wrapper():
-    # \$ is an escaped dollar; stripping the outer pair would corrupt it.
     assert latexocr.clean_latex(r"\$5 \times 10^3") == r"\$5 \times 10^3"
 
 
-# --- storage ----------------------------------------------------------------------
+@pytest.mark.parametrize(("latex", "bad"), [
+    (r"\frac{QK^{T}}{\sqrt{d_{k}}}", False),
+    (r"\begin{pmatrix}1&0\\0&1\end{pmatrix}", False),
+    # Seen for real: filler until the length limit.
+    (r"(1)\;1\;.\;" + r"\;" * 40, True),
+    ("x" * (latexocr.MAX_SEQ_LEN * 3), True),
+])
+def test_looks_degenerate(latex, bad):
+    assert latexocr.looks_degenerate(latex) is bad
 
 
-def test_latex_is_stored_on_the_highlight_and_survives_a_round_trip(tmp_path):
+# --- recognition -------------------------------------------------------------
+
+
+def test_recognition_returns_clean_latex_without_any_network(installed, no_network):
+    installed(FakeEngine("$$E=mc^{2}$$"))
+
+    out = latexocr.to_latex(PNG)
+
+    assert out["latex"] == "E=mc^{2}"
+    assert out["warning"] == ""
+    assert out["seconds"] >= 0
+
+
+def test_a_runaway_answer_is_retried_on_a_smaller_crop(installed):
+    engine = installed(FakeEngine(r"x" + r"(1)\;1." * 10, r"\alpha+\beta"))
+
+    out = latexocr.to_latex(_png(200, 60))
+
+    assert out["latex"] == r"\alpha+\beta" and out["warning"] == ""
+    assert engine.sizes == [(200, 60), (140, 42)]
+
+
+def test_two_runaway_answers_are_returned_with_a_warning_not_dropped(installed):
+    installed(FakeEngine(r"a" + r"(1)\;1." * 10, r"b" + r"(2)\;2." * 9))
+
+    out = latexocr.to_latex(PNG)
+
+    assert out["warning"], "the user is told to check it"
+    assert out["latex"].startswith("b"), "the shorter of the two is kept"
+
+
+def test_an_engine_failure_is_an_error_not_a_crash(installed):
+    installed(FakeEngine(ValueError("EncoderDecoder meets error")))
+
+    with pytest.raises(latexocr.LatexOcrError, match="could not read"):
+        latexocr.to_latex(PNG)
+
+
+def test_an_empty_answer_is_an_error_not_an_empty_highlight(installed):
+    installed(FakeEngine("  $$  $$ "))
+
+    with pytest.raises(latexocr.LatexOcrError, match="no equation"):
+        latexocr.to_latex(PNG)
+
+
+def test_not_an_image_is_refused_before_the_engine_runs(installed):
+    engine = installed(FakeEngine("x"))
+
+    with pytest.raises(latexocr.LatexOcrError, match="not a readable image"):
+        latexocr.to_latex(b"\x89PNG but not really")
+    assert engine.sizes == []
+
+
+def test_an_oversized_image_is_refused(installed):
+    installed(FakeEngine("x"))
+
+    with pytest.raises(latexocr.LatexOcrError, match="limit"):
+        latexocr.to_latex(b"x" * (latexocr.MAX_IMAGE_BYTES + 1))
+
+
+def test_without_the_extra_it_is_unavailable_with_the_install_command(monkeypatch):
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: False)
+
+    with pytest.raises(latexocr.LatexOcrUnavailable, match=r"monallab\[math\]"):
+        latexocr.to_latex(PNG)
+    st = latexocr.status()
+    assert st["available"] is False and st["engine_installed"] is False
+
+
+def test_without_the_model_it_says_to_download_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: True)
+    monkeypatch.setattr("monallab.config.MATH_MODEL_DIR", str(tmp_path / "empty"))
+
+    st = latexocr.status()
+
+    assert st["available"] is False and st["models_present"] is False
+    assert "monal math download" in st["detail"]
+
+
+def test_the_engine_is_given_explicit_paths_so_it_never_downloads(monkeypatch, tmp_path):
+    """RapidLaTeXOCR downloads any file whose path is None. We pass all four."""
+    files = {"image_resizer.onnx": b"r", "encoder.onnx": b"ee", "decoder.onnx": b"ddd",
+             "tokenizer.json": b"{}"}
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(latexocr, "MODEL_FILES",
+                        {n: (hashlib.sha256(d).hexdigest(), len(d)) for n, d in files.items()})
+    monkeypatch.setattr("monallab.config.MATH_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: True)
+    monkeypatch.setattr(latexocr, "_engine", None)
+    seen = {}
+
+    class LaTeXOCR:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "rapid_latex_ocr", types.SimpleNamespace(LaTeXOCR=LaTeXOCR))
+
+    latexocr._load_engine()
+
+    for key in ("image_resizer_path", "encoder_path", "decoder_path", "tokenizer_json"):
+        assert seen[key] is not None and seen[key].exists(), key
+    assert f"max_seq_len: {latexocr.MAX_SEQ_LEN}" in seen["config_path"].read_text()
+
+
+# --- model download ----------------------------------------------------------
+
+
+class _Files(BaseHTTPRequestHandler):
+    payloads: dict[str, bytes] = {}
+
+    def do_GET(self):  # noqa: N802
+        data = self.payloads.get(self.path.rsplit("/", 1)[-1])
+        if data is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def file_server():
+    srv = HTTPServer(("127.0.0.1", 0), _Files)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def _pin(monkeypatch, files: dict[str, bytes]) -> None:
+    monkeypatch.setattr(latexocr, "MODEL_FILES",
+                        {n: (hashlib.sha256(d).hexdigest(), len(d)) for n, d in files.items()})
+
+
+def test_download_verifies_and_installs_each_file(monkeypatch, tmp_path, file_server):
+    files = {"encoder.onnx": b"weights" * 100, "tokenizer.json": b'{"v": 1}'}
+    _pin(monkeypatch, files)
+    _Files.payloads = files
+
+    got = latexocr.download_models(tmp_path, base_url=file_server)
+
+    assert sorted(got) == sorted(files)
+    assert all((tmp_path / n).read_bytes() == d for n, d in files.items())
+    assert latexocr.missing_models(tmp_path) == []
+    # Present files are not fetched again.
+    assert latexocr.download_models(tmp_path, base_url=file_server) == []
+
+
+def test_a_tampered_file_is_refused_and_leaves_nothing_behind(monkeypatch, tmp_path, file_server):
+    _pin(monkeypatch, {"encoder.onnx": b"the real weights"})
+    _Files.payloads = {"encoder.onnx": b"something  else"}  # wrong bytes
+
+    with pytest.raises(latexocr.LatexOcrError, match="checksum"):
+        latexocr.download_models(tmp_path, base_url=file_server)
+    assert list(tmp_path.iterdir()) == [], "no half-installed or temp file"
+
+
+def test_an_error_page_is_not_saved_as_a_model(monkeypatch, tmp_path, file_server):
+    _pin(monkeypatch, {"decoder.onnx": b"weights"})
+    _Files.payloads = {}  # 404
+
+    with pytest.raises(latexocr.LatexOcrError, match="could not download"):
+        latexocr.download_models(tmp_path, base_url=file_server)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_file_larger_than_pinned_is_cut_off(monkeypatch, tmp_path, file_server):
+    _pin(monkeypatch, {"decoder.onnx": b"small"})
+    _Files.payloads = {"decoder.onnx": b"small" + b"x" * 200_000}
+
+    with pytest.raises(latexocr.LatexOcrError, match="larger"):
+        latexocr.download_models(tmp_path, base_url=file_server)
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- storage -----------------------------------------------------------------
+
+
+def test_latex_and_its_source_survive_a_round_trip(tmp_path):
     sidecar = tmp_path / "eq2020.json"
-    paper = Paper(paper_id="eq2020", highlights=[
-        Highlight(id="h1", text="E = mc^2", page=3, latex="E = mc^{2}",
-                  rects=[{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.1}]),
-    ])
-    save_sidecar(paper, sidecar)
+    save_sidecar(Paper(paper_id="eq2020", highlights=[
+        Highlight(id="h1", text="E = mc^2", page=3, latex="E = mc^{2}", latex_source="arxiv"),
+    ]), sidecar)
 
     (back,) = load_sidecar(sidecar).highlights
-    assert back.latex == "E = mc^{2}"
+    assert (back.latex, back.latex_source) == ("E = mc^{2}", "arxiv")
 
 
 def test_a_sidecar_written_before_this_feature_still_loads(tmp_path):
@@ -229,101 +331,166 @@ def test_a_sidecar_written_before_this_feature_still_loads(tmp_path):
     }), encoding="utf-8")
 
     (old,) = load_sidecar(sidecar).highlights
-    assert old.latex == "", "additive and defaulted, so nothing migrates"
+    assert (old.latex, old.latex_source) == ("", "")
 
 
-# --- the HTTP routes ----------------------------------------------------------------
+# --- the HTTP routes ---------------------------------------------------------
 
 
 def _client(tmp_path):
     proj = Project(tmp_path)
     proj.init()
-    save_sidecar(Paper(paper_id="eq2020", title="Equations"),
-                 proj.open_access / "eq2020.json")
+    save_sidecar(Paper(paper_id="eq2020", title="Equations"), proj.open_access / "eq2020.json")
+    (proj.open_access / "eq2020.pdf").write_bytes(b"%PDF-1.4 stand-in")
     return proj, TestClient(create_app(proj))
 
 
-def test_the_ocr_route_accepts_a_data_url(tmp_path, ocr_server, monkeypatch):
+def _b64(data: bytes = PNG) -> str:
     import base64
 
-    monkeypatch.setattr("monallab.config.LATEX_OCR_URL", ocr_server)
+    return base64.b64encode(data).decode()
+
+
+REGION = {"page": 3, "bbox": {"x": 0.2, "y": 0.4, "w": 0.5, "h": 0.05}}
+
+
+def test_the_ocr_route_accepts_a_data_url(tmp_path, installed, no_network):
+    installed(FakeEngine(r"\frac{a}{b}"))
     _proj, client = _client(tmp_path)
 
-    r = client.post("/api/latex/ocr", json={
-        "image": "data:image/png;base64," + base64.b64encode(PNG).decode(),
-    })
+    r = client.post("/api/papers/eq2020/equations/ocr",
+                    json={"image": "data:image/png;base64," + _b64()})
 
-    assert r.status_code == 200 and r.json() == {"latex": "\\frac{a}{b}"}
-    assert _Stub.received[0]["parts"][0]["data"] == PNG
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["source"], body["latex"], body["cached"]) == ("ocr", r"\frac{a}{b}", False)
 
 
-def test_the_ocr_route_says_503_when_the_model_is_not_installed(tmp_path, monkeypatch):
-    import base64
+def test_a_region_is_recognised_once_then_served_from_the_cache(tmp_path, installed):
+    engine = installed(FakeEngine("x^2"))
+    proj, client = _client(tmp_path)
 
-    monkeypatch.setattr("monallab.config.LATEX_OCR_URL", _unused_url())
+    first = client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64(), **REGION})
+    again = client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64(), **REGION})
+
+    assert first.json()["cached"] is False and again.json()["cached"] is True
+    assert again.json()["latex"] == "x^2"
+    assert len(engine.sizes) == 1, "the engine ran once"
+    assert (proj.root / ".monal" / "equations" / "eq2020.ocr.json").exists()
+
+
+def test_the_cache_is_dropped_when_the_pdf_changes(tmp_path, installed):
+    import os
+
+    engine = installed(FakeEngine("x^2"))
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64(), **REGION})
+
+    pdf = proj.open_access / "eq2020.pdf"
+    st = pdf.stat()
+    os.utime(pdf, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))  # e.g. a new arXiv version
+    client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64(), **REGION})
+
+    assert len(engine.sizes) == 2
+
+
+def test_the_ocr_route_says_503_when_the_extra_is_not_installed(tmp_path, monkeypatch):
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: False)
     _proj, client = _client(tmp_path)
 
-    r = client.post("/api/latex/ocr",
-                    json={"image": base64.b64encode(PNG).decode()})
+    r = client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64()})
 
-    assert r.status_code == 503, "off, not broken — the UI reports it differently"
-    assert "pix2tex[api]" in r.json()["detail"]
+    assert r.status_code == 503, "off, not broken: the UI reports it differently"
+    assert "monallab[math]" in r.json()["detail"]
 
 
-def test_bad_base64_is_rejected_before_any_request(tmp_path, ocr_server, monkeypatch):
-    monkeypatch.setattr("monallab.config.LATEX_OCR_URL", ocr_server)
+def test_an_unreadable_region_is_422(tmp_path, installed):
+    installed(FakeEngine("   "))
     _proj, client = _client(tmp_path)
 
-    r = client.post("/api/latex/ocr", json={"image": "not base64 at all!!"})
+    r = client.post("/api/papers/eq2020/equations/ocr", json={"image": _b64()})
 
-    assert r.status_code == 400
-    assert _Stub.received == []
+    assert r.status_code == 422
+
+
+def test_bad_base64_is_rejected_before_the_engine_runs(tmp_path, installed):
+    engine = installed(FakeEngine("x"))
+    _proj, client = _client(tmp_path)
+
+    r = client.post("/api/papers/eq2020/equations/ocr", json={"image": "not base64 at all!!"})
+
+    assert r.status_code == 400 and engine.sizes == []
 
 
 def test_status_route_reports_the_feature_as_off(tmp_path, monkeypatch):
-    monkeypatch.setattr("monallab.config.LATEX_OCR_URL", _unused_url())
+    monkeypatch.setattr(latexocr, "engine_installed", lambda: False)
     _proj, client = _client(tmp_path)
 
     body = client.get("/api/latex/status").json()
 
-    assert body["available"] is False
-    assert "pix2tex" in body["detail"]
+    assert body["available"] is False and "monallab[math]" in body["detail"]
 
 
-def test_an_equation_highlight_can_be_saved_then_corrected(tmp_path):
+def test_an_equation_highlight_records_where_its_latex_came_from(tmp_path):
     proj, client = _client(tmp_path)
 
-    created = client.post("/api/papers/eq2020/highlights", json={
-        "text": "E = mc2", "page": 3, "latex": "E = mc^{2}  ",
-        "rects": [{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.1}], "tags": ["equation"],
-    })
-    assert created.status_code == 200
-    hid = created.json()["id"]
+    hid = client.post("/api/papers/eq2020/highlights", json={
+        "text": "E = mc2", "page": 3, "latex": "E = mc^{2}  ", "latex_source": "ocr",
+        "rects": [{"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.1}],
+    }).json()["id"]
 
     stored = load_sidecar(proj.open_access / "eq2020.json").highlights[0]
-    assert stored.latex == "E = mc^{2}", "trimmed on the way in"
+    assert (stored.latex, stored.latex_source) == ("E = mc^{2}", "ocr")
 
-    fixed = client.patch(f"/api/papers/eq2020/highlights/{hid}",
-                         json={"latex": "E = mc^2"})
-    assert fixed.status_code == 200 and fixed.json()["latex"] == "E = mc^2"
-    assert load_sidecar(proj.open_access / "eq2020.json").highlights[0].latex == "E = mc^2"
+    # Correcting the LaTeX makes it the user's: it no longer claims to be OCR.
+    fixed = client.patch(f"/api/papers/eq2020/highlights/{hid}", json={"latex": "E = mc^2"})
+    assert fixed.json()["latex"] == "E = mc^2" and fixed.json()["latex_source"] == "manual"
+
+
+def test_latex_without_a_stated_source_is_manual(tmp_path):
+    proj, client = _client(tmp_path)
+
+    client.post("/api/papers/eq2020/highlights", json={"text": "E", "latex": "E = mc^2"})
+
+    assert load_sidecar(proj.open_access / "eq2020.json").highlights[0].latex_source == "manual"
+
+
+def test_an_unknown_latex_source_is_rejected(tmp_path):
+    _proj, client = _client(tmp_path)
+
+    r = client.post("/api/papers/eq2020/highlights",
+                    json={"text": "E", "latex": "x", "latex_source": "guessed"})
+
+    assert r.status_code == 400
+
+
+def test_clearing_the_latex_clears_its_source(tmp_path):
+    proj, client = _client(tmp_path)
+    hid = client.post("/api/papers/eq2020/highlights",
+                      json={"text": "E", "latex": "x", "latex_source": "arxiv"}).json()["id"]
+
+    client.patch(f"/api/papers/eq2020/highlights/{hid}", json={"latex": ""})
+
+    h = load_sidecar(proj.open_access / "eq2020.json").highlights[0]
+    assert (h.latex, h.latex_source) == ("", "")
 
 
 def test_patching_only_the_note_leaves_the_latex_alone(tmp_path):
     proj, client = _client(tmp_path)
     hid = client.post("/api/papers/eq2020/highlights",
-                      json={"text": "E", "latex": "E = mc^2"}).json()["id"]
+                      json={"text": "E", "latex": "E = mc^2", "latex_source": "arxiv"}).json()["id"]
 
     client.patch(f"/api/papers/eq2020/highlights/{hid}", json={"note": "check this"})
 
     stored = load_sidecar(proj.open_access / "eq2020.json").highlights[0]
-    assert stored.latex == "E = mc^2" and stored.note == "check this"
+    assert (stored.latex, stored.latex_source, stored.note) == ("E = mc^2", "arxiv", "check this")
 
 
 def test_the_latex_reaches_the_reader(tmp_path):
     _proj, client = _client(tmp_path)
-    client.post("/api/papers/eq2020/highlights", json={"text": "E", "latex": "E = mc^2"})
+    client.post("/api/papers/eq2020/highlights",
+                json={"text": "E", "latex": "E = mc^2", "latex_source": "arxiv"})
 
     (served,) = client.get("/api/papers/eq2020").json()["highlights"]
 
-    assert served["latex"] == "E = mc^2", "the panel needs it to render the equation"
+    assert (served["latex"], served["latex_source"]) == ("E = mc^2", "arxiv")

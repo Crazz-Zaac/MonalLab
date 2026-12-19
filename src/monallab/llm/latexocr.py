@@ -1,167 +1,333 @@
-"""Image -> LaTeX through a local pix2tex (LaTeX-OCR) server.
+"""Image -> LaTeX for one cropped equation, locally (#64).
 
-Why a local HTTP service rather than importing the model
---------------------------------------------------------
-The issue (#64) names pix2tex, whose dependency tree is torch, transformers,
-timm and opencv — a couple of gigabytes, and a multi-second import. Making that
-a dependency of MonalLab would mean every user paid for it to read a PDF, and
-`monal serve` would load a neural network at start-up.
+The engine
+----------
+RapidLaTeXOCR (Apache-2.0): the pix2tex model converted to ONNX, run with ONNX
+Runtime. No PyTorch, a sub-second CPU recognition, and it is loaded in-process
+only when an equation is first converted, so `monal serve` starts as fast as
+ever and the base install carries none of it.
 
-pix2tex already ships an API server (``pix2tex[api]``, MIT, port 8502), so this
-module is a stdlib HTTP client for it, exactly like llm/embeddings.py is for
-Ollama. The weights live in that process; MonalLab holds no model code, and the
-feature is simply absent — not broken — when the server is not running.
+Two alternatives were set aside on purpose:
 
-Nothing leaves the machine: the default URL is 127.0.0.1 and the only request
-made is to that address. Pointing MONAL_LATEX_OCR_URL at a remote host would
-send your page images there, which is why the default is loopback and why
-`status()` reports the URL it is talking to.
+* **pix2tex itself** pulls in torch/transformers/timm — gigabytes, for one
+  button.
+* **TeXlet** is smaller and faster, but its code *and* weights are AGPL-3.0,
+  and MonalLab keeps AGPL software out of its dependencies (the same rule that
+  keeps PyMuPDF optional and undeclared).
+
+The model files
+---------------
+RapidLaTeXOCR would download its weights by itself the first time it is
+constructed, into its own package directory, without checking the HTTP status
+of what it saved. We never let it: the files are fetched only by
+``monal math download``, checked against the SHA-256 sums pinned below, and
+handed to the engine as explicit paths. Converting an equation therefore makes
+no network request at all, and a half-downloaded or substituted file is
+refused rather than loaded.
 """
 from __future__ import annotations
 
-import json
+import hashlib
+import importlib.util
+import io
 import re
-import secrets
+import tempfile
+import threading
+import time
 import unicodedata
-import urllib.error
 import urllib.request
+from pathlib import Path
+from typing import Any
+from collections.abc import Callable
 
 from .. import config
 
+ENGINE = "RapidLaTeXOCR"
+MODEL_URL = "https://github.com/RapidAI/RapidLaTeXOCR/releases/download/v0.0.0"
+# name -> (sha256, bytes). Pinned from the v0.0.0 release assets.
+MODEL_FILES: dict[str, tuple[str, int]] = {
+    "image_resizer.onnx": (
+        "e0b075c39700f64d50400f39c8fc186bbb3b5d84d31864008313f376603aca9d", 38967751),
+    "encoder.onnx": ("01bf5dc25539ca0cd5b1bd29296ea495977a6ba5f629dc4178277809d26e5e7d", 89008136),
+    "decoder.onnx": ("bd695497bf1b22279b7626f5916c79226e1e244c84355f8da7edfd2d921d0072", 50952726),
+    "tokenizer.json": ("1dc27b18d6a518d0d5ff3f4bb7bd98521fe80ad39e5b2a246d4109f1bb9d5019", 24174),
+}
+
+#: Roughly the largest sensible crop of one equation.
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_SIDE = 4000
+
+# The engine's own default allows 512 tokens. A model that loses its place
+# emits filler (`\;\;\;…`) until that limit, which took 17 s on a laptop. One
+# equation needs far fewer, so the ceiling is lowered to bound the worst case.
+MAX_SEQ_LEN = 256
+# On a degenerate answer, try once more with the crop shrunk by this factor:
+# in testing, the same equation read cleanly a little smaller.
+RETRY_SCALE = 0.7
+
 
 class LatexOcrError(RuntimeError):
-    """The OCR server was reachable but could not convert the image."""
+    """The engine ran but could not convert the image."""
 
 
 class LatexOcrUnavailable(LatexOcrError):
-    """No OCR server is running (the feature is simply off)."""
+    """The optional engine or its model files are not installed (feature off)."""
 
 
-#: Roughly the largest sensible crop of one equation at export resolution.
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
+# --- installation state ------------------------------------------------------
 
 
-def _base(url: str | None) -> str:
-    return (url or config.LATEX_OCR_URL).rstrip("/")
+def model_dir() -> Path:
+    return Path(config.MATH_MODEL_DIR)
 
 
-def install_hint(url: str | None = None) -> str:
-    """How to turn the feature on, shown wherever it is reported as off."""
-    return (
-        f"No LaTeX-OCR server at {_base(url)}. Install it with "
-        "`pip install \"pix2tex[api]\"` and run "
-        "`python -m uvicorn pix2tex.api.app:app --port 8502` "
-        "(the first run downloads the model). Everything stays on this machine."
-    )
+def engine_installed() -> bool:
+    """Is the optional extra installed? Checked without importing it."""
+    return importlib.util.find_spec("rapid_latex_ocr") is not None
 
 
-def status(url: str | None = None, timeout: float = 2.0) -> dict[str, object]:
-    """Is a LaTeX-OCR server reachable? Never raises — this gates a UI control.
+def missing_models(directory: Path | None = None) -> list[str]:
+    """Model files that are absent or the wrong size.
 
-    The timeout is deliberately short: this is called to decide whether to show
-    a button, so it must not hold up a page.
+    Size, not hash: this runs on every status check and hashing 180 MB each
+    time would be slow. The hash is verified when the files are downloaded.
     """
-    base = _base(url)
+    d = directory or model_dir()
+    out = []
+    for name, (_sha, size) in MODEL_FILES.items():
+        p = d / name
+        try:
+            if p.stat().st_size != size:
+                out.append(name)
+        except OSError:
+            out.append(name)
+    return out
+
+
+def install_hint() -> str:
+    if not engine_installed():
+        return ('Equation OCR is not installed. Install it with '
+                '`pip install "monallab[math]"` (Python 3.10-3.12), then run '
+                '`monal math download` once. Everything runs on this machine.')
+    if missing_models():
+        return ("The equation OCR model is not downloaded yet. Run "
+                "`monal math download` once (about 180 MB); after that, "
+                "recognition makes no network requests.")
+    return ""
+
+
+def status() -> dict[str, Any]:
+    """Can equations be recognised here? Never raises: it gates a UI control."""
+    installed = engine_installed()
+    missing = missing_models()
+    return {
+        "available": installed and not missing,
+        "engine": ENGINE,
+        "engine_installed": installed,
+        "models_present": not missing,
+        "model_dir": str(model_dir()),
+        "detail": install_hint(),
+    }
+
+
+def download_models(
+    directory: Path | None = None,
+    *,
+    progress: Callable[[str, int, int], None] | None = None,
+    base_url: str = MODEL_URL,
+    timeout: float = 60,
+) -> list[str]:
+    """Fetch the model files that are missing, verifying each one's SHA-256.
+
+    Each file is written to a temporary name and renamed only once its hash
+    matches, so an interrupted or tampered download never looks installed.
+    Returns the names that were downloaded.
+    """
+    d = directory or model_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    fetched = []
+    for name in missing_models(d):
+        sha, size = MODEL_FILES[name]
+        req = urllib.request.Request(f"{base_url}/{name}",
+                                     headers={"User-Agent": "MonalLab (local research tool)"})
+        digest = hashlib.sha256()
+        got = 0
+        with tempfile.NamedTemporaryFile(dir=d, prefix=f".{name}.", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    while True:
+                        chunk = resp.read(1 << 16)
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got > size:
+                            raise LatexOcrError(f"{name}: larger than the expected {size} bytes")
+                        digest.update(chunk)
+                        tmp.write(chunk)
+                        if progress:
+                            progress(name, got, size)
+            except LatexOcrError:
+                tmp_path.unlink(missing_ok=True)
+                raise
+            except Exception as e:  # noqa: BLE001
+                tmp_path.unlink(missing_ok=True)
+                raise LatexOcrError(f"could not download {name}: {e}") from e
+        if digest.hexdigest() != sha:
+            tmp_path.unlink(missing_ok=True)
+            raise LatexOcrError(f"{name}: checksum mismatch, refusing to install it")
+        tmp_path.replace(d / name)
+        fetched.append(name)
+    return fetched
+
+
+# --- the engine (loaded once, on first use) ----------------------------------
+
+_engine: Any = None
+_lock = threading.Lock()
+
+
+def _load_engine() -> Any:
+    """Construct the engine from our verified files. Caller holds _lock."""
+    global _engine
+    if _engine is not None:
+        return _engine
+    if not engine_installed() or missing_models():
+        raise LatexOcrUnavailable(install_hint())
     try:
-        with urllib.request.urlopen(base + "/", timeout=timeout) as resp:
-            ok = 200 <= resp.status < 300
-        return {"available": ok, "url": base,
-                "detail": "" if ok else f"{base} answered with HTTP {resp.status}"}
-    except (urllib.error.URLError, OSError) as e:
-        return {"available": False, "url": base, "detail": install_hint(base), "error": str(e)}
+        from rapid_latex_ocr import LaTeXOCR
+    except Exception as e:  # noqa: BLE001 — a broken install is "off", with the reason
+        raise LatexOcrUnavailable(f"Equation OCR failed to load: {e}") from e
+
+    d = model_dir()
+    # Our own config, to lower max_seq_len; the rest are the engine's defaults.
+    cfg = d / "monallab-config.yaml"
+    cfg.write_text(
+        "max_width: 672\nmax_height: 192\nmin_height: 32\nmin_width: 32\n"
+        f"bos_token: 1\nmax_seq_len: {MAX_SEQ_LEN}\neos_token: 2\ntemperature: 0.00001\n",
+        encoding="utf-8",
+    )
+    # Explicit paths for every file: the engine only downloads when one is None.
+    _engine = LaTeXOCR(
+        config_path=cfg,
+        image_resizer_path=d / "image_resizer.onnx",
+        encoder_path=d / "encoder.onnx",
+        decoder_path=d / "decoder.onnx",
+        tokenizer_json=d / "tokenizer.json",
+    )
+    return _engine
 
 
-def _multipart(image: bytes, filename: str, content_type: str) -> tuple[bytes, str]:
-    """Encode one file as multipart/form-data under the field name pix2tex wants.
+# --- output cleaning ---------------------------------------------------------
 
-    Hand-rolled because MonalLab depends on nothing but the standard library.
-    The filename is sanitised rather than trusted: it ends up inside a header.
-    """
-    safe = re.sub(r'[^A-Za-z0-9._-]', "_", filename or "equation.png")[:60] or "equation.png"
-    boundary = "----monallab" + secrets.token_hex(16)
-    body = b"".join([
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="file"; filename="{safe}"\r\n'.encode(),
-        f"Content-Type: {content_type}\r\n\r\n".encode(),
-        image,
-        f"\r\n--{boundary}--\r\n".encode(),
-    ])
-    return body, f"multipart/form-data; boundary={boundary}"
-
-
-# pix2tex returns the expression on its own, but prompts and some forks wrap it
-# in math delimiters. Strip one layer so what is stored is always the bare
-# expression, which is what KaTeX wants and what pastes into a document.
-_WRAPPERS = (
-    (r"\[", r"\]"), (r"\(", r"\)"), ("$$", "$$"), ("$", "$"),
-)
+# Models and some prompts wrap the expression in math delimiters. Strip one
+# layer so what is stored is the bare expression, which is what KaTeX wants and
+# what pastes into a document.
+_WRAPPERS = ((r"\[", r"\]"), (r"\(", r"\)"), ("$$", "$$"), ("$", "$"))
+# Spacing the model appends after the last symbol: meaningless at the end.
+_TRAILING_SPACE = re.compile(
+    r"(?:\s|\\[,;:! ]|\\q?quad|~|\{\\mathrm\{~\}\}|\{\s*\})+$")
+# The equation's printed number, "(3)" or "(2.1a)", when the selection took it
+# in: it is the paper's numbering, not part of the expression. The model sets
+# it off with \quad/\qquad; a plain space before "(3)" is maths, and stays.
+_TRAILING_NUMBER = re.compile(
+    r"(?:\s|\\[,;:! ]|~)*\\q?quad(?:\s|\\[,;:! ]|\\q?quad|~)*"
+    r"\(\s*[A-Z]?\d+(?:\.\d+)?[a-z]?\s*\)$")
+# A short chunk repeated many times in a row: the model has lost its place.
+_REPEAT = re.compile(r"(.{1,16}?)\1{7,}", re.S)
 
 
 def clean_latex(raw: str) -> str:
-    """Normalise a model's answer into a bare LaTeX expression."""
+    """Normalise a model's answer into a bare, one-line LaTeX expression."""
     text = unicodedata.normalize("NFC", str(raw or "")).strip()
-    # Models sometimes echo a fenced code block.
     fence = re.match(r"^```(?:latex|tex)?\s*(.*?)\s*```$", text, re.S | re.I)
     if fence:
         text = fence.group(1).strip()
     for open_, close in _WRAPPERS:
-        if len(text) > len(open_) + len(close) and text.startswith(open_) and text.endswith(close):
+        if len(text) >= len(open_) + len(close) and text.startswith(open_) and text.endswith(close):
             inner = text[len(open_): -len(close)].strip()
-            if inner:
+            if not inner:
+                return ""  # delimiters around nothing: no equation
+            # "$a$ + $b$" is not one wrapped expression: don't strip that.
+            if not (open_ == "$" and re.search(r"(?<!\\)\$", inner)):
                 text = inner
                 break
-    # Collapse the line breaks a model adds for readability; a stored
-    # expression is one line, and LaTeX does not care.
-    return re.sub(r"\s*\n\s*", " ", text).strip()
+    text = re.sub(r"\s*\n\s*", " ", text).strip()
+    text = _TRAILING_NUMBER.sub("", text)
+    return _TRAILING_SPACE.sub("", text).strip()
 
 
-def to_latex(
-    image: bytes,
-    *,
-    filename: str = "equation.png",
-    content_type: str = "image/png",
-    url: str | None = None,
-    timeout: float | None = None,
-) -> str:
-    """Convert one cropped equation image to LaTeX.
+def looks_degenerate(latex: str) -> bool:
+    """Did the model run away instead of reading an equation?"""
+    return len(latex) >= MAX_SEQ_LEN * 3 or bool(_REPEAT.search(latex))
 
-    Raises LatexOcrUnavailable when no server is running (the caller should
-    report the feature as off, not as broken) and LatexOcrError when a server
-    answered but the conversion failed.
-    """
+
+# --- recognition -------------------------------------------------------------
+
+
+def _check_image(image: bytes) -> Any:
+    """Validate and decode the image with Pillow (an engine dependency)."""
     if not image:
         raise LatexOcrError("no image data")
     if len(image) > MAX_IMAGE_BYTES:
         raise LatexOcrError(
             f"image is {len(image) // 1024} KiB, over the {MAX_IMAGE_BYTES // 1024} KiB limit")
+    from PIL import Image
 
-    base = _base(url)
-    body, content_type_header = _multipart(image, filename, content_type)
-    req = urllib.request.Request(
-        base + "/predict/", data=body,
-        headers={"Content-Type": content_type_header, "Accept": "application/json"},
-    )
     try:
-        with urllib.request.urlopen(req, timeout=timeout or config.LATEX_OCR_TIMEOUT) as resp:
-            payload = resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300] if hasattr(e, "read") else ""
-        raise LatexOcrError(f"LaTeX-OCR returned HTTP {e.code}: {detail or e.reason}") from e
-    except (urllib.error.URLError, OSError) as e:
-        raise LatexOcrUnavailable(install_hint(base)) from e
+        img = Image.open(io.BytesIO(image))
+        img.load()
+    except Exception as e:  # noqa: BLE001
+        raise LatexOcrError(f"not a readable image: {e}") from e
+    if max(img.size) > MAX_IMAGE_SIDE:
+        raise LatexOcrError(f"image is {img.size[0]}x{img.size[1]}; select a single equation")
+    return img.convert("RGB")
 
-    # The server returns a JSON string. Fall back to the raw body so a slightly
-    # different server (or a proxy) still works rather than failing opaquely.
-    try:
-        decoded = json.loads(payload)
-    except ValueError:
-        decoded = payload
-    if isinstance(decoded, dict):   # some forks wrap it
-        decoded = decoded.get("latex") or decoded.get("result") or ""
-    if not isinstance(decoded, str):
-        raise LatexOcrError(f"LaTeX-OCR returned {type(decoded).__name__}, expected a string")
 
-    latex = clean_latex(decoded)
+def _png(img: Any) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def to_latex(image: bytes) -> dict[str, Any]:
+    """Convert one cropped equation image to LaTeX.
+
+    Returns ``{"latex", "seconds", "warning"}``. ``warning`` is non-empty when
+    the answer still looks unreliable after a retry: it is returned anyway,
+    for the user to correct, rather than thrown away.
+
+    Raises LatexOcrUnavailable when the optional engine or its model is not
+    installed (report the feature as off) and LatexOcrError when it ran but
+    failed. Never touches the network.
+    """
+    if not engine_installed() or missing_models():
+        raise LatexOcrUnavailable(install_hint())
+    img = _check_image(image)
+
+    started = time.perf_counter()
+    with _lock:  # one recognition at a time; also guards the lazy load
+        engine = _load_engine()
+
+        def run(data: bytes) -> str:
+            try:
+                raw, _elapsed = engine(data)
+            except Exception as e:  # noqa: BLE001
+                raise LatexOcrError(f"{ENGINE} could not read that region: {e}") from e
+            return clean_latex(raw)
+
+        latex = run(_png(img))
+        warning = ""
+        if looks_degenerate(latex):
+            w, h = img.size
+            smaller = img.resize((max(1, int(w * RETRY_SCALE)), max(1, int(h * RETRY_SCALE))))
+            retry = run(_png(smaller))
+            if retry and not looks_degenerate(retry):
+                latex = retry
+            else:
+                latex = min((x for x in (latex, retry) if x), key=len, default="")
+                warning = "This result looks unreliable; check it against the page."
     if not latex:
-        raise LatexOcrError("LaTeX-OCR found no equation in that region")
-    return latex
+        raise LatexOcrError("no equation found in that region")
+    return {"latex": latex, "seconds": round(time.perf_counter() - started, 3),
+            "warning": warning}
