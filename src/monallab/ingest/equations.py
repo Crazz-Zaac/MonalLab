@@ -28,6 +28,8 @@ from . import arxiv, arxiv_source
 #: Bump when parsing changes what it returns, so old caches are redone.
 PARSER_VERSION = 1
 MIN_TEXT_SCORE = 0.6
+SAME_PAGE_BONUS = 0.03
+AMBIGUOUS_MARGIN = 0.02  # tuned on 118 equations from 11 papers: 96 right, 0 wrong
 SHORT_NEEDLE = 24  # chars of squashed prose; see place_on_pages
 
 
@@ -154,7 +156,7 @@ def source_equations(
 
 # --- matching a selected region to a source equation -------------------------
 
-_NUMBER_IN_TEXT = re.compile(r"\(\s*([A-Z]?\d+(?:\.\d+)?[a-z]?)\s*\)\s*$")
+_NUMBER_IN_TEXT = re.compile(r"\(\s*((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-h]?)\s*\)\s*$")
 
 
 def _symbols(latex: str) -> str:
@@ -195,20 +197,33 @@ def match(
     want = _symbols(_NUMBER_IN_TEXT.sub("", text or ""))
     if len(want) < 3:
         return {"equation": None, "row": None, "by": "", "score": 0.0}
-    best, best_score, best_row = None, 0.0, None
+    # Each equation's best score (over itself and its rows). An equation on
+    # the selected page gets a small edge over one on the next page.
+    scored: list[tuple[float, float, dict[str, Any], dict[str, Any] | None]] = []
     for eq in equations:
         if not eq.get("display") or not near(eq):
             continue
-        cands = [(eq["latex"], None)] + [(r["latex"], r) for r in eq.get("rows", [])]
-        for latex, row in cands:
+        bonus = SAME_PAGE_BONUS if page is not None and eq.get("page") == page else 0.0
+        top: tuple[float, dict[str, Any] | None] = (0.0, None)
+        for latex, row in [(eq["latex"], None)] + [(r["latex"], r) for r in eq.get("rows", [])]:
             got = _symbols(latex)
-            if not got:
-                continue
-            score = difflib.SequenceMatcher(None, want, got, autojunk=False).ratio()
-            if score > best_score:
-                best, best_score, best_row = eq, score, row
-    if best_score < MIN_TEXT_SCORE:
-        return {"equation": None, "row": None, "by": "", "score": round(best_score, 3)}
+            if got:
+                score = difflib.SequenceMatcher(None, want, got, autojunk=False).ratio()
+                if score > top[0]:
+                    top = (score, row)
+        if top[0]:
+            scored.append((top[0] + bonus, top[0], eq, top[1]))
+    scored.sort(key=lambda t: t[0], reverse=True)
+    if not scored or scored[0][1] < MIN_TEXT_SCORE:
+        return {"equation": None, "row": None, "by": "",
+                "score": round(scored[0][1], 3) if scored else 0.0}
+    # Papers repeat themselves ("where z = g(eps, x)" in two equations): when a
+    # different equation scores about as well, the text cannot tell them
+    # apart, and no answer is better than a confident wrong one.
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < AMBIGUOUS_MARGIN:
+        return {"equation": None, "row": None, "by": "", "score": round(scored[0][1], 3),
+                "ambiguous": True}
+    _adj, best_score, best, best_row = scored[0]
     return {"equation": best, "row": best_row, "by": "text", "score": round(best_score, 3)}
 
 

@@ -176,3 +176,43 @@ def test_equations_route_says_502_when_offline(client, monkeypatch):
     monkeypatch.setattr(arxiv_source, "fetch_eprint", offline)
 
     assert client.get("/api/papers/v2017/equations").status_code == 502
+
+
+# --- matching: wrong answers are worse than none -----------------------------
+
+
+def _same(latex, number, page):
+    return {"display": True, "latex": latex, "numbers": [number], "rows": [], "page": page}
+
+
+def test_identical_equations_are_not_guessed_between():
+    # VAE repeats "where z = g(eps, x) and eps ~ p(eps)" in (6) and (7); text
+    # alone matched the wrong one.
+    eqs = [_same(r"z = g_\phi(\epsilon, x)", "6", 3), _same(r"z = g_\phi(\epsilon, x)", "7", 3)]
+
+    found = equations.match(eqs, page=3, text="z = g φ ( ε , x )")
+
+    assert found["equation"] is None and found.get("ambiguous") is True
+
+
+def test_the_equation_on_the_selected_page_wins_a_tie():
+    eqs = [_same(r"z = g_\phi(\epsilon, x)", "6", 3), _same(r"z = g_\phi(\epsilon, x)", "7", 4)]
+
+    found = equations.match(eqs, page=4, text="z = g φ ( ε , x )")
+
+    assert found["equation"]["numbers"] == ["7"]
+
+
+@pytest.mark.parametrize(("text", "number"), [
+    ("a = b (A.1)", "A.1"), ("a = b (12b)", "12b"), ("a = b (3.2.1)", "3.2.1"),
+    ("70.3 (185s)", ""),  # a timing in a table cell
+])
+def test_the_number_at_the_end_of_region_text(text, number):
+    # For the cell value, an equation that really is numbered "185s": only
+    # reading "(185s)" as a number would find it.
+    eqs = [_same("a = b", number or "185s", 1)]
+    found = equations.match(eqs, page=1, text=text)
+    if number:
+        assert found["by"] == "number" and found["equation"]["numbers"] == [number]
+    else:
+        assert found["by"] != "number", "a cell value is not an equation number"

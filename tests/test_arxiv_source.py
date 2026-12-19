@@ -222,3 +222,59 @@ def test_a_starred_align_is_split_into_rows_but_not_numbered():
     # ...and it does not advance the counter.
     assert _eqs(r"\begin{align*} a \\ b \end{align*}\begin{equation}c\end{equation}")[1][
         "numbers"] == ["1"]
+
+
+# --- regressions found by parsing 15 real e-prints ---------------------------
+
+
+def test_a_space_in_end_equation_does_not_merge_two_equations():
+    # Perelman's math/0211159 has "\end {equation}"; read as no end at all, it
+    # swallowed the next equation and shifted every later number by one.
+    eqs = _eqs(r"\begin{equation} a \end {equation} \begin {equation} b \end{equation}"
+               r"\begin{equation} c \end{equation}")
+
+    assert [(e["latex"], e["numbers"]) for e in eqs] == [("a", ["1"]), ("b", ["2"]), ("c", ["3"])]
+
+
+def test_a_number_this_row_macro_numbers_rows_of_a_starred_align():
+    # The VAE paper numbers 24 equations this way, inside align*.
+    files = {"main.tex": (
+        r"\documentclass{article}"
+        r"\newcommand{\eqnr}{\addtocounter{equation}{1}\tag{\theequation}}"
+        r"\begin{document}"
+        r"\begin{align*} a &= b \eqnr \\ c &= d \\ e &= f \eqnr\label{eq:e} \end{align*}"
+        r"\begin{equation} g \end{equation}"
+        r"\end{document}")}
+
+    a, g = src.parse_source(files)["equations"]
+
+    assert [r["number"] for r in a["rows"]] == ["1", "", "2"]
+    assert a["numbers"] == ["1", "2"] and g["numbers"] == ["3"]
+    assert "addtocounter" not in a["rows"][0]["latex"] and "tag" not in a["rows"][0]["latex"]
+
+
+def test_a_macro_that_wraps_the_equation_environment_is_expanded():
+    # Every equation in the Focal Loss paper is written \eqnnm{label}{body}.
+    files = {"main.tex": (
+        r"\documentclass{article}"
+        r"\newcommand{\eqnnm}[2]{\begin{equation}\label{eq:#1}#2\end{equation}\ignorespaces}"
+        r"\newcommand{\CE}{\mathrm{CE}}"
+        r"\begin{document}"
+        r"loss \eqnnm{ce}{\CE(p,y) = -\log(p)} and \eqnnm{fl}{\mathrm{FL} = -(1-p)^\gamma}"
+        r" then \eqnnm{broken}"  # called wrongly: left alone, no crash
+        r"\end{document}")}
+
+    out = src.parse_source(files)
+
+    ce, fl = out["equations"]
+    assert (ce["numbers"], ce["label"], ce["latex"]) == (["1"], "eq:ce", r"\CE(p,y) = -\log(p)")
+    assert (fl["numbers"], fl["label"]) == (["2"], "eq:fl")
+    assert out["macros"][r"\CE"] == r"\mathrm{CE}", "ordinary macros stay for KaTeX"
+
+
+def test_a_tag_in_a_starred_display_is_its_number():
+    eqs = _eqs(r"\begin{equation*} a \tag{A} \end{equation*}"
+               r"\[ b \tag{\theequation} \]"
+               r"\begin{equation} c \end{equation}")
+
+    assert [e["numbers"] for e in eqs] == [["A"], ["1"], ["2"]]

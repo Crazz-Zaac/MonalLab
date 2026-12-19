@@ -292,6 +292,16 @@ def plain_text(tex: str) -> str:
 
 _ROW_MARKERS = re.compile(r"\\(?:nonumber|notag)\b")
 _TAG = re.compile(r"\\tag\*?\s*\{([^{}]*)\}")
+# Counter commands authors use to number a row by hand (see _COUNTER_MACRO).
+_COUNTER_CMD = re.compile(
+    r"\\(?:addtocounter\s*\{equation\}\s*\{[^{}]*\}|(?:ref)?stepcounter\s*\{equation\})")
+
+
+def _tag_number(tag: str, counter: _Counter) -> str:
+    """A \\tag's printed number. ``\\tag{\\theequation}`` (the "number this
+    row" idiom, after a manual counter step) takes the next number."""
+    tag = tag.strip()
+    return counter.next() if tag == "\\theequation" else tag
 _LABEL = re.compile(r"\\label\s*\{([^{}]*)\}")
 
 
@@ -336,6 +346,7 @@ def _tidy(latex: str) -> str:
     latex = _LABEL.sub("", latex)
     latex = _ROW_MARKERS.sub("", latex)
     latex = _TAG.sub("", latex)
+    latex = _COUNTER_CMD.sub("", latex)
     latex = re.sub(r"[ \t]*\n[ \t]*", " ", latex)
     return re.sub(r" {2,}", " ", latex).strip()
 
@@ -403,8 +414,11 @@ class _Counter:
 
 _ENV_NAMES = "|".join(sorted(set(NUMBERED) | UNNUMBERED_DISPLAY, key=len, reverse=True))
 _SCAN = re.compile(
-    r"\\begin\{(?P<env>" + _ENV_NAMES + r")(?P<star>\*?)\}"
-    r"|\\begin\{subequations\}|\\end\{subequations\}"
+    # LaTeX accepts "\\end {equation}"; one real paper has it, and reading only
+    # "\\end{equation}" there merged two equations and shifted every later
+    # number by one.
+    r"\\begin\s*\{(?P<env>" + _ENV_NAMES + r")(?P<star>\*?)\}"
+    r"|\\begin\s*\{subequations\}|\\end\s*\{subequations\}"
     r"|\\(?:sub)*section\*?(?=[\s\[{])|\\appendix\b|\\chapter\*?(?=[\s\[{])"
     # The lookbehinds keep a `\\[3pt]` line break and an escaped `\$` from
     # opening maths.
@@ -428,7 +442,7 @@ def extract_equations(body: str, *, per_section: bool = False) -> list[dict[str,
         m = _SCAN.search(body, i)
         if not m:
             break
-        tok = m.group(0)
+        tok = re.sub(r"\s+", "", m.group(0)) if m.group(0).startswith("\\") else m.group(0)
         start = m.start()
         if tok.startswith("\\begin{subequations"):
             counter.begin_sub()
@@ -455,18 +469,19 @@ def extract_equations(body: str, *, per_section: bool = False) -> list[dict[str,
         args = ""
         if env:
             star = bool(m.group("star"))
-            end_tok = f"\\end{{{env}{'*' if star else ''}}}"
-            j = body.find(end_tok, m.end())
-            if j < 0:
+            end_re = re.compile(r"\\end\s*\{" + re.escape(env + ("*" if star else "")) + r"\}")
+            end_m = end_re.search(body, m.end())
+            if not end_m:
                 i = m.end()
                 continue
+            j = end_m.start()
             inner_start = m.end()
             if env == "alignat":
                 g = read_group(body, inner_start)
                 if g:
                     args, inner_start = g[0], g[1]
             raw = body[inner_start:j]
-            end = j + len(end_tok)
+            end = end_m.end()
             display = env != "math"
             numbered = env in NUMBERED and not star
         else:
@@ -508,7 +523,7 @@ def extract_equations(body: str, *, per_section: bool = False) -> list[dict[str,
             for row in _split_rows(raw):
                 tag = _TAG.search(row)
                 if tag:
-                    num = tag.group(1).strip()
+                    num = _tag_number(tag.group(1), counter)
                 elif _ROW_MARKERS.search(row) or not numbered:
                     num = ""
                 else:
@@ -516,11 +531,12 @@ def extract_equations(body: str, *, per_section: bool = False) -> list[dict[str,
                 if num:
                     numbers.append(num)
                 rows_out.append({"number": num, "latex": _tidy(row)})
-        elif numbered:
+        elif display:
+            # \tag prints in starred environments too (equation*, \[ \]).
             tag = _TAG.search(raw)
             if tag:
-                numbers.append(tag.group(1).strip())
-            elif not _ROW_MARKERS.search(raw):
+                numbers.append(_tag_number(tag.group(1), counter))
+            elif numbered and not _ROW_MARKERS.search(raw):
                 numbers.append(counter.next())
 
         latex = _tidy(raw)
@@ -549,8 +565,63 @@ def parse_source(files: dict[str, str]) -> dict[str, Any]:
     per_section = bool(re.search(
         r"\\numberwithin\s*\{equation\}\s*\{section\}"
         r"|\\counterwithin\s*\{equation\}\s*\{section\}", preamble))
+    macros = extract_macros(preamble)
     return {
-        "equations": extract_equations(body, per_section=per_section),
-        "macros": extract_macros(preamble),
+        "equations": extract_equations(
+            expand_counter_macros(body, macros), per_section=per_section),
+        "macros": macros,
         "files": len(files),
     }
+
+
+_STRUCTURAL = re.compile(
+    r"\\begin\s*\{(?:" + "|".join(sorted(set(NUMBERED) | UNNUMBERED_DISPLAY | {"subequations"}))
+    + r")\*?\}|\\\[|\$\$")
+
+
+def expand_counter_macros(body: str, macros: dict[str, str], passes: int = 3) -> str:
+    """Inline author macros that make or number an equation.
+
+    Two idioms hide equations from a parser that only reads environments:
+    a macro that numbers one row by hand,
+    ``\\newcommand{\\numberthis}{\\addtocounter{equation}{1}\\tag{\\theequation}}``
+    (24 of the VAE paper's equations), and a macro that wraps the whole
+    environment, ``\\newcommand{\\eqnnm}[2]{\\begin{equation}\\label{eq:#1}#2\\end{equation}}``
+    (every equation in the Focal Loss paper). Only such macros are expanded;
+    the rest stay as written, for KaTeX's ``macros``.
+    """
+    wanted = {
+        name: value for name, value in macros.items()
+        if _COUNTER_CMD.search(value) or _TAG.search(value) or _STRUCTURAL.search(value)
+    }
+    for _ in range(passes):
+        changed = False
+        for name, value in wanted.items():
+            n_args = max((int(d) for d in re.findall(r"#(\d)", value)), default=0)
+            pattern = re.compile(re.escape(name) + r"(?![A-Za-z@])")
+            out, i = [], 0
+            for m in pattern.finditer(body):
+                if m.start() < i:
+                    continue
+                j, args = m.end(), []
+                for _k in range(n_args):
+                    g = read_group(body, j)
+                    if not g:
+                        break
+                    args.append(g[0])
+                    j = g[1]
+                if len(args) < n_args:
+                    continue  # not called the way it was defined: leave it
+                text = value
+                for k, a in enumerate(args, start=1):
+                    text = text.replace(f"#{k}", a)
+                out.append(body[i:m.start()])
+                out.append(text)
+                i = j
+                changed = True
+            if out:
+                out.append(body[i:])
+                body = "".join(out)
+        if not changed:
+            break
+    return body

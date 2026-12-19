@@ -58,9 +58,11 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_SIDE = 4000
 
 # The engine's own default allows 512 tokens. A model that loses its place
-# emits filler (`\;\;\;…`) until that limit, which took 17 s on a laptop. One
-# equation needs far fewer, so the ceiling is lowered to bound the worst case.
-MAX_SEQ_LEN = 256
+# emits filler (`\;\;\;…`) or a made-up multi-line array until that limit,
+# which took 17 s on a laptop. Measured on 64 real equations from 12 papers:
+# correct results ran to 173 tokens and failed ones mostly to 178-256, so the
+# ceiling sits just above the longest correct one.
+MAX_SEQ_LEN = 192
 # On a degenerate answer, try once more with the crop shrunk by this factor:
 # in testing, the same equation read cleanly a little smaller.
 RETRY_SCALE = 0.7
@@ -232,7 +234,7 @@ _TRAILING_SPACE = re.compile(
 # it off with \quad/\qquad; a plain space before "(3)" is maths, and stays.
 _TRAILING_NUMBER = re.compile(
     r"(?:\s|\\[,;:! ]|~)*\\q?quad(?:\s|\\[,;:! ]|\\q?quad|~)*"
-    r"\(\s*[A-Z]?\d+(?:\.\d+)?[a-z]?\s*\)$")
+    r"\(\s*(?:[A-Z]\.?)?\d+(?:\.\d+)*[a-h]?\s*\)$")
 # A short chunk repeated many times in a row: the model has lost its place.
 _REPEAT = re.compile(r"(.{1,16}?)\1{7,}", re.S)
 

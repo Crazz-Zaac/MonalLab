@@ -103,6 +103,7 @@ def no_network(monkeypatch):
     # for real on a crop of "Attention Is All You Need")...
     (r"\mathrm{softmax}(x)V\qquad\qquad(1)", r"\mathrm{softmax}(x)V"),
     (r"a=b \quad (2.1a)", "a=b"),
+    (r"a=b \qquad (A.1)", "a=b"),
     # ...but a bracketed term with no spacing before it is maths.
     (r"f(1)", r"f(1)"),
     (r"x^{2}+(3)", r"x^{2}+(3)"),
