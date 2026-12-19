@@ -429,11 +429,11 @@ def cmd_math_status(args) -> None:
     from .llm import latexocr
 
     st = latexocr.status()
-    print(f"engine     {st['engine']}: "
-          + ("installed" if st["engine_installed"]
-             else 'not installed (pip install "monallab[math]")'))
-    print(f"model      {st['model_dir']}: "
-          + ("present" if st["models_present"] else "not downloaded"))
+    missing = 'not installed (pip install "monallab[math]")'
+    engine = "installed" if st["engine_installed"] else missing
+    model = "present" if st["models_present"] else "not downloaded"
+    print(f"engine     {st['engine']}: {engine}")
+    print(f"model      {st['model_dir']}: {model}")
     print("equation OCR is " + ("ready" if st["available"] else "off"))
     if st["detail"]:
         print(st["detail"])
