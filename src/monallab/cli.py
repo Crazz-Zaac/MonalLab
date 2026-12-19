@@ -9,6 +9,8 @@
     monal serve [--host H --port N]           open the local reading/highlight web UI
                                               (image/video review tool at /vision/)
     monal math status | download              optional equation OCR (#64)
+    monal rm PAPER_ID [--pdf-only] [--yes]    move a paper (or just its PDF) to the trash
+    monal trash list | restore ENTRY | empty [ENTRY] --yes
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
 
@@ -466,6 +468,85 @@ def cmd_math_download(args) -> None:
              ' Install the engine too: pip install "monallab[math]"'))
 
 
+def _size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n} B"
+
+
+def cmd_rm(args) -> None:
+    from .core import trash
+
+    proj = Project.find()
+    try:
+        plan = trash.plan(proj, args.paper_id, pdf_only=args.pdf_only)
+    except KeyError:
+        raise SystemExit(f"unknown paper: {args.paper_id}") from None
+    if not plan["files"]:
+        raise SystemExit(f"{args.paper_id} has no PDF on disk; nothing to delete")
+    what = "its PDF" if args.pdf_only else "the paper"
+    print(f"Move {what} to the trash: {plan['title']} ({plan['tier']})")
+    for f in plan["files"]:
+        print(f"  {f['path']}  ({_size(f['bytes'])})")
+    if args.pdf_only:
+        print(f"  The paper and its {plan['n_highlights']} highlight(s) stay.")
+    else:
+        print(f"  {plan['highlights_lost']} highlight(s) go with it, and leave the search index.")
+    if not args.yes:
+        try:
+            answer = input("Continue? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes"):
+            raise SystemExit("cancelled; nothing was moved")
+    out = trash.delete(proj, args.paper_id, pdf_only=args.pdf_only)
+    print(f"moved to {trash.trash_root(proj).relative_to(proj.root)}/{out['entry']}")
+    print(f"undo: monal trash restore {out['entry']}")
+
+
+def cmd_trash_list(args) -> None:
+    from .core import trash
+
+    entries = trash.list_trash(Project.find())
+    if not entries:
+        print("the trash is empty")
+        return
+    for m in entries:
+        what = "PDF of" if m["kind"] == "pdf" else "paper"
+        print(f"{m['entry']}\n  {what} {m['title']}  ({_size(m['bytes'])}, "
+              f"{len(m['files'])} file(s), deleted {m['deleted_at'][:16].replace('T', ' ')})")
+
+
+def cmd_trash_restore(args) -> None:
+    from .core import trash
+
+    try:
+        out = trash.restore(Project.find(), args.entry)
+    except trash.UnknownEntry:
+        raise SystemExit(f"no trash entry: {args.entry} (see `monal trash list`)") from None
+    except trash.TrashError as e:
+        raise SystemExit(f"not restored: {e}") from None
+    for path in out["restored"]:
+        print(f"restored {path}")
+    if out["kind"] == "paper" and out["n_highlights"]:
+        print("its highlights are back; run `monal index` to make them searchable again")
+
+
+def cmd_trash_empty(args) -> None:
+    from .core import trash
+
+    if not args.yes:
+        raise SystemExit("this deletes for good; run again with --yes to confirm")
+    try:
+        out = trash.empty(Project.find(), args.entry)
+    except trash.UnknownEntry:
+        raise SystemExit(f"no trash entry: {args.entry}") from None
+    print(f"deleted {out['entries']} entr{'y' if out['entries'] == 1 else 'ies'} "
+          f"for good, {_size(out['bytes'])} freed")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="monal", description="MonalLab Phase 0 wedge")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -536,6 +617,24 @@ def build_parser() -> argparse.ArgumentParser:
     msub.add_parser("status", help="is equation OCR installed?").set_defaults(func=cmd_math_status)
     msub.add_parser("download", help="fetch the OCR model once (~180 MB, verified)").set_defaults(
         func=cmd_math_download)
+
+    s = sub.add_parser("rm", help="move a paper, or just its PDF, to the trash (#81)")
+    s.add_argument("paper_id")
+    s.add_argument("--pdf-only", action="store_true",
+                   help="delete only the PDF; keep the paper and its highlights")
+    s.add_argument("--yes", action="store_true", help="don't ask for confirmation")
+    s.set_defaults(func=cmd_rm)
+
+    s = sub.add_parser("trash", help="list, restore or empty the trash (#81)")
+    tsub = s.add_subparsers(dest="target", required=True)
+    tsub.add_parser("list", help="what is in the trash").set_defaults(func=cmd_trash_list)
+    t = tsub.add_parser("restore", help="put an entry's files back")
+    t.add_argument("entry")
+    t.set_defaults(func=cmd_trash_restore)
+    t = tsub.add_parser("empty", help="delete trash entries for good")
+    t.add_argument("entry", nargs="?", help="one entry (default: all)")
+    t.add_argument("--yes", action="store_true", help="required: this cannot be undone")
+    t.set_defaults(func=cmd_trash_empty)
 
     s = sub.add_parser("search", help="search your highlights")
     s.add_argument("query")

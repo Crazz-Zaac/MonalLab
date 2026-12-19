@@ -1,0 +1,275 @@
+"""Deleting a paper's PDF, or the whole paper, into a recoverable trash (#81).
+
+Two operations, kept apart on purpose, because the JSON sidecar is the durable
+asset and the PDF is replaceable:
+
+* **delete the PDF** — the paper's PDF (and any archived arXiv versions of it)
+  go to the trash. The sidecar and every highlight stay; the reader still
+  opens the paper and shows them.
+* **delete the paper** — the PDFs *and* the sidecar go, so its highlights and
+  notes go with it, and they leave the search index.
+
+Nothing is unlinked: files are moved to ``.monal/trash/<entry>/`` with a
+``manifest.json`` saying where each came from, and :func:`restore` puts them
+back. Only :func:`empty` deletes for good, and only the CLI offers it.
+
+Derived data for the paper is removed, not trashed, because it is rebuilt on
+demand: the repaired-PDF copy, the parsed bibliography, figures, outline and
+equation caches.
+
+Paths come from the project's own files, never from a caller: a paper is
+found by id among the sidecars on disk (:func:`locate`), and a manifest's paths
+are checked to stay inside the literature folder before anything is moved.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .. import config
+from ..schemas import load_sidecar
+
+TRASH_DIR = "trash"
+MANIFEST = "manifest.json"
+# Per-paper caches in .monal/citecache, keyed by a hash of the paper id.
+CITECACHE_KINDS = ("bib", "figs", "outline")
+
+
+class TrashError(RuntimeError):
+    """Base class for trash failures."""
+
+
+class NothingToDelete(TrashError):
+    """The paper has no PDF to delete."""
+
+
+class UnknownEntry(TrashError):
+    """No trash entry by that name."""
+
+
+class RestoreConflict(TrashError):
+    """A file the entry would restore already exists; nothing was moved."""
+
+
+# --- finding things ------------------------------------------------------------
+
+
+def trash_root(project: Any) -> Path:
+    return project.root / config.INDEX_DIR / TRASH_DIR
+
+
+def locate(project: Any, paper_id: str) -> tuple[Path, str] | None:
+    """(sidecar, tier) for a paper id, or None. Only ids found on disk match."""
+    for sidecar, tier in project.iter_sidecars():
+        if sidecar.stem == paper_id:
+            return sidecar, tier
+    return None
+
+
+def pdf_files(sidecar: Path) -> list[Path]:
+    """The paper's PDF and its archived arXiv versions (``<id>.v3.pdf``), plus a
+    half-finished update download (``<id>.v4.download``).
+
+    A file that is another paper's own PDF is never included: ``a.v2.pdf`` is
+    paper ``a.v2``'s if ``a.v2.json`` exists.
+    """
+    stem = sidecar.stem
+    pattern = re.compile(rf"^{re.escape(stem)}(?:\.v[^./]+)?\.(?:pdf|download)$")
+    out = []
+    for p in sidecar.parent.iterdir():
+        if not p.is_file() or not pattern.match(p.name):
+            continue
+        if p.stem != stem and p.with_suffix(".json").exists():
+            continue  # another paper's PDF that happens to share the prefix
+        out.append(p)
+    return sorted(out, key=lambda p: (p.name != f"{stem}.pdf", p.name))
+
+
+def _rel(project: Any, path: Path) -> str:
+    return path.resolve().relative_to(project.root.resolve()).as_posix()
+
+
+# --- planning and deleting -------------------------------------------------------
+
+
+def plan(project: Any, paper_id: str, *, pdf_only: bool) -> dict[str, Any]:
+    """What a delete would move, without moving anything.
+
+    Used for the confirmation the UI and the CLI show first.
+    """
+    found = locate(project, paper_id)
+    if found is None:
+        raise KeyError(paper_id)
+    sidecar, tier = found
+    paper = load_sidecar(sidecar)
+    files = pdf_files(sidecar) + ([] if pdf_only else [sidecar])
+    n = len(paper.highlights)
+    return {
+        "paper_id": paper_id,
+        "title": paper.title or paper_id,
+        "tier": tier,
+        "kind": "pdf" if pdf_only else "paper",
+        "files": [{"path": _rel(project, f), "bytes": f.stat().st_size} for f in files],
+        "bytes": sum(f.stat().st_size for f in files),
+        "n_highlights": n,
+        # The number that matters for the confirmation: what is lost.
+        "highlights_lost": 0 if pdf_only else n,
+    }
+
+
+def delete(project: Any, paper_id: str, *, pdf_only: bool) -> dict[str, Any]:
+    """Move the paper's PDF (``pdf_only``) or the whole paper to the trash.
+
+    Returns the trash entry's manifest, plus what else was cleaned up.
+    Raises KeyError for an unknown paper and NothingToDelete when there is no
+    PDF to delete.
+    """
+    p = plan(project, paper_id, pdf_only=pdf_only)
+    if not p["files"]:
+        raise NothingToDelete(f"{paper_id} has no PDF on disk")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    entry = f"{stamp}-{paper_id}-{p['kind']}"
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    manifest = {**p, "entry": entry, "deleted_at": datetime.now(timezone.utc).isoformat()}
+    # Written before anything moves, so an interrupted delete is still
+    # restorable from what did move.
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for f in p["files"]:
+            src = project.root / f["path"]
+            target = dest / "files" / f["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(target))
+            moved.append((src, target))
+    except Exception:
+        for src, target in reversed(moved):  # put back what had moved
+            shutil.move(str(target), str(src))
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+    manifest["caches_removed"] = clear_caches(project, paper_id)
+    if not pdf_only:
+        manifest["index"] = remove_from_index(project, paper_id)
+    return manifest
+
+
+def clear_caches(project: Any, paper_id: str) -> list[str]:
+    """Remove the paper's derived files (all rebuilt on demand)."""
+    from ..ingest.citations import _cache_path
+
+    base = project.root / config.INDEX_DIR
+    candidates = [base / "pdfcache" / f"{paper_id}.pdf"]
+    candidates += [_cache_path(project, kind, paper_id) for kind in CITECACHE_KINDS]
+    candidates += [base / "equations" / f"{paper_id}.{k}.json" for k in ("source", "ocr")]
+    removed = []
+    for c in candidates:
+        if c.is_file():
+            c.unlink()
+            removed.append(_rel(project, c))
+    return removed
+
+
+def remove_from_index(project: Any, paper_id: str) -> dict[str, Any]:
+    """Drop the paper's highlights from the search index (no Ollama needed).
+
+    Never raises: a missing index or sqlite-vec is reported, and a Reindex
+    later gives the same result.
+    """
+    db_path = project.index_db
+    if not db_path.exists():
+        return {"removed": 0, "note": "no index yet"}
+    try:
+        from ..storage.index import connect
+
+        db = connect(db_path)
+    except Exception as e:  # noqa: BLE001
+        return {"removed": 0, "note": f"index not updated ({e}); Reindex to drop them"}
+    try:
+        rowids = [r[0] for r in db.execute(
+            "SELECT rowid FROM highlights WHERE paper_id = ?", (paper_id,))]
+        for table in ("vec_highlights", "fts_highlights", "highlights"):
+            db.executemany(f"DELETE FROM {table} WHERE rowid = ?", [(r,) for r in rowids])
+        db.commit()
+    finally:
+        db.close()
+    return {"removed": len(rowids), "note": ""}
+
+
+# --- the trash -----------------------------------------------------------------------
+
+
+def _entry_dir(project: Any, entry: str) -> Path:
+    """The entry's folder, found by listing the trash (never by joining a path)."""
+    root = trash_root(project)
+    if root.exists():
+        for d in root.iterdir():
+            if d.is_dir() and d.name == entry and (d / MANIFEST).is_file():
+                return d
+    raise UnknownEntry(entry)
+
+
+def _manifest(d: Path) -> dict[str, Any]:
+    return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+
+
+def list_trash(project: Any) -> list[dict[str, Any]]:
+    """Every trash entry's manifest, newest first."""
+    root = trash_root(project)
+    if not root.exists():
+        return []
+    out = []
+    for d in root.iterdir():
+        if d.is_dir() and (d / MANIFEST).is_file():
+            try:
+                out.append(_manifest(d))
+            except (OSError, ValueError):
+                continue
+    return sorted(out, key=lambda m: m.get("deleted_at", ""), reverse=True)
+
+
+def restore(project: Any, entry: str) -> dict[str, Any]:
+    """Move an entry's files back where they were, and drop the entry.
+
+    Refuses, moving nothing, if any destination already exists or a manifest
+    path would land outside the literature folder.
+    """
+    d = _entry_dir(project, entry)
+    m = _manifest(d)
+    literature = project.literature.resolve()
+    pairs = []
+    for f in m["files"]:
+        dst = (project.root / f["path"]).resolve()
+        if literature not in dst.parents:
+            raise TrashError(f"refusing to restore outside literature/: {f['path']}")
+        src = d / "files" / f["path"]
+        if not src.exists():
+            continue  # never moved (an interrupted delete)
+        pairs.append((src, dst))
+    conflicts = [_rel(project, dst) for _src, dst in pairs if dst.exists()]
+    if conflicts:
+        raise RestoreConflict("already exists: " + ", ".join(conflicts))
+    for src, dst in pairs:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+    shutil.rmtree(d)
+    return {**m, "restored": [_rel(project, dst) for _src, dst in pairs]}
+
+
+def empty(project: Any, entry: str | None = None) -> dict[str, Any]:
+    """Delete trash entries for good: one, or all. The only irreversible step."""
+    entries = [_entry_dir(project, entry)] if entry else [
+        d for d in (trash_root(project).iterdir() if trash_root(project).exists() else [])
+        if d.is_dir()]
+    freed = 0
+    for d in entries:
+        freed += sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
+        shutil.rmtree(d)
+    return {"entries": len(entries), "bytes": freed}
