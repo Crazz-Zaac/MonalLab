@@ -1,0 +1,30 @@
+{
+  // Keep VS Code's memory down on this project: don't index or watch the
+  // virtualenv (onnxruntime, numpy, OpenCV...), the paper library, the caches
+  // or the vendored minified JS. Imports from .venv still resolve.
+  "python.analysis.exclude": [
+    "**/.venv",
+    "**/.monal",
+    "**/literature",
+    "**/frontend/vendor",
+    "**/__pycache__",
+    "**/.ruff_cache",
+    "**/.pytest_cache"
+  ],
+  "python.analysis.indexing": true,
+  "python.analysis.userFileIndexingLimit": 2000,
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/.monal/**": true,
+    "**/literature/**": true,
+    "**/frontend/vendor/**": true,
+    "**/__pycache__/**": true,
+    "**/.ruff_cache/**": true,
+    "**/.pytest_cache/**": true
+  },
+  "search.exclude": {
+    "**/.venv": true,
+    "**/.monal": true,
+    "**/frontend/vendor": true
+  }
+}

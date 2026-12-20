@@ -13,8 +13,8 @@
   <meta property="og:description" content="Highlight papers, search your highlights by meaning, and keep every annotation in portable files on your own machine.">
   <meta property="og:url" content="https://monallab.com/">
   <meta property="og:image" content="https://monallab.com/assets/highlights-light.webp">
-  <meta name="theme-color" content="#f7f4ee" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
   <style>
     @font-face {
       font-family: "Inter"; font-style: normal; font-display: swap; font-weight: 100 900;
@@ -28,12 +28,12 @@
     }
 
     :root {
-      --bg: #f7f4ee;          /* paper */
+      --bg: #ffffff;
       --surface: #ffffff;
-      --sunk: #efeae0;
+      --sunk: #f6f7f9;
       --text: #1b2230;        /* ink */
       --muted: #5f6676;
-      --line: #e2dccf;
+      --line: #e5e7eb;
       --accent: #ffd54a;      /* the app's highlight yellow */
       --accent-ink: #7a5d0c;
       --teal: #12806f;        /* monal plumage */
@@ -43,14 +43,6 @@
       --code-text: #e6e8ec;
       --radius: 14px;
       --max: 1120px;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #111318; --surface: #181b22; --sunk: #14171d;
-        --text: #e6e8ec; --muted: #9aa3b2; --line: #2a2f3a;
-        --accent-ink: #ffd54a; --teal: #3fc1ad; --blue: #7aa5f0; --copper: #e3895b;
-        --code-bg: #0b0d11;
-      }
     }
 
     * { box-sizing: border-box; }
@@ -92,7 +84,6 @@
     .eyebrow { display: inline-block; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; margin-bottom: 22px; }
     h1 { font-size: clamp(36px, 6vw, 62px); line-height: 1.06; letter-spacing: -0.035em; margin: 0 auto 20px; max-width: 15ch; font-weight: 750; }
     h1 mark { background: linear-gradient(transparent 58%, var(--accent) 58%, var(--accent) 92%, transparent 92%); color: inherit; padding: 0 .08em; }
-    @media (prefers-color-scheme: dark) { h1 mark { background: linear-gradient(transparent 58%, #6b5e1f 58%, #6b5e1f 92%, transparent 92%); } }
     .lede { font-size: clamp(18px, 2.2vw, 21px); color: var(--muted); max-width: 60ch; margin: 0 auto 32px; }
     .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
     .shot { margin: 56px auto 0; max-width: 1040px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(27, 34, 48, .35); background: var(--surface); }
@@ -194,7 +185,6 @@
 
         <figure class="shot" style="margin-bottom:0">
           <picture>
-            <source srcset="assets/highlights-dark.webp" media="(prefers-color-scheme: dark)">
             <img src="assets/highlights-light.webp" width="1600" height="1000" alt="The MonalLab Highlights page: highlights from four sample papers, grouped by paper, with colour filters, tags, a semantic/keyword search switch, and Copy as quote, Copy as citation and Open at page buttons.">
           </picture>
         </figure>
