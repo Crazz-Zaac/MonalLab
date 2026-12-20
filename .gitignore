@@ -237,3 +237,6 @@ literature/
 # CAN be committed in a research project — but this repo is MonalLab's source,
 # where it would just be local library data, like literature/ above.
 /matrix.json
+
+# Local Docker workspace mount
+/workspace/
