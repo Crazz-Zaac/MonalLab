@@ -1,0 +1,27 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: monallab-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+
+  monallab:
+    build: .
+    container_name: monallab
+    ports:
+      - "8787:8787"
+    environment:
+      - MONAL_OLLAMA_URL=http://ollama:11434
+      - MONAL_FRONTEND_DIR=/app/frontend
+    volumes:
+      - ./workspace:/workspace
+      - monallab_cache:/root/.cache/monallab
+    working_dir: /workspace
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  monallab_cache:
