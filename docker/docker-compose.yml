@@ -1,3 +1,10 @@
+# Pinned, because Compose otherwise names the project after this file's own
+# directory. From docker/ that would be "docker" — which renames every volume
+# and network (monallab_ollama_data -> docker_ollama_data, orphaning any models
+# already pulled) and shares a namespace with every other project that keeps
+# its compose file in a docker/ folder.
+name: monallab
+
 services:
   ollama:
     image: ollama/ollama:latest
@@ -7,7 +14,9 @@ services:
     restart: unless-stopped
 
   monallab:
-    build: .
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
     container_name: monallab
     ports:
       - "8787:8787"
@@ -15,7 +24,7 @@ services:
       - MONAL_OLLAMA_URL=http://ollama:11434
       - MONAL_FRONTEND_DIR=/app/frontend
     volumes:
-      - ./workspace:/workspace
+      - ../workspace:/workspace
       - monallab_cache:/root/.cache/monallab
     working_dir: /workspace
     depends_on:

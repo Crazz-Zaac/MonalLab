@@ -88,6 +88,29 @@ Recognition is good on typical formulas and weak on long words set in maths
 **recognised**, and you can correct it before saving. Without the extra,
 arXiv-source equations and typing LaTeX by hand still work.
 
+### Optional: run it in Docker
+
+The Docker files live in `docker/`. The build context is the repository root,
+so run Compose against the file rather than from inside that folder:
+
+```bash
+docker compose -f docker/docker-compose.yml up --build
+```
+
+This brings up MonalLab on <http://localhost:8787> alongside an Ollama
+container for embeddings. Your library is the `workspace/` directory at the
+repository root, bind-mounted into the container; everything else stays in
+named volumes, including `~/.cache/monallab`, so `monal math download` is paid
+once rather than on every rebuild:
+
+```bash
+docker compose -f docker/docker-compose.yml exec monallab monal math download
+docker compose -f docker/docker-compose.yml exec ollama ollama pull nomic-embed-text
+```
+
+`.dockerignore` stays at the repository root because Docker only reads it from
+the root of the build context, not from beside the Dockerfile.
+
 ## Quick demo (30 seconds)
 
 Load a few bundled sample papers and feel the wedge before committing your own
@@ -259,4 +282,8 @@ tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid
   test_web.py          # web API: list/get papers, add/delete highlights; static pages
+docker/
+  Dockerfile           # built with the repository root as the context
+  docker-compose.yml   # MonalLab + Ollama; run with `-f docker/docker-compose.yml`
+.dockerignore          # stays at the root: Docker reads it from the context root
 ```
