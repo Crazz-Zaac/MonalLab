@@ -633,6 +633,25 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         return citegraph.suggestions(proj, limit=limit, allow_network=refresh)
 
+    @app.get("/api/map")
+    def get_map(refresh: bool = False) -> dict[str, Any]:
+        """The library's topic map (#104): points, labelled clusters, gaps.
+
+        Cached until a paper's text changes; `refresh=true` recomputes. Never
+        touches the network for suggestions (cache only), and falls back to a
+        word-overlap map when Ollama is down: the response's `mode` and
+        `message` say which map you got.
+        """
+        from ..core import topicmap
+        from ..ingest import citegraph
+        from ..llm.embeddings import embed
+
+        try:
+            suggested = citegraph.suggestions(proj, allow_network=False)
+        except Exception:  # noqa: BLE001 — the map must not fail on #61
+            suggested = []
+        return topicmap.build(proj, embed=embed, suggestions=suggested, refresh=refresh)
+
     @app.post("/api/citations/resolve")
     def resolve_citation(body: CitationQuery) -> dict[str, Any]:
         """Look a reference string up in OpenAlex (disk-cached).
