@@ -453,6 +453,58 @@ def create_app(project: Project | None = None) -> FastAPI:
         save_sidecar(paper, sc)
         return _paper_summary(paper, tier, sc.with_suffix(".pdf").exists())
 
+    # --- deleting, into a recoverable trash (#81) ---------------------------
+    # Ids go through _resolve (only papers found on disk); trash entries are
+    # found by listing the trash. Emptying the trash, the one irreversible
+    # step, is deliberately CLI-only (`monal trash empty --yes`).
+
+    @app.get("/api/papers/{paper_id}/delete-plan")
+    def delete_plan(paper_id: str, pdf_only: bool = False) -> dict[str, Any]:
+        """What a delete would move, for the confirmation shown first."""
+        from ..core import trash
+
+        _resolve(proj, paper_id)
+        return trash.plan(proj, paper_id, pdf_only=pdf_only)
+
+    def _trash_delete(paper_id: str, pdf_only: bool) -> dict[str, Any]:
+        from ..core import trash
+
+        _resolve(proj, paper_id)
+        try:
+            return trash.delete(proj, paper_id, pdf_only=pdf_only)
+        except trash.NothingToDelete as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+
+    @app.delete("/api/papers/{paper_id}/pdf")
+    def delete_pdf(paper_id: str) -> dict[str, Any]:
+        """Move the paper's PDF to the trash; the sidecar and highlights stay."""
+        return _trash_delete(paper_id, pdf_only=True)
+
+    @app.delete("/api/papers/{paper_id}")
+    def delete_paper(paper_id: str) -> dict[str, Any]:
+        """Move the paper (PDFs and sidecar) to the trash; drop it from the index."""
+        return _trash_delete(paper_id, pdf_only=False)
+
+    @app.get("/api/trash")
+    def list_trash() -> list[dict[str, Any]]:
+        from ..core import trash
+
+        return trash.list_trash(proj)
+
+    @app.post("/api/trash/{entry}/restore")
+    def restore_trash(entry: str) -> dict[str, Any]:
+        """Put a trash entry's files back. 409, moving nothing, on a conflict."""
+        from ..core import trash
+
+        try:
+            return trash.restore(proj, entry)
+        except trash.UnknownEntry as e:
+            raise HTTPException(status_code=404, detail=f"no trash entry: {entry}") from e
+        except trash.RestoreConflict as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        except trash.TrashError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
     @app.get("/api/papers/{paper_id}/pdf")
     def get_pdf(paper_id: str, repair: bool = False) -> FileResponse:
         sc, _tier, _paper = _resolve(proj, paper_id)

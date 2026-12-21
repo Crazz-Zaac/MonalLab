@@ -88,6 +88,29 @@ Recognition is good on typical formulas and weak on long words set in maths
 **recognised**, and you can correct it before saving. Without the extra,
 arXiv-source equations and typing LaTeX by hand still work.
 
+### Optional: run it in Docker
+
+The Docker files live in `docker/`. The build context is the repository root,
+so run Compose against the file rather than from inside that folder:
+
+```bash
+docker compose -f docker/docker-compose.yml up --build
+```
+
+This brings up MonalLab on <http://localhost:8787> alongside an Ollama
+container for embeddings. Your library is the `workspace/` directory at the
+repository root, bind-mounted into the container; everything else stays in
+named volumes, including `~/.cache/monallab`, so `monal math download` is paid
+once rather than on every rebuild:
+
+```bash
+docker compose -f docker/docker-compose.yml exec monallab monal math download
+docker compose -f docker/docker-compose.yml exec ollama ollama pull nomic-embed-text
+```
+
+`.dockerignore` stays at the repository root because Docker only reads it from
+the root of the build context, not from beside the Dockerfile.
+
 ## Quick demo (30 seconds)
 
 Load a few bundled sample papers and feel the wedge before committing your own
@@ -141,6 +164,13 @@ monal search "long-range dependencies" --keyword
 
 # See exactly what's in the index (counts + per-highlight, needs no Ollama)
 monal inspect db           # add --full to stop truncating snippets
+
+# Remove things (moved to .monal/trash/, never unlinked)
+monal rm kipf2017 --pdf-only   # just the PDF: the paper and its highlights stay
+monal rm kipf2017              # the whole paper: PDF, sidecar and highlights
+monal trash list               # what's in the trash
+monal trash restore <entry>    # put it back (refuses to overwrite anything)
+monal trash empty --yes        # delete for good: the only irreversible step
 ```
 
 ## Reading UI (Phase 1, optional)
@@ -156,9 +186,13 @@ monal serve --open          # http://127.0.0.1:8787  (localhost only)
 
 Pick a paper, select text in the PDF, click **+ Highlight** → it lands in the
 sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
-`monal search`) and the UI operate on identical files. See
-[docs/stack.md](docs/stack.md) for why this is a FastAPI web app rather than a
-Rust/Tauri rewrite.
+`monal search`) and the UI operate on identical files.
+
+To remove a paper, use **Delete PDF** or **Delete** on its row in Papers, or in
+the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: the
+paper still opens and shows them. *Delete* takes the sidecar too, so its
+highlights and notes go and leave search. Both show exactly what will move
+first, put the files in `.monal/trash/`, and offer **Undo** in the status bar.
 
 Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
 (`←` / `→`, or type a page number), and sidebar search that jumps to the page of
@@ -246,4 +280,8 @@ tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid
   test_web.py          # web API: list/get papers, add/delete highlights; static pages
+docker/
+  Dockerfile           # built with the repository root as the context
+  docker-compose.yml   # MonalLab + Ollama; run with `-f docker/docker-compose.yml`
+.dockerignore          # stays at the root: Docker reads it from the context root
 ```
