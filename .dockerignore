@@ -1,8 +1,26 @@
+# Docker reads this from the root of the build context, which is the repository
+# root (see docker/docker-compose.yml) — not from beside the Dockerfile.
+#
+# The Dockerfile only COPYs pyproject.toml, README.md, src/ and frontend/, but
+# the whole context is still sent to the daemon, so everything else is waste.
 .git
 .github
 .vscode
 .venv
 __pycache__
 *.pyc
+
+# Your own reading library and its rebuildable index. Never copied into the
+# image, and the largest thing here by far: these two were 33 MB of a 36 MB
+# context. Personal papers should not be handed to the Docker daemon at all.
+literature
+.monal
+
+# Bind-mounted at run time, not built in.
 workspace
+
+# Not part of the application.
 website
+idea_draft
+.pytest_cache
+.ruff_cache
