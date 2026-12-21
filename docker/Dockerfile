@@ -19,6 +19,12 @@ RUN pip install --no-cache-dir -e ".[web,math]"
 
 WORKDIR /workspace
 
+# Supplied by the publish workflow (the git ref the image was built from, e.g.
+# v0.0.1). Declared here, after the pip install, so that bumping a version does
+# not invalidate the cached dependency layers above it.
+ARG APP_VERSION=dev
+ENV MONAL_IMAGE_VERSION=$APP_VERSION
+
 EXPOSE 8787
 
 CMD ["monal", "serve", "--host", "0.0.0.0", "--port", "8787"]
