@@ -90,8 +90,19 @@ arXiv-source equations and typing LaTeX by hand still work.
 
 ### Optional: run it in Docker
 
-The Docker files live in `docker/`. The build context is the repository root,
-so run Compose against the file rather than from inside that folder:
+Published images are on Docker Hub as
+[`rabinbk588/monallab`](https://hub.docker.com/r/rabinbk588/monallab). Pull a
+specific version rather than `latest` if you want a fixed one:
+
+```bash
+docker pull rabinbk588/monallab:0.0.1     # a release
+docker pull rabinbk588/monallab:0.0       # newest 0.0.x
+docker pull rabinbk588/monallab:latest    # current master
+```
+
+To build it yourself instead: the Docker files live in `docker/`, and the build
+context is the repository root, so run Compose against the file rather than
+from inside that folder:
 
 ```bash
 docker compose -f docker/docker-compose.yml up --build
