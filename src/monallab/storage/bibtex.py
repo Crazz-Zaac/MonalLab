@@ -1,7 +1,7 @@
 """BibTeX and CSL-JSON: getting citations out, and other tools' metadata in (#59).
 
-Table stakes rather than a differentiator (see docs/positioning.md), so this is
-deliberately a format layer, not a reference manager. The JSON sidecar stays the
+Table stakes rather than a differentiator, so this is deliberately a format
+layer, not a reference manager. The JSON sidecar stays the
 source of truth; BibTeX is a derived export, and an import just creates sidecars.
 
 Correctness notes, which is where BibTeX bites:

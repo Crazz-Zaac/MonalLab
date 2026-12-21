@@ -186,9 +186,7 @@ monal serve --open          # http://127.0.0.1:8787  (localhost only)
 
 Pick a paper, select text in the PDF, click **+ Highlight** → it lands in the
 sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
-`monal search`) and the UI operate on identical files. See
-[docs/stack.md](docs/stack.md) for why this is a FastAPI web app rather than a
-Rust/Tauri rewrite.
+`monal search`) and the UI operate on identical files.
 
 To remove a paper, use **Delete PDF** or **Delete** on its row in Papers, or in
 the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: the
