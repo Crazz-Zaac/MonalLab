@@ -243,6 +243,23 @@ function initCanvas(canvas) {
       op: "drawImage", src, srcWidth: src.width, srcHeight: src.height, args,
     }),
     setTransform: () => {},
+    // Paths and text (the topic map, #104): recorded the same way.
+    set strokeStyle(value) { canvas.draws.push({ op: "strokeStyle", value }); },
+    set globalAlpha(value) { canvas.draws.push({ op: "globalAlpha", value }); },
+    set lineWidth(value) {},
+    set font(value) {},
+    set textAlign(value) {},
+    set textBaseline(value) {},
+    clearRect: () => canvas.draws.push({ op: "clearRect" }),
+    beginPath: () => {},
+    closePath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    arc: (...args) => canvas.draws.push({ op: "arc", args }),
+    fill: () => canvas.draws.push({ op: "fill" }),
+    stroke: () => canvas.draws.push({ op: "stroke" }),
+    fillText: (text, ...args) => canvas.draws.push({ op: "fillText", text, args }),
+    measureText: (text) => ({ width: String(text).length * 6 }),
   });
   canvas.toBlob = (cb, type) =>
     cb({ type, isBlob: true, canvas, width: canvas.width, height: canvas.height });

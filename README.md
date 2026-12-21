@@ -182,6 +182,9 @@ monal rm kipf2017              # the whole paper: PDF, sidecar and highlights
 monal trash list               # what's in the trash
 monal trash restore <entry>    # put it back (refuses to overwrite anything)
 monal trash empty --yes        # delete for good: the only irreversible step
+
+# Topic map: the library's clusters, labelled, with suggested papers per cluster
+monal map                  # add --no-embed to group by shared words, without Ollama
 ```
 
 ## Reading UI (Phase 1, optional)
@@ -204,6 +207,16 @@ the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: th
 paper still opens and shows them. *Delete* takes the sidecar too, so its
 highlights and notes go and leave search. Both show exactly what will move
 first, put the files in `.monal/trash/`, and offer **Undo** in the status bar.
+
+**Map** shows the shape of your library: each paper is a dot placed by what it
+is about (its title, highlights and notes, embedded with the same local model as
+search), grouped into clusters labelled by their most distinctive words. Rings are
+suggested papers, sitting among the papers that cite them, so thin areas of your
+reading stand out. Colour by cluster, reading status, year or a highlight tag;
+hover to name a dot, click to open it, or drag across empty space to select a
+group and set its reading status in one go. Without Ollama the map falls back to
+grouping by shared words and says so. It needs no extra dependencies, and is
+cached until a paper's text changes.
 
 Reader controls: zoom (`+` / `−` / `Fit`, or Ctrl/Cmd-scroll), page navigation
 (`←` / `→`, or type a page number), and sidebar search that jumps to the page of

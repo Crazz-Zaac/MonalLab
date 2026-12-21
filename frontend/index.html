@@ -58,6 +58,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg>
           <span>Suggested</span><span class="navcount" id="nav-suggested"></span>
         </a>
+        <a class="navlink" href="#/map" data-view="map">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="18" cy="16" r="2"/><path d="M8 8l2 7M15.5 7.5l-5 8M11 17h5"/></svg>
+          <span>Map</span>
+        </a>
         <a class="navlink" href="#/matrix" data-view="matrix">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
           <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
@@ -254,6 +258,45 @@
             offline; Refresh fetches anything missing.
           </p>
           <div id="sg-list" class="hl-list"></div>
+        </div>
+      </section>
+
+      <section id="view-map" class="view page-view" aria-labelledby="map-h" hidden>
+        <div class="page-inner map-page">
+          <div class="page-head">
+            <h1 id="map-h">Topic map</h1>
+            <span class="muted" id="map-count"></span>
+            <span class="spacer"></span>
+            <label class="map-ctl">Colour by
+              <select id="map-color">
+                <option value="cluster">Cluster</option>
+                <option value="status">Reading status</option>
+                <option value="year">Year</option>
+                <option value="tag">Highlight tag</option>
+              </select>
+            </label>
+            <select id="map-tag" aria-label="Tag to colour by" hidden></select>
+            <label class="map-ctl"><input type="checkbox" id="map-suggested" checked /> Suggested</label>
+            <button type="button" id="map-refresh">Recompute</button>
+          </div>
+          <p class="muted mx-intro">
+            Each dot is a paper, placed by what it is about (its title, highlights
+            and notes). Nearby papers are related; labels name each cluster.
+            Rings are suggested papers, placed among the papers that cite them:
+            the gaps in your reading. Drag across empty space to select papers.
+          </p>
+          <p class="map-note" id="map-note" hidden></p>
+          <div class="map-body">
+            <div class="map-wrap" id="map-wrap">
+              <canvas id="map-canvas" aria-label="Topic map of your papers; the list beside it has the same papers"></canvas>
+              <div class="map-tip" id="map-tip" hidden></div>
+            </div>
+            <aside class="map-side" aria-label="Map details">
+              <div id="map-detail"></div>
+              <div id="map-legend" class="map-legend"></div>
+              <div id="map-clusters" class="map-clusters"></div>
+            </aside>
+          </div>
         </div>
       </section>
 
