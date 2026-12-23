@@ -91,13 +91,15 @@ arXiv-source equations and typing LaTeX by hand still work.
 ### Optional: run it in Docker
 
 Published images are on Docker Hub as
-[`rabinbk588/monallab`](https://hub.docker.com/r/rabinbk588/monallab). Pull a
-specific version rather than `latest` if you want a fixed one:
+[`rabinbk588/monallab`](https://hub.docker.com/r/rabinbk588/monallab), and on
+GitHub's registry as `ghcr.io/crazz-zaac/monallab` (the repository's Packages).
+Pull a specific version rather than `latest` if you want a fixed one:
 
 ```bash
 docker pull rabinbk588/monallab:0.1.0     # a release
 docker pull rabinbk588/monallab:0.1       # newest 0.1.x
 docker pull rabinbk588/monallab:latest    # current master
+docker pull ghcr.io/crazz-zaac/monallab:0.1.0   # the same, from GitHub
 ```
 
 To build it yourself instead: the Docker files live in `docker/`, and the build
