@@ -1030,25 +1030,70 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .pages.ink-active[data-ink-tool="eraser"] .ink-layer { cursor: cell; }
 .pages.ink-active .textLayer { user-select: none; }
 
+/* The markup dock floats over the pages (#121): a round ✎ button, bottom
+   right; while marking up, a pill of tools along the bottom centre instead. */
+.viewer { position: relative; }
+.ink-dock[hidden], .ink-bar[hidden], .ink-fab[hidden] { display: none; }
+.ink-fab {
+  position: absolute; right: 22px; bottom: 22px; z-index: 35; width: 52px; height: 52px; padding: 0;
+  border: 0; border-radius: 50%; background: var(--accent); color: #3a2e05;
+  display: grid; place-items: center; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+.ink-fab:hover { filter: brightness(0.95); }
+.ink-fab .ink-ic { width: 22px; height: 22px; }
+.ink-bar {
+  position: absolute; left: 50%; bottom: 20px; z-index: 35; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 4px; padding: 6px; max-width: calc(100% - 24px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ink-bar:not([hidden]) { animation: ink-bar-in .16s ease-out; }
+}
+@keyframes ink-bar-in { from { transform: translate(-50%, 8px); opacity: .4; } to { transform: translate(-50%, 0); opacity: 1; } }
+/* Room under the last page, so the pill never covers what you want to mark. */
+.pages.ink-active { padding-bottom: 96px; }
+.ink-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.ink-bar > .ink-row { flex-wrap: nowrap; gap: 2px; }
+.ink-tool, .ink-icon-btn, #ink-btn {
+  width: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px; background: none;
+  color: var(--muted); display: grid; place-items: center;
+}
+.ink-tool:hover, .ink-icon-btn:hover, #ink-btn:hover { background: var(--panel-2); color: var(--text); }
+.ink-tool[aria-pressed="true"] { background: var(--accent); color: #3a2e05; }
+.ink-ic { width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--ic) center / contain no-repeat; mask: var(--ic) center / contain no-repeat; }
+.ink-ic[data-tool="pen"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20l4-1L19 8l-3-3L5 16z'/%3E%3Cpath d='M14 7l3 3'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="highlighter"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14l-3 3v3h3l3-3'/%3E%3Cpath d='M9 14l7-9 4 4-9 7z'/%3E%3Cpath d='M4 21h7'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="underline"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4v6a5 5 0 0 0 10 0V4'/%3E%3Cpath d='M5 20h14'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="box"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='5' width='16' height='14' rx='1.5'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="ellipse"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='12' cy='12' rx='9' ry='6.5'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="arrow"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 19L19 5M10 5h9v9'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="eraser"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 20h12'/%3E%3Cpath d='M5 15l9-10 6 6-8 9H9z'/%3E%3Cpath d='M9 11l5 5'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="undo"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 14L4 9l5-5'/%3E%3Cpath d='M4 9h11a5 5 0 0 1 0 10h-3'/%3E%3C/svg%3E"); }
+.ink-sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; flex: none; }
 .ink-wrap { position: relative; display: inline-flex; }
-/* As wide as its longest label, so the toolbar doesn't shift between tools. */
-#ink-btn-label { display: inline-block; min-width: 5.6em; text-align: left; }
-#ink-btn[aria-pressed="true"] { border-color: var(--accent-text); color: var(--accent-text); }
+.ink-dot { width: 20px; height: 20px; border-radius: 50%; background: var(--ink-dot, #c0392b); box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--ink-dot, #c0392b); }
+.ink-done {
+  height: 40px; padding: 0 16px; border: 0; border-radius: 999px; font-weight: 600;
+  background: var(--text); color: var(--panel);
+}
+/* Colour and width, above the pill. */
 .ink-menu {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 300px;
-  display: flex; flex-direction: column; gap: 8px; padding: 10px;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  position: absolute; left: 50%; bottom: calc(100% + 12px); z-index: 40; width: 236px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
 }
 .ink-menu[hidden] { display: none; }
-.ink-row { display: flex; flex-wrap: wrap; gap: 4px; }
-.ink-tool, .ink-width { font-size: 12px; padding: 3px 8px; }
-.ink-tool[aria-pressed="true"], .ink-width[aria-pressed="true"] {
-  background: var(--accent); color: #1b2230; border-color: var(--accent);
-}
-.ink-color { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.ink-width { flex: 1; font-size: 12px; padding: 6px 0; }
+.ink-width[aria-pressed="true"] { background: var(--accent); color: #1b2230; border-color: var(--accent); }
+.ink-color { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 .ink-color[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--panel) inset; }
 .ink-hint { margin: 0; font-size: 11px; color: var(--muted); }
+@media (max-width: 640px) {
+  .ink-bar { left: 8px; right: 8px; transform: none; justify-content: space-between; overflow-x: auto; }
+  @keyframes ink-bar-in { from { opacity: .4; } to { opacity: 1; } }
+}
 
 /* Ink marks in lists (#123): a crop of the page around the mark, strokes on top. */
 .ink-preview {

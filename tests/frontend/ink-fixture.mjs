@@ -56,6 +56,7 @@ export async function reader(highlights = [TEXT_HL, CIRCLE]) {
   state.paperId = server.paper_id;
   state.paper = plain(server);
   state.pdfDoc = { numPages: 3 };
+  h.run("syncInkDock()"); // as loadPdf does once the PDF is open
   h.run('currentView = "reader"');
   const pages = withRenderedPages(h, 3);
   // The ink layer as renderPage makes it, over each page.

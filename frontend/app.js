@@ -1673,6 +1673,8 @@ function teardownPdf() {
   if (state.pdfDoc) { try { state.pdfDoc.destroy(); } catch (e) { /* ignore */ } }
   state.pdfDoc = null;
   state.pages = [];
+  if (ink.tool) setInkTool(null); // a new paper starts in text selection
+  syncInkDock();
 }
 
 async function loadPdf(baseUrl, jumpPage, repaired) {
@@ -1692,6 +1694,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
   try {
     const pdf = await pdfjsLib.getDocument(url).promise;
     state.pdfDoc = pdf;
+    syncInkDock();
     $("#pg-count").textContent = pdf.numPages;
 
     // Size from the first page we can actually read, then assume a uniform
@@ -2552,25 +2555,49 @@ function setInkTool(tool) {
   const pages = $("#pages");
   pages.classList.toggle("ink-active", !!next);
   pages.dataset.inkTool = next || "";
-  const btn = $("#ink-btn");
-  btn.setAttribute("aria-pressed", String(!!next));
   $("#ink-btn-label").textContent = next ? (INK_TOOLS.find((t) => t[0] === next) || [, "Markup"])[1] : "Markup";
+  // Marking up shows the pill; otherwise the round ✎ button.
+  $("#ink-bar").hidden = !next;
+  $("#ink-fab").hidden = !!next;
+  if (!next) toggleInkMenu(false);
   renderInkMenu();
 }
 
+// The dock shows only over a paper's pages (none while a paper has no PDF).
+function syncInkDock() {
+  const dock = $("#ink-dock");
+  if (dock) dock.hidden = !state.pdfDoc;
+}
+
 function renderInkMenu() {
+  // The tools, as icons in the pill. "Text" is the pill's Done button.
   const tools = $("#ink-tools");
   tools.innerHTML = "";
   for (const [id, label, key] of INK_TOOLS) {
-    const b = el("button", "ink-tool", label);
+    if (id === "text") continue;
+    const b = el("button", "ink-tool");
     b.type = "button";
     b.dataset.tool = id;
-    b.setAttribute("aria-pressed", String((ink.tool || "text") === id));
+    b.setAttribute("aria-pressed", String(ink.tool === id));
+    b.setAttribute("aria-label", label);
     b.title = label + (key ? ` (${key})` : "");
+    const ic = el("span", "ink-ic");
+    ic.dataset.tool = id;
+    ic.setAttribute("aria-hidden", "true");
+    b.append(ic);
     b.addEventListener("click", () => setInkTool(id));
     tools.append(b);
   }
   const tool = ink.tool && ink.tool !== "eraser" ? ink.tool : ink.last;
+  // The colour dot shows the colour the next stroke will have.
+  const [cname, chex] = inkColor(tool);
+  const dot = $("#ink-dot");
+  if (dot) {
+    dot.style.background = chex;
+    dot.style.boxShadow = `0 0 0 2px var(--panel), 0 0 0 3.5px ${chex}`;
+  }
+  $("#ink-btn").setAttribute("aria-label",
+    `Colour and width: ${cname[0].toUpperCase() + cname.slice(1)}, ${INK_WIDTH_LABELS[ink.width].toLowerCase()}`);
   const colors = $("#ink-colors");
   colors.innerHTML = "";
   for (const [id, hex] of INK_COLORS) {
@@ -6055,6 +6082,14 @@ $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
 $("#eq-mode").addEventListener("click", startEquationCapture);
 $("#ink-btn").addEventListener("click", () => toggleInkMenu());
+$("#ink-fab").addEventListener("click", () => {
+  setInkTool(ink.last);
+  const on = document.querySelector("#ink-tools [aria-pressed='true']");
+  if (on) on.focus();
+});
+$("#ink-done").addEventListener("click", () => { setInkTool(null); $("#ink-fab").focus(); });
+$("#ink-undo").addEventListener("click", () => { if (ink.undo.length) undoInk(); else setStatus("nothing to undo"); });
+renderInkMenu();
 // The menu closes on a click elsewhere; the chosen tool stays on.
 // Ask the event's path, not target.closest(): a click on a tool, colour or
 // width re-renders the menu, so by now its button is out of the document.
@@ -6265,7 +6300,7 @@ document.addEventListener("keydown", (e) => {
   if (cmdk.open) return; // the palette handles its own keys
   // Markup (#121): Esc closes its menu, then goes back to text selection.
   if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
-  if (e.key === "Escape" && ink.tool) { setInkTool(null); return; }
+  if (e.key === "Escape" && ink.tool) { setInkTool(null); $("#ink-fab").focus(); return; }
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.
