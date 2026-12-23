@@ -91,7 +91,7 @@ def _neighbours(
     return records
 
 
-def _records_by_ids(
+def records_by_ids(
     project: Any, ids: list[str], *, allow_network: bool
 ) -> list[dict[str, Any]]:
     """Work records for OpenAlex ids, cached one per id.
@@ -200,7 +200,7 @@ def suggestions(
         return []
 
     try:
-        records = _records_by_ids(project, wanted, allow_network=allow_network)
+        records = records_by_ids(project, wanted, allow_network=allow_network)
     except Exception:  # noqa: BLE001 — offline is not an error here
         records = []
     wanted_set = set(wanted)

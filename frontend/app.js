@@ -126,6 +126,7 @@ async function refreshLibrary() {
   const total = lib.papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
   $("#nav-papers").textContent = lib.papers.length || "";
   $("#nav-highlights").textContent = total || "";
+  syncFetchButton();
   syncResumeLink(); // its paper may be new, renamed or gone
   if (currentView && currentView !== "reader") renderCurrentView();
 }
@@ -1015,7 +1016,14 @@ async function renderPaperDetail() {
     if (mem && mem.page > 1) open.append(el("span", "muted", `· p.${mem.page}`));
     acts.append(open);
   } else {
-    const find = el("a", "pd-open", "Find the PDF");
+    if (canFetchPdf(p)) {
+      const get = el("button", "pd-open", "Download PDF");
+      get.type = "button";
+      get.title = p.arxiv_id || /arxiv/i.test(p.doi || "") ? "From arXiv" : "Its open-access copy, via OpenAlex";
+      get.addEventListener("click", () => downloadPdfFor(p, get));
+      acts.append(get);
+    }
+    const find = el("a", canFetchPdf(p) ? null : "pd-open", "Find the PDF");
     find.href = "https://scholar.google.com/scholar?q=" + encodeURIComponent(title);
     find.target = "_blank";
     find.rel = "noopener noreferrer";
@@ -1501,6 +1509,7 @@ function openRowMenu(button, p) {
   if (p.n_highlights) {
     item("Show its highlights", () => { location.hash = "#/highlights?paper=" + encodeURIComponent(p.paper_id); });
   }
+  if (canFetchPdf(p)) item("Download the PDF", () => downloadPdfFor(p));
   if (!p.has_pdf) {
     item("Find the PDF (Google Scholar)", () => {
       window.open("https://scholar.google.com/scholar?q=" + encodeURIComponent(p.title || p.paper_id), "_blank", "noopener");
@@ -1756,8 +1765,16 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
     $("#toolbar").hidden = true;
     if (e && e.name === "MissingPDFException") {
       pagesEl.innerHTML = "";
-      pagesEl.appendChild(el("div", "empty",
-        "No PDF on disk for this paper — highlights can still be viewed."));
+      const empty = el("div", "empty",
+        "No PDF on disk for this paper — highlights can still be viewed.");
+      const p = lib.byId.get(state.paperId) || state.paper;
+      if (p && canFetchPdf({ ...p, has_pdf: false })) {
+        const get = el("button", "empty-act", "Download the PDF");
+        get.type = "button";
+        get.addEventListener("click", () => downloadPdfFor({ ...p, paper_id: state.paperId }, get));
+        empty.append(el("br"), get);
+      }
+      pagesEl.appendChild(empty);
       setStatus("");
       return;
     }
@@ -4074,15 +4091,81 @@ async function checkAllArxiv(button) {
   setStatus(found ? `${found} paper(s) have a newer version` : "all arXiv papers are current");
 }
 
+// ---- Missing PDFs (#113) ---------------------------------------------------------
+// A paper without its PDF can often get it with one click: from arXiv when it
+// has an arXiv id (also inside a 10.48550/arXiv.… DOI), else OpenAlex's
+// open-access copy for its DOI. Nothing is fetched until you ask.
+
+const canFetchPdf = (p) => !!p && !p.has_pdf && !!(p.arxiv_id || (p.doi || "").trim());
+
+async function fetchPaperPdf(paperId) {
+  return api(`/api/papers/${encodeURIComponent(paperId)}/pdf/fetch`, { method: "POST" });
+}
+
+// One paper, from a button: says how it went, and refreshes what shows it.
+async function downloadPdfFor(p, button) {
+  const label = button ? button.textContent : "";
+  if (button) { button.disabled = true; button.textContent = "downloading…"; }
+  try {
+    const out = await fetchPaperPdf(p.paper_id);
+    setStatus(`PDF downloaded from ${out.source}`);
+    await refreshLibrary();
+    if (currentView === "reader" && state.paperId === p.paper_id) openPaper(p.paper_id);
+    if (papersView.detail === p.paper_id) renderPaperDetail();
+    return true;
+  } catch (e) {
+    setStatus("could not get the PDF: " + e.message, "error");
+    if (button) { button.disabled = false; button.textContent = label; }
+    return false;
+  }
+}
+
+// "Get missing PDFs": every paper that can be fetched, one at a time.
+async function downloadMissingPdfs(button) {
+  const todo = lib.papers.filter(canFetchPdf);
+  if (!todo.length) { setStatus("no missing PDFs can be fetched"); return; }
+  button.disabled = true;
+  let got = 0;
+  const failed = [];
+  for (let i = 0; i < todo.length; i++) {
+    button.textContent = `downloading ${i + 1}/${todo.length}…`;
+    try {
+      await fetchPaperPdf(todo[i].paper_id);
+      got += 1;
+    } catch (e) {
+      failed.push(todo[i].title || todo[i].paper_id); // one failure doesn't stop the rest
+    }
+  }
+  button.disabled = false;
+  await refreshLibrary(); // also brings the button's count up to date
+  setStatus(failed.length
+    ? `${got} PDF${got === 1 ? "" : "s"} downloaded; not found: ${failed.join("; ")}`
+    : `${got} PDF${got === 1 ? "" : "s"} downloaded`, failed.length && !got ? "error" : undefined);
+}
+
+// The toolbar button shows only while some paper can be fetched.
+function syncFetchButton() {
+  const b = $("#papers-fetchpdfs");
+  if (!b || b.disabled) return;
+  const n = lib.papers.filter(canFetchPdf).length;
+  b.hidden = !n;
+  b.textContent = `Get ${n} missing PDF${n === 1 ? "" : "s"}`;
+}
+
 // ---- Citation graph (#61) ----------------------------------------------------
 
 const cgView = { mode: "list" };
 
-// Add-to-library reuses the citation-card path (#56), which resolves a free
-// text query through OpenAlex — a title plus first author and year is enough.
-function addQueryFor(rec) {
-  return [rec.title, (rec.authors || [])[0] || "", rec.year || ""]
-    .filter(Boolean).join(" ").slice(0, 300);
+// What "+ Add" sends: the work's OpenAlex id, which these cards always have,
+// so the server adds that very work (#113). Searching OpenAlex again by title,
+// author and year failed for half the suggestions and matched wrong papers for
+// others. The query stays as a fallback for a record without an id.
+function addBodyFor(rec) {
+  return {
+    openalex_id: rec.openalex_id || "",
+    query: [rec.title, (rec.authors || [])[0] || "", rec.year || ""]
+      .filter(Boolean).join(" ").slice(0, 300),
+  };
 }
 
 // One neighbour (reference, citing paper or suggestion). `extra` is a line of
@@ -4116,13 +4199,13 @@ function neighbourCard(rec, extra) {
         const out = await api("/api/citations/add", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: addQueryFor(rec) }),
+          body: JSON.stringify(addBodyFor(rec)),
         });
         rec.in_library = true;
         add.replaceWith(el("span", "nbr-act owned-tag", "✓ Added"));
         card.classList.add("owned");
         await refreshLibrary();
-        setStatus(`added ${out.paper_id} — run Reindex to search it`);
+        setStatus(`added ${out.paper_id}${out.has_pdf ? " with its PDF" : " (no free PDF found)"} — run Reindex to search it`);
       } catch (e) {
         add.disabled = false;
         add.textContent = "+ Add";
@@ -6979,6 +7062,7 @@ document.querySelectorAll("[data-export]").forEach((b) =>
 
 // --- BibTeX export / import (#59)
 $("#papers-checkarxiv").addEventListener("click", (e) => checkAllArxiv(e.currentTarget));
+$("#papers-fetchpdfs").addEventListener("click", (e) => downloadMissingPdfs(e.currentTarget));
 $("#papers-exportbib").addEventListener("click", () => {
   // The endpoint sets Content-Disposition, so a plain navigation downloads it.
   window.location.href = "/api/export/bib";

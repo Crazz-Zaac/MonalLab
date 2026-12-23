@@ -190,9 +190,12 @@ class MatrixCellIn(BaseModel):
 class CitationQuery(BaseModel):
     """A reference string to resolve (usually a raw bibliography entry)."""
 
-    query: str
+    query: str = ""
     # True restricts the lookup to the on-disk cache (no network at all).
     cached_only: bool = False
+    # An OpenAlex work id (W123…), for a work already identified: a suggestion,
+    # a reference or a citing paper (#113). Added as is, never searched for.
+    openalex_id: str = ""
 
 
 def _paper_map(project: Project) -> dict[str, tuple[Path, str]]:
@@ -525,6 +528,28 @@ def create_app(project: Project | None = None) -> FastAPI:
         except trash.NothingToDelete as e:
             raise HTTPException(status_code=404, detail=str(e)) from e
 
+    @app.post("/api/papers/{paper_id}/pdf/fetch")
+    def fetch_pdf(paper_id: str) -> dict[str, Any]:
+        """Download a missing PDF from arXiv or OpenAlex (#113), on request only.
+
+        404: nowhere to look (no arXiv id or DOI); 409: it already has one;
+        502: the lookup or the download failed, with the reason.
+        """
+        from ..ingest import pdffetch
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if pdf.exists():
+            raise HTTPException(status_code=409, detail="this paper already has its PDF")
+        if not pdffetch.can_fetch(paper):
+            raise HTTPException(status_code=404, detail="no arXiv id or DOI to look it up by")
+        try:
+            got = pdffetch.fetch(paper, pdf)
+        except pdffetch.FetchError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from None
+        save_sidecar(paper, sc)
+        return {"paper_id": paper_id, "has_pdf": True, **got}
+
     @app.delete("/api/papers/{paper_id}/pdf")
     def delete_pdf(paper_id: str) -> dict[str, Any]:
         """Move the paper's PDF to the trash; the sidecar and highlights stay."""
@@ -723,11 +748,31 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         Open-access tier only, like the CLI: never writes into private/.
         """
-        from ..ingest import citations, openalex
+        from ..ingest import citations, citegraph, openalex
 
-        rec = citations.resolve(proj, body.query)
-        if not rec.get("found"):
-            raise HTTPException(status_code=404, detail="could not resolve this citation")
+        if body.openalex_id:
+            # Already identified (#113): its record, from the cache the Suggested
+            # and citation-graph views filled, else from OpenAlex. Searching for
+            # it again by title and author missed real papers and matched wrong
+            # ones ("Gated Graph Sequence Neural Networks" -> a paper you have).
+            wid = openalex.short_id(body.openalex_id)
+            try:
+                recs = citegraph.records_by_ids(proj, [wid], allow_network=True)
+            except openalex.OpenAlexError as e:
+                raise HTTPException(
+                    status_code=503, detail=f"could not reach OpenAlex ({e})") from None
+            if not recs:
+                raise HTTPException(status_code=404, detail=f"OpenAlex has no work {wid}")
+            rec = recs[0]
+        else:
+            if not body.query.strip():
+                raise HTTPException(status_code=400, detail="give a query or an openalex_id")
+            rec = citations.resolve(proj, body.query)
+            if not rec.get("found"):
+                if rec.get("error") and not rec.get("cached"):
+                    # Offline is not "no such paper": say so, and it can be retried.
+                    raise HTTPException(status_code=503, detail=rec["error"])
+                raise HTTPException(status_code=404, detail="could not resolve this citation")
 
         pid = rec["paper_id"]
         proj.open_access.mkdir(parents=True, exist_ok=True)
@@ -744,14 +789,16 @@ def create_app(project: Project | None = None) -> FastAPI:
         paper.access_tier = config.TIER_OPEN
 
         pdf_note = "metadata only"
-        url = rec.get("pdf_url") or rec.get("oa_url")
-        if url and not pdf_dest.exists():
+        if not pdf_dest.exists():
+            # The same search as "Download PDF" (#113): arXiv, the record's own
+            # links, then every copy OpenAlex lists. Saved as untrusted bytes.
+            from ..ingest import pdffetch
+
             try:
-                # Saved to disk as untrusted data; never executed.
-                openalex.download_pdf(url, pdf_dest)
-                paper.source_pdf = pdf_dest.name
-                pdf_note = f"pdf -> {pdf_dest.name}"
-            except openalex.OpenAlexError as e:
+                got = pdffetch.fetch(paper, pdf_dest,
+                                     extra_urls=(rec.get("pdf_url") or "", rec.get("oa_url") or ""))
+                pdf_note = f"pdf -> {pdf_dest.name} ({got['source']})"
+            except pdffetch.FetchError as e:
                 pdf_note = f"no pdf ({e})"
         save_sidecar(paper, sc_dest)
         return {"paper_id": pid, "title": paper.title, "pdf": pdf_note,
