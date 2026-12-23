@@ -232,3 +232,17 @@ test("a click on a row opens its details; the title, status and ⋯ keep their o
   assert.equal(h.lex("papersView").detail, null);
   assert.equal(h.$$(".row-menu").length, 1);
 });
+
+test("Escape closes an open row menu first, then the detail panel", async () => {
+  const h = await app();
+  h.run(`currentView = "papers"`);
+  h.lex("renderPapers")();
+  h.lex("showPaperDetail")("fan2019");
+  h.$$("#papers-rows .row-menu-btn")[0].click();
+  assert.equal(h.$$(".row-menu").length, 1);
+  key(h, "Escape");
+  assert.equal(h.$$(".row-menu").length, 0);
+  assert.equal(h.$("#paper-detail").hidden, false);
+  key(h, "Escape");
+  assert.equal(h.$("#paper-detail").hidden, true);
+});

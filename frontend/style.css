@@ -901,9 +901,15 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .cmdk mark { background: var(--hl); color: inherit; border-radius: 2px; }
 
 /* Papers: a detail panel beside the list, and row actions behind ⋯. */
+/* Opening the panel must not move or reflow the table: it slides in as a
+   drawer over the window's right edge, at every width, and closes with ×,
+   Escape or another click on the same row's ⋯ › Show details. */
 .papers-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.papers-layout.has-detail { grid-template-columns: minmax(0, 1fr) 360px; }
-@media (max-width: 1100px) { .papers-layout.has-detail { grid-template-columns: minmax(0, 1fr); } }
+.papers-layout .pdetail {
+  position: fixed; z-index: 30; top: 64px; right: 16px; bottom: 16px; width: 380px;
+  max-height: none; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+}
+@media (max-width: 640px) { .papers-layout .pdetail { left: 12px; right: 12px; width: auto; } }
 /* Let an open row menu spill out of the table where the table needs no scroll. */
 @media (min-width: 1101px) { .papers-layout .table-wrap { overflow: visible; } }
 .ptable tbody tr { cursor: pointer; }

@@ -5430,6 +5430,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (cmdk.open) return; // the palette handles its own keys
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
+  if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.
   if (e.key === "Escape" && !$("#cite-card").hidden) {
     hideCiteCard();
