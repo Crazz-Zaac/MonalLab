@@ -56,7 +56,7 @@ test("every caption gets a card, with its label, caption and count", async () =>
     ["Figure 1", "Figure 2", "Table 1"]);
   assert.equal(cards(h)[0].querySelector(".fig-cap").textContent,
     "Overview of our model architecture.");
-  assert.equal(h.$("#figs-count").textContent, "(3)");
+  assert.equal(h.$("#figs-count").textContent, "3");
 });
 
 test("the kind filter narrows the gallery when clicked", async () => {
@@ -69,7 +69,7 @@ test("the kind filter narrows the gallery when clicked", async () => {
   assert.equal(h.$("#fig-kind button[data-kind=table]").getAttribute("aria-pressed"), "true");
   assert.equal(h.$("#fig-kind button[data-kind=all]").getAttribute("aria-pressed"), "false");
   // The count stays the paper's total, not the filtered subset.
-  assert.equal(h.$("#figs-count").textContent, "(3)");
+  assert.equal(h.$("#figs-count").textContent, "3");
 });
 
 test("a figure with no detected region says so and offers to mark it", async () => {

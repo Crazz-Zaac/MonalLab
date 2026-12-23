@@ -686,7 +686,7 @@ async function renderHome() {
 
 // `show` is a reading status, `has` a second, independent filter; `flip`
 // reverses the sort's natural direction.
-const papersView = { q: "", show: "all", has: "any", sort: "opened", flip: false };
+const papersView = { q: "", show: "all", has: "any", sort: "opened", flip: false, detail: null, full: new Map() };
 // Reading status (#62). "" is unset; the order is the triage order, which is
 // also the sort order below.
 const STATUSES = ["to-read", "skimmed", "read", "cited"];
@@ -836,7 +836,13 @@ function renderPapers() {
     return;
   }
   for (const p of rows) {
-    const tr = el("tr", p.has_pdf ? "" : "nopdf");
+    const tr = el("tr", (p.has_pdf ? "" : "nopdf") + (papersView.detail === p.paper_id ? " selected" : ""));
+    tr.dataset.pid = p.paper_id;
+    // A click on the row (not on its link, select or buttons) shows its details.
+    tr.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest("a, button, select, input, label")) return;
+      showPaperDetail(p.paper_id);
+    });
     const t = el("td");
     const a = el("a", "ptitle", p.title || p.paper_id);
     a.href = `#/paper/${encodeURIComponent(p.paper_id)}`;
@@ -863,6 +869,154 @@ function renderPapers() {
     tr.append(t, st, hl, el("td", "muted nowrap", timeAgo(opened(p))), rowMenuCell(p));
     body.append(tr);
   }
+  renderPaperDetail();
+}
+
+// ---- Papers: row menu and detail panel ------------------------------------------
+// Delete and the other per-paper actions sit behind one ⋯ button per row (shown
+// on hover or focus), so a list of papers doesn't read as a list of red buttons.
+
+function paperCitation(p) {
+  const a = p.authors || [];
+  const who = !a.length ? "Unknown authors" : a.length > 3 ? `${a[0]} et al.` : a.join(", ");
+  return `${who} (${p.year || "n.d."}). ${p.title || p.paper_id}.${p.venue ? " " + p.venue + "." : ""}${p.doi ? " https://doi.org/" + p.doi : ""}`;
+}
+
+async function copyPaperCitation(p) {
+  try {
+    await navigator.clipboard.writeText(paperCitation(p));
+    setStatus("citation copied");
+  } catch (e) {
+    setStatus("could not copy: " + e.message, "error");
+  }
+}
+
+function showPaperDetail(paperId) {
+  papersView.detail = paperId;
+  document.querySelectorAll("#papers-rows tr[data-pid]").forEach((tr) =>
+    tr.classList.toggle("selected", tr.dataset.pid === paperId));
+  renderPaperDetail();
+}
+
+function closePaperDetail() {
+  papersView.detail = null;
+  document.querySelectorAll("#papers-rows tr.selected").forEach((tr) => tr.classList.remove("selected"));
+  renderPaperDetail();
+}
+
+async function renderPaperDetail() {
+  const box = $("#paper-detail");
+  if (!box) return;
+  const layout = box.parentElement;
+  const p = papersView.detail && lib.byId.get(papersView.detail);
+  if (!p) {
+    papersView.detail = null;
+    box.hidden = true;
+    box.innerHTML = "";
+    layout.classList.remove("has-detail");
+    return;
+  }
+  box.hidden = false;
+  layout.classList.add("has-detail");
+  box.innerHTML = "";
+  const title = p.title || p.paper_id;
+
+  const head = el("div", "pd-head");
+  const hd = el("div");
+  hd.append(el("div", "pd-meta", [p.venue, p.year].filter(Boolean).join(" · ") || "No venue"));
+  hd.append(el("h2", "pd-title", title));
+  hd.append(el("div", "pd-authors", (p.authors || []).join(", ") || "Unknown authors"));
+  const close = el("button", "pd-close", "×");
+  close.type = "button";
+  close.setAttribute("aria-label", "Close details");
+  close.addEventListener("click", closePaperDetail);
+  head.append(hd, close);
+  box.append(head);
+
+  const mem = readingMemory()[p.paper_id];
+  const acts = el("div", "pd-acts");
+  if (p.has_pdf) {
+    const open = el("a", "pd-open", "Open in Reader");
+    open.href = paperHref(p) + (mem && mem.page > 1 ? `?page=${mem.page}` : "");
+    if (mem && mem.page > 1) open.append(el("span", "muted", `· p.${mem.page}`));
+    acts.append(open);
+  } else {
+    const find = el("a", "pd-open", "Find the PDF");
+    find.href = "https://scholar.google.com/scholar?q=" + encodeURIComponent(title);
+    find.target = "_blank";
+    find.rel = "noopener noreferrer";
+    acts.append(find);
+  }
+  const cite = el("button", null, "Copy citation");
+  cite.type = "button";
+  cite.addEventListener("click", () => copyPaperCitation(p));
+  acts.append(cite);
+  box.append(acts);
+
+  const stats = el("div", "pd-stats");
+  const stat = (v, label) => { const d = el("div", "pd-stat"); d.append(el("b", null, v), el("span", null, label)); stats.append(d); };
+  stat(String(p.n_highlights || 0), "Highlights");
+  stat(mem && mem.pages ? String(mem.pages) : "—", "Pages");
+  stat(timeAgo(mem && mem.t), "Last opened");
+  box.append(stats);
+
+  const st = el("div", "pd-sec");
+  const stl = el("label", "pd-label", "Reading status");
+  const sel = statusSelect(p, () => renderPapers());
+  sel.id = "pd-status";
+  stl.htmlFor = "pd-status";
+  st.append(stl, sel);
+  box.append(st);
+
+  // Highlights and tags need the full sidecar; fetched once per paper per visit.
+  const hlSec = el("div", "pd-sec");
+  const lab = el("div", "pd-label", "Latest highlights");
+  if (p.n_highlights) {
+    const all = el("a", null, `All ${p.n_highlights} →`);
+    all.href = "#/highlights?paper=" + encodeURIComponent(p.paper_id);
+    lab.append(all);
+  }
+  hlSec.append(lab);
+  box.append(hlSec);
+  const tagSec = el("div", "pd-tags");
+  box.append(tagSec);
+
+  const links = el("div", "pd-links");
+  if (p.doi) {
+    const a = el("a", null, "DOI");
+    a.href = "https://doi.org/" + p.doi; a.target = "_blank"; a.rel = "noopener noreferrer";
+    links.append(a);
+  }
+  const mapLink = el("a", null, "Show on the map");
+  mapLink.href = "#/map";
+  links.append(mapLink, el("span", "muted", p.paper_id));
+  box.append(links);
+
+  if (!p.n_highlights) { hlSec.append(el("p", "muted small", "No highlights yet.")); return; }
+  let full = papersView.full.get(p.paper_id);
+  if (!full) {
+    const loading = el("p", "muted small", "Loading…");
+    hlSec.append(loading);
+    try {
+      full = await api(`/api/papers/${encodeURIComponent(p.paper_id)}`);
+      papersView.full.set(p.paper_id, full);
+    } catch (e) {
+      loading.textContent = "Could not load highlights.";
+      return;
+    }
+    if (papersView.detail !== p.paper_id) return; // another row was picked meanwhile
+    loading.remove();
+  }
+  const hls = (full.highlights || []).slice()
+    .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).slice(0, 3);
+  for (const h of hls) {
+    const a = el("a", "pd-hl", cleanHighlightText(h.text || h.note || "").slice(0, 180));
+    a.href = paperHref(p) + `?page=${h.page || 1}&hl=${encodeURIComponent(h.id)}`;
+    a.append(el("small", null, [h.page ? `p.${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(" · ")));
+    hlSec.append(a);
+  }
+  const tags = [...new Set((full.highlights || []).flatMap((h) => h.tags || []))].sort();
+  for (const t of tags) tagSec.append(el("span", "hl-tag", t));
 }
 
 // ---- Highlights ---------------------------------------------------------------
@@ -1226,9 +1380,38 @@ function closeRowMenu(refocus) {
 function openRowMenu(button, p) {
   closeRowMenu();
   const box = el("div", "row-menu");
-  box.append(removeButtons(p));
+  box.setAttribute("role", "menu");
+  box.setAttribute("aria-label", `Actions for ${p.title || p.paper_id}`);
+  const item = (label, fn) => {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.addEventListener("click", fn);
+    box.append(b);
+  };
+  item("Open in Reader", () => { location.hash = paperHref(p); });
+  item("Show details", () => showPaperDetail(p.paper_id));
+  item("Copy citation", () => copyPaperCitation(p));
+  if (p.n_highlights) {
+    item("Show its highlights", () => { location.hash = "#/highlights?paper=" + encodeURIComponent(p.paper_id); });
+  }
+  if (!p.has_pdf) {
+    item("Find the PDF (Google Scholar)", () => {
+      window.open("https://scholar.google.com/scholar?q=" + encodeURIComponent(p.title || p.paper_id), "_blank", "noopener");
+    });
+  }
+  const removes = removeButtons(p);
+  for (const b of removes.querySelectorAll("button")) b.setAttribute("role", "menuitem");
+  box.append(removes);
   // Closed first: the confirmation blocks, and the row may be gone after it.
   box.addEventListener("click", () => closeRowMenu(), true);
+  box.addEventListener("click", (e) => e.stopPropagation()); // not a row click
+  box.addEventListener("keydown", (e) => {
+    const items = [...box.querySelectorAll("button")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  });
   button.parentNode.append(box);
   button.setAttribute("aria-expanded", "true");
   rowMenu = { button, box };
@@ -1318,7 +1501,7 @@ function showUndo(msg, entry, paperId) {
       await refreshLibrary();
       if (state.paperId === paperId) await openPaper(paperId); // the PDF is back
       setStatus(r.kind === "paper" && r.n_highlights
-        ? "Restored. Reindex to make its highlights searchable again." : "Restored.");
+        ? "Restored. Reindex (Ctrl K, then “Rebuild the search index”) to make its highlights searchable again." : "Restored.");
     } catch (e) {
       b.disabled = false;
       setStatus("undo failed: " + e.message, "error");
@@ -2589,6 +2772,8 @@ function renderCitegraph() {
   if (!box) return;
   box.innerHTML = "";
   const data = state.citegraph;
+  const cc = $("#cites-count");
+  if (cc) cc.textContent = data && !data.error && (data.references || []).length ? String(data.references.length) : "";
   if (!data) { box.append(el("p", "muted", "Loading…")); return; }
   if (data.error) { box.append(el("p", "muted", data.error)); return; }
 
@@ -2729,7 +2914,10 @@ const mapView = {
 };
 
 const MAP_PAD = 28;
-const MAP_HIT = 9; // px: how close the pointer must be to a dot
+const MAP_PAD_X = 130; // px either side: room for the papers' name labels
+const MAP_HIT = 10; // px: how close the pointer must be to a dot
+const MAP_LABELS_MAX = 60; // above this many papers, names show on hover only
+const MAP_SUGGESTED_MAX = 12; // rings drawn by default; the rest stay in the list
 const CLUSTER_COLORS = [
   "#5b9cf2", "#f2a65b", "#6fcf8f", "#e07a9a", "#b48cf2",
   "#4fc6c6", "#d9c15a", "#f07f6a", "#9fb0c8", "#8fd16a",
@@ -2739,11 +2927,22 @@ const STATUS_COLORS = {
 };
 const MAP_MUTED = "#4a505c";
 
-// Server coordinates are in [-1, 1]; this maps them into the canvas, keeping
-// the aspect ratio so distances mean the same in both directions.
-function mapToScreen(x, y, w, h) {
-  const s = Math.max(1, Math.min(w, h) / 2 - MAP_PAD);
-  return [w / 2 + x * s, h / 2 - y * s];
+// Server coordinates are in [-1, 1]. The points' own bounding box is fitted to
+// the canvas, one scale for both axes so distances mean the same either way;
+// fitting the box (not the [-1, 1] square) uses a wide canvas's width.
+function mapFit(pts, w, h) {
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x0 = xs.length ? Math.min(...xs) : -1, x1 = xs.length ? Math.max(...xs) : 1;
+  const y0 = ys.length ? Math.min(...ys) : -1, y1 = ys.length ? Math.max(...ys) : 1;
+  const bw = Math.max(x1 - x0, 0.5), bh = Math.max(y1 - y0, 0.5);
+  const padX = Math.min(MAP_PAD_X, w / 4);
+  const s = Math.max(1, Math.min((w - 2 * padX) / bw, (h - 2 * MAP_PAD - 24) / bh));
+  return { s, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w, h };
+}
+
+function mapToScreen(x, y, fit) {
+  return [fit.w / 2 + (x - fit.cx) * fit.s, fit.h / 2 + 12 - (y - fit.cy) * fit.s];
 }
 
 function mapPointInPolygon(x, y, poly) {
@@ -2779,7 +2978,28 @@ function mapPaperColor(p, years) {
 }
 
 function mapRadius(p) {
-  return 3.5 + Math.min(3.5, Math.sqrt(p.highlights || 0));
+  return 6 + Math.min(4, Math.sqrt(p.highlights || 0));
+}
+
+// The suggestions worth drawing: those cited by two or more of your papers
+// first, then by count; the rest stay one click away in the cluster list.
+function mapShownSuggested(d) {
+  const all = (d.suggested || []).slice()
+    .sort((a, b) => (b.cited_by_library || 0) - (a.cited_by_library || 0) || (a.title || "").localeCompare(b.title || ""));
+  return all.slice(0, MAP_SUGGESTED_MAX);
+}
+
+// Each suggestion belongs to the cluster most of its citing papers are in, so
+// it is listed (and coloured) once, not under every cluster that cites it.
+function mapSuggestedCluster(s, papers) {
+  const votes = new Map();
+  for (const id of s.via || []) {
+    const p = papers.find((x) => x.paper_id === id);
+    if (p) votes.set(p.cluster, (votes.get(p.cluster) || 0) + 1);
+  }
+  let best = null;
+  for (const [c, n] of votes) if (best === null || n > votes.get(best) || (n === votes.get(best) && c < best)) best = c;
+  return best;
 }
 
 // Everything drawable, in screen coordinates: one list for drawing and for
@@ -2787,22 +3007,81 @@ function mapRadius(p) {
 function mapScene() {
   const d = mapView.data;
   const { w, h } = mapView.size;
-  if (!d || !w || !h) return { papers: [], suggested: [], clusters: [] };
-  const at = (o) => mapToScreen(o.x, o.y, w, h);
+  if (!d || !w || !h) return { papers: [], suggested: [], clusters: [], hiddenSuggested: 0 };
+  const shownSug = mapView.showSuggested ? mapShownSuggested(d) : [];
+  const fit = mapFit([...d.papers, ...shownSug], w, h);
+  const at = (o) => mapToScreen(o.x, o.y, fit);
   const papers = d.papers.map((p) => { const [sx, sy] = at(p); return { kind: "paper", p, sx, sy }; });
-  return {
-    papers,
-    suggested: mapView.showSuggested
-      ? (d.suggested || []).map((s) => { const [sx, sy] = at(s); return { kind: "suggested", p: s, sx, sy }; })
-      : [],
-    // A label sits just above its cluster's top dot, so it covers none of them.
-    clusters: (d.clusters || []).map((c) => {
-      const mine = papers.filter((it) => it.p.cluster === c.id);
-      const [cx] = at(c);
-      const top = mine.length ? Math.min(...mine.map((it) => it.sy - mapRadius(it.p))) : at(c)[1];
-      return { c, sx: cx, sy: Math.max(20, top - 4) };
-    }),
-  };
+
+  // Suggestions cited by the same papers land on the same spot; fan them out
+  // on a small spiral around it so each ring can be seen and hovered.
+  const buckets = new Map();
+  const suggested = shownSug.map((sg) => {
+    const [x, y] = at(sg);
+    const key = `${Math.round(x / 14)}:${Math.round(y / 14)}`;
+    const n = buckets.get(key) || 0;
+    buckets.set(key, n + 1);
+    const r = n ? 9 * Math.sqrt(n) : 0;
+    const a = n * 2.399963;
+    return { kind: "suggested", p: sg, sx: x + r * Math.cos(a), sy: y + r * Math.sin(a), cluster: mapSuggestedCluster(sg, d.papers) };
+  });
+  // Keep rings off the papers' own dots.
+  for (const it of suggested) {
+    for (const pp of papers) {
+      const dx = it.sx - pp.sx, dy = it.sy - pp.sy;
+      const dist = Math.hypot(dx, dy), need = mapRadius(pp.p) + 8;
+      if (dist < need) {
+        const ux = dist ? dx / dist : 0.7, uy = dist ? dy / dist : -0.7;
+        it.sx = pp.sx + ux * need; it.sy = pp.sy + uy * need;
+      }
+    }
+  }
+
+  // A soft disc behind each cluster, from its papers' spread, so a group reads
+  // as a group without relying on colour alone; its label sits above it.
+  const clusters = (d.clusters || []).map((c) => {
+    const mine = papers.filter((it) => it.p.cluster === c.id);
+    if (!mine.length) { const [cx, cy] = at(c); return { c, sx: cx, sy: cy, r: 0, lx: cx, ly: cy - 14 }; }
+    const cx = mine.reduce((a, it) => a + it.sx, 0) / mine.length;
+    const cy = mine.reduce((a, it) => a + it.sy, 0) / mine.length;
+    const r = Math.max(26, ...mine.map((it) => Math.hypot(it.sx - cx, it.sy - cy) + mapRadius(it.p) + 14));
+    return { c, sx: cx, sy: cy, r, lx: cx, ly: Math.max(16, cy - r - 8) };
+  });
+  const hiddenSuggested = mapView.showSuggested ? Math.max(0, (d.suggested || []).length - shownSug.length) : 0;
+  return { papers, suggested, clusters, hiddenSuggested, fit };
+}
+
+// Short names next to the dots, placed right, left, above or below, and left
+// out where they would cover another name: the list beside the map has them all.
+function mapPaperLabels(ctx, scene) {
+  if (scene.papers.length > MAP_LABELS_MAX) return [];
+  const placed = scene.clusters.map(({ c, lx, ly }) => {
+    const tw = ctx.measureText(c.label).width;
+    return [lx - tw / 2 - 6, ly - 16, lx + tw / 2 + 6, ly + 2];
+  });
+  const out = [];
+  const short = (t) => (t.length > 34 ? t.slice(0, 34).replace(/\s+\S*$/, "") + "…" : t);
+  const hits = (r) => placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]);
+  const { w, h } = mapView.size;
+  for (const it of scene.papers.slice().sort((a, b) => (b.p.highlights || 0) - (a.p.highlights || 0))) {
+    const text = short(it.p.title || it.p.paper_id);
+    const tw = ctx.measureText(text).width;
+    const rad = mapRadius(it.p) + 4;
+    const tries = [
+      [it.sx + rad, it.sy - 7, "left"],
+      [it.sx - rad - tw, it.sy - 7, "left"],
+      [it.sx - tw / 2, it.sy - rad - 15, "left"],
+      [it.sx - tw / 2, it.sy + rad + 1, "left"],
+    ];
+    for (const [x, y] of tries) {
+      const r = [x - 2, y - 1, x + tw + 2, y + 15];
+      if (r[0] < 2 || r[2] > w - 2 || r[1] < 2 || r[3] > h - 2 || hits(r)) continue;
+      placed.push(r);
+      out.push({ text, x, y: y + 7 });
+      break;
+    }
+  }
+  return out;
 }
 
 // Scene objects are rebuilt on every call, so hits compare by what they point at.
@@ -2827,7 +3106,7 @@ function mapHit(scene, x, y) {
 function mapTheme() {
   const css = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
   const v = (name, fallback) => ((css && css.getPropertyValue(name)) || "").trim() || fallback;
-  return { panel: v("--panel", "#171a21"), text: v("--text", "#e6e8ec") };
+  return { panel: v("--panel", "#171a21"), text: v("--text", "#e6e8ec"), muted: v("--muted", "#9aa3b2") };
 }
 
 function drawMap() {
@@ -2848,6 +3127,38 @@ function drawMap() {
   const years = mapYears(mapView.data.papers);
   const anySelected = mapView.selected.size > 0;
 
+  const byCluster = mapView.color === "cluster";
+  const clusterColor = (id) => CLUSTER_COLORS[id % CLUSTER_COLORS.length];
+
+  // Cluster discs, under everything.
+  if (byCluster) {
+    for (const { c, sx, sy, r } of scene.clusters) {
+      if (!r) continue;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.08;
+      ctx.fillStyle = clusterColor(c.id);
+      ctx.fill();
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = clusterColor(c.id);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Suggested: hollow rings, under your papers, so a gap reads as "not yours yet".
+  for (const it of scene.suggested) {
+    const hot = mapHitKey(mapView.hover) === mapHitKey(it);
+    ctx.beginPath();
+    ctx.arc(it.sx, it.sy, hot ? 5.5 : 4.5, 0, Math.PI * 2);
+    ctx.globalAlpha = hot ? 1 : 0.8;
+    ctx.lineWidth = hot ? 2.5 : 1.6;
+    ctx.strokeStyle = byCluster && it.cluster !== null ? clusterColor(it.cluster) : "#d9a520";
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
   for (const it of scene.papers) {
     const sel = mapView.selected.has(it.p.paper_id);
     ctx.globalAlpha = anySelected && !sel ? 0.35 : 1;
@@ -2855,7 +3166,13 @@ function drawMap() {
     ctx.arc(it.sx, it.sy, mapRadius(it.p), 0, Math.PI * 2);
     ctx.fillStyle = mapPaperColor(it.p, years);
     ctx.fill();
+    // A ring in the background colour keeps touching dots apart.
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = theme.panel;
+    ctx.stroke();
     if (sel || mapHitKey(mapView.hover) === mapHitKey(it)) {
+      ctx.beginPath();
+      ctx.arc(it.sx, it.sy, mapRadius(it.p) + 3, 0, Math.PI * 2);
       ctx.lineWidth = 2;
       ctx.strokeStyle = theme.text;
       ctx.stroke();
@@ -2863,29 +3180,20 @@ function drawMap() {
   }
   ctx.globalAlpha = 1;
 
-  // Suggested: hollow rings, so a gap reads as "not yours yet".
-  for (const it of scene.suggested) {
-    ctx.beginPath();
-    ctx.arc(it.sx, it.sy, 5, 0, Math.PI * 2);
-    ctx.lineWidth = mapHitKey(mapView.hover) === mapHitKey(it) ? 2.5 : 1.5;
-    ctx.strokeStyle = "#ffd54a";
-    ctx.stroke();
-  }
-
-  if (mapView.color === "cluster") {
-    ctx.font = "600 12px Inter, system-ui, sans-serif";
+  ctx.font = "600 12px Inter, system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  if (byCluster) {
     ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    for (const { c, sx, sy } of scene.clusters) {
-      const tw = ctx.measureText(c.label).width;
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = theme.panel;
-      ctx.fillRect(sx - tw / 2 - 5, sy - 18, tw + 10, 18);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
-      ctx.fillText(c.label, sx, sy - 9);
+    for (const { c, lx, ly } of scene.clusters) {
+      ctx.fillStyle = clusterColor(c.id);
+      ctx.fillText(c.label, lx, ly - 7);
     }
   }
+  // Paper names, in the text colour, muted.
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillStyle = theme.muted;
+  for (const lab of mapPaperLabels(ctx, scene)) ctx.fillText(lab.text, lab.x, lab.y);
 
   if (mapView.lasso && mapView.lasso.length > 1) {
     ctx.beginPath();
@@ -2929,9 +3237,13 @@ function showMapTip(hit) {
   tip.textContent = "";
   tip.append(el("strong", null, p.title || p.paper_id || p.openalex_id));
   if (bits.length) tip.append(el("span", "muted", bits.join(" · ")));
-  tip.style.left = `${Math.round(hit.sx + 12)}px`;
-  tip.style.top = `${Math.round(hit.sy + 12)}px`;
   tip.hidden = false;
+  const { w, h } = mapView.size;
+  const tw = tip.offsetWidth || 260, th = tip.offsetHeight || 48;
+  const left = hit.sx + 14 + tw > w - 6 ? hit.sx - 14 - tw : hit.sx + 14;
+  const top = hit.sy + 14 + th > h - 6 ? hit.sy - 14 - th : hit.sy + 14;
+  tip.style.left = `${Math.round(Math.max(6, left))}px`;
+  tip.style.top = `${Math.round(Math.max(6, top))}px`;
 }
 
 function wireMap() {
@@ -3132,7 +3444,13 @@ function renderMapLegend() {
     box.append(item("#ffd54a", mapView.tag ? `Has a "${mapView.tag}" highlight` : "Pick a tag"));
     box.append(item(MAP_MUTED, "Other papers"));
   }
-  if ((d.suggested || []).length) box.append(item("#ffd54a", "Suggested (not in your library)", true));
+  const nSug = (d.suggested || []).length;
+  if (nSug) {
+    const shown = Math.min(nSug, MAP_SUGGESTED_MAX);
+    box.append(item("#d9a520", shown < nSug
+      ? `Suggested: the ${shown} most cited by your papers (all ${nSug} are in the list)`
+      : "Suggested (not in your library)", true));
+  }
 }
 
 function renderMapClusters() {
@@ -3150,8 +3468,8 @@ function renderMapClusters() {
     sum.append(dot, el("span", null, c.label), el("span", "muted", ` ${c.size}`));
     sec.append(sum);
     for (const p of d.papers.filter((x) => x.cluster === c.id)) sec.append(mapPaperLink(p));
-    const gaps = (d.suggested || []).filter((s) =>
-      (s.via || []).some((id) => (d.papers.find((p) => p.paper_id === id) || {}).cluster === c.id));
+    const gaps = (d.suggested || []).filter((s) => mapSuggestedCluster(s, d.papers) === c.id)
+      .sort((a, b) => (b.cited_by_library || 0) - (a.cited_by_library || 0));
     for (const s of gaps.slice(0, 5)) {
       const g = el("button", "map-gap", `+ ${s.title}`);
       g.type = "button";
@@ -3327,7 +3645,7 @@ function renderFigures() {
   box.innerHTML = "";
   const data = state.figures;
   const all = (data && data.figures) || [];
-  $("#figs-count").textContent = all.length ? `(${all.length})` : "";
+  $("#figs-count").textContent = all.length ? String(all.length) : "";
   document.querySelectorAll("#fig-kind button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.kind === figView.kind)));
 
@@ -4248,7 +4566,7 @@ function renderOutline() {
   box.innerHTML = "";
   const data = state.outline;
   const sections = (data && data.sections) || [];
-  $("#outline-count").textContent = sections.length ? `(${sections.length})` : "";
+  $("#outline-count").textContent = sections.length ? String(sections.length) : "";
   if (!sections.length) {
     let msg = "Loading…";
     if (data && data.error) msg = data.error;
@@ -4485,7 +4803,7 @@ function renderHighlights() {
   const box = $("#highlights");
   box.innerHTML = "";
   const hls = (state.paper && state.paper.highlights) || [];
-  $("#hl-count").textContent = hls.length ? `(${hls.length})` : "";
+  $("#hl-count").textContent = hls.length ? String(hls.length) : "";
   if (!hls.length) {
     box.appendChild(el("div", "empty", "Select text in the PDF and click “+ Highlight”."));
     return;
@@ -4515,8 +4833,28 @@ function renderHighlights() {
       toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
     });
     meta.append(edit);
+    // Two steps: the first click arms it ("Delete?"), the second deletes, so a
+    // stray click on a card that only shows its buttons on hover loses nothing.
     const del = el("button", "del", "delete");
-    del.addEventListener("click", (ev) => { ev.stopPropagation(); deleteHighlight(h.id); });
+    del.type = "button";
+    del.title = "Delete this highlight";
+    let disarm = null;
+    del.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (!del.classList.contains("confirm")) {
+        del.classList.add("confirm");
+        del.textContent = "Delete?";
+        del.title = "Click again to delete this highlight";
+        disarm = setTimeout(() => {
+          del.classList.remove("confirm");
+          del.textContent = "delete";
+          del.title = "Delete this highlight";
+        }, 4000);
+        return;
+      }
+      clearTimeout(disarm);
+      deleteHighlight(h.id);
+    });
     meta.append(del);
     card.append(meta);
     offerLatexFor(h, meta); // adds "∑ LaTeX" if there is maths under it
@@ -4568,6 +4906,220 @@ async function reindex() {
     setStatus("reindex failed: " + e.message, "error");
   }
 }
+
+// ---- Search or jump to (Ctrl K) ------------------------------------------------
+// One box for papers, highlights and actions. Papers and highlights match by
+// words, locally (no round trip per key); "Search highlights by meaning" hands
+// the query to the Highlights page's semantic search. Maintenance actions such
+// as Reindex live here rather than in the top bar.
+
+const cmdk = { open: false, q: "", scope: "all", items: [], active: 0, back: null, hls: null };
+const CMDK_SCOPES = [["all", "All"], ["papers", "Papers"], ["hls", "Highlights"], ["actions", "Actions"]];
+
+function cmdkActions(q, actionsOnly) {
+  const go = (hash) => () => { location.hash = hash; };
+  const acts = [];
+  if (q && !actionsOnly) {
+    acts.push({ label: `Search highlights by meaning for “${q}”`, icon: "search", always: true,
+      run: go("#/highlights?q=" + encodeURIComponent(q)) });
+  }
+  const last = lastReadPaper();
+  const lastP = last && lib.byId.get(last);
+  if (lastP) acts.push({ label: `Continue reading: ${lastP.title || last}`, run: go(paperHref(lastP)) });
+  acts.push(
+    { label: "Go to Home", run: go("#/home") },
+    { label: "Go to Papers", run: go("#/papers") },
+    { label: "Go to Highlights", run: go("#/highlights") },
+    { label: "Go to Suggested reading", run: go("#/suggested") },
+    { label: "Go to the topic map", run: go("#/map") },
+    { label: "Go to the Matrix", run: go("#/matrix") },
+    { label: "Open Vision (images)", run: () => { location.href = "vision/#images"; } },
+    { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
+    { label: "Import a .bib or CSL-JSON file…", run: () => $("#papers-importbib").click() },
+    { label: "Check arXiv for newer versions", run: () => $("#papers-checkarxiv").click() },
+    { label: "Rebuild the search index", hint: "Reindex", run: reindex },
+    { label: "Switch theme (light, dark, night)", hint: THEME_LABEL[currentTheme()], run: cycleTheme },
+    { label: "Collapse or expand the menu", hint: "L", run: toggleNav },
+  );
+  return acts;
+}
+
+// Text with the query's words marked, as a list of strings and <mark> nodes
+// (titles and highlights are user data: never innerHTML).
+function cmdkMarked(text, words) {
+  if (!words.length) return [text];
+  const out = [];
+  const lower = text.toLowerCase();
+  let i = 0;
+  while (i < text.length) {
+    let best = -1, len = 0;
+    for (const w of words) {
+      const j = lower.indexOf(w, i);
+      if (j !== -1 && (best === -1 || j < best)) { best = j; len = w.length; }
+    }
+    if (best === -1) { out.push(text.slice(i)); break; }
+    if (best > i) out.push(text.slice(i, best));
+    out.push(el("mark", null, text.slice(best, best + len)));
+    i = best + len;
+  }
+  return out;
+}
+
+function cmdkResults() {
+  const raw = cmdk.q.trim();
+  const actionsOnly = raw.startsWith(">");
+  const q = (actionsOnly ? raw.slice(1) : raw).trim();
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hasAll = (hay) => words.every((w) => hay.includes(w));
+  const mem = readingMemory();
+  const groups = [];
+
+  if (!actionsOnly && (cmdk.scope === "all" || cmdk.scope === "papers")) {
+    let papers = lib.papers.filter((p) => hasAll(
+      [p.title, (p.authors || []).join(" "), p.venue, p.year, p.paper_id].join(" ").toLowerCase()));
+    papers = papers.slice().sort((a, b) => ((mem[b.paper_id] || {}).t || 0) - ((mem[a.paper_id] || {}).t || 0));
+    if (!words.length) papers = papers.slice(0, 5);
+    groups.push(["Papers", papers.slice(0, 8).map((p) => ({
+      kind: "paper", title: p.title || p.paper_id, words,
+      sub: [byline(p), p.venue, p.n_highlights ? `${p.n_highlights} highlights` : "", p.has_pdf ? "" : "no PDF"]
+        .filter(Boolean).join(" · "),
+      hint: p.status ? STATUS_LABEL[p.status] : "",
+      run: () => { location.hash = paperHref(p); },
+    }))]);
+  }
+  if (!actionsOnly && words.length && (cmdk.scope === "all" || cmdk.scope === "hls")) {
+    const hls = (cmdk.hls || []).filter((h) => hasAll(
+      [h.text, h.note, (h.tags || []).join(" ")].join(" ").toLowerCase()));
+    groups.push(["Highlights", hls.slice(0, 8).map((h) => ({
+      kind: "hl", title: cleanHighlightText(h.text || h.note || "").slice(0, 220), words,
+      sub: [h.title || h.paper_id, h.page ? `p.${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(" · "),
+      run: () => { location.hash = paperHref(h); },
+    }))]);
+  }
+  if (cmdk.scope === "all" || cmdk.scope === "actions") {
+    const acts = cmdkActions(q, actionsOnly).filter((a) => a.always || hasAll(a.label.toLowerCase() + " " + (a.hint || "").toLowerCase()));
+    groups.push(["Actions", acts.map((a) => ({ kind: "action", icon: a.icon || "action", title: a.label, words: a.always ? [] : words, hint: a.hint || "", run: a.run }))]);
+  }
+  return groups.filter(([, items]) => items.length);
+}
+
+function renderCmdk() {
+  const list = $("#cmdk-list");
+  list.innerHTML = "";
+  const scopes = $("#cmdk-scopes");
+  scopes.innerHTML = "";
+  for (const [id, label] of CMDK_SCOPES) {
+    const b = el("button", "chip", label);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(cmdk.scope === id));
+    b.addEventListener("click", () => { cmdk.scope = id; cmdk.active = 0; renderCmdk(); $("#cmdk-q").focus(); });
+    scopes.append(b);
+  }
+  const groups = cmdkResults();
+  cmdk.items = [];
+  for (const [name, items] of groups) {
+    const gid = "cmdk-g-" + name.toLowerCase();
+    const grp = el("div");
+    grp.setAttribute("role", "group");
+    grp.setAttribute("aria-labelledby", gid);
+    const head = el("div", "cmdk-group", name);
+    head.id = gid;
+    grp.append(head);
+    for (const it of items) {
+      const idx = cmdk.items.length;
+      const row = el("div", "cmdk-item" + (it.kind === "hl" ? " hlitem" : ""));
+      row.id = "cmdk-opt-" + idx;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(idx === cmdk.active));
+      const ic = el("span", "cmdk-ic " + it.kind + " i-" + (it.icon || it.kind));
+      ic.setAttribute("aria-hidden", "true");
+      const txt = el("span", "cmdk-txt");
+      const t = el("span", "cmdk-title");
+      for (const part of cmdkMarked(it.title, it.words || [])) t.append(part);
+      txt.append(t);
+      if (it.sub) txt.append(el("span", "cmdk-sub", it.sub));
+      row.append(ic, txt);
+      if (it.hint) row.append(el("span", "cmdk-hint", it.hint));
+      row.addEventListener("mousemove", () => { if (cmdk.active !== idx) { cmdk.active = idx; markCmdkActive(); } });
+      row.addEventListener("click", () => runCmdk(idx));
+      grp.append(row);
+      cmdk.items.push(it);
+    }
+    list.append(grp);
+  }
+  if (!cmdk.items.length) {
+    list.append(el("p", "cmdk-empty", "Nothing matches. Try other words, or start with > to list actions."));
+  }
+  if (cmdk.active >= cmdk.items.length) cmdk.active = 0;
+  markCmdkActive();
+}
+
+function markCmdkActive() {
+  const input = $("#cmdk-q");
+  document.querySelectorAll("#cmdk-list .cmdk-item").forEach((row, i) => {
+    const on = i === cmdk.active;
+    row.setAttribute("aria-selected", String(on));
+    if (on && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+  });
+  if (cmdk.items.length) input.setAttribute("aria-activedescendant", "cmdk-opt-" + cmdk.active);
+  else input.removeAttribute("aria-activedescendant");
+}
+
+function runCmdk(idx) {
+  const it = cmdk.items[idx];
+  if (!it) return;
+  closeCmdk(false);
+  it.run();
+}
+
+async function openCmdk(initial) {
+  if (cmdk.open) { $("#cmdk-q").focus(); return; }
+  cmdk.open = true;
+  cmdk.back = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  if (cmdk.back && cmdk.back.id === "gq") cmdk.back = null;
+  cmdk.q = initial || "";
+  cmdk.scope = "all";
+  cmdk.active = 0;
+  const input = $("#cmdk-q");
+  input.value = cmdk.q;
+  $("#cmdk").hidden = false;
+  renderCmdk();
+  input.focus();
+  if (input.select) input.select();
+  // Highlights for local matching, loaded once (the same list the Highlights page uses).
+  if (!cmdk.hls) {
+    try { cmdk.hls = await ensureHighlights(); } catch (e) { cmdk.hls = []; }
+    if (cmdk.open) renderCmdk();
+  }
+}
+
+function closeCmdk(restoreFocus = true) {
+  if (!cmdk.open) return;
+  cmdk.open = false;
+  $("#cmdk").hidden = true;
+  if (restoreFocus && cmdk.back && cmdk.back.focus) cmdk.back.focus();
+  cmdk.back = null;
+}
+
+$("#cmdk-q").addEventListener("input", (e) => { cmdk.q = e.target.value; cmdk.active = 0; renderCmdk(); });
+$("#cmdk-q").addEventListener("keydown", (e) => {
+  const n = cmdk.items.length;
+  if (e.key === "ArrowDown") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active + 1) % n; markCmdkActive(); } }
+  else if (e.key === "ArrowUp") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active - 1 + n) % n; markCmdkActive(); } }
+  else if (e.key === "Enter") { e.preventDefault(); runCmdk(cmdk.active); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCmdk(); }
+});
+// Keep Tab inside the dialog; Escape from a scope chip closes it too.
+$("#cmdk").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCmdk(); return; }
+  if (e.key !== "Tab") return;
+  const f = [$("#cmdk-q"), ...document.querySelectorAll("#cmdk-scopes button")];
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+  else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+});
+// A click on the dimmed backdrop (outside the box) closes it.
+$("#cmdk").addEventListener("mousedown", (e) => { if (e.target === $("#cmdk")) closeCmdk(); });
 
 // ---- Theme (light / dark / night) ------------------------------------------
 
@@ -4696,7 +5248,7 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
   b.addEventListener("click", () => makeHighlight(b.dataset.color));
 });
 setHlColor(state.hlColor); // mark the default swatch active
-$("#reindex").addEventListener("click", reindex);
+$("#reindex").addEventListener("click", reindex); // also in Ctrl K
 
 // "/" from any page: open Highlights and put the cursor in its search box.
 // The box can only take focus once the view is shown, so a jump from another
@@ -4870,7 +5422,15 @@ $("#zoom-fitpage").addEventListener("click", fitToPage);
 // Keyboard: arrows page, +/- zoom (ignore while typing in a field).
 document.addEventListener("keydown", (e) => {
   const t = e.target;
+  // Ctrl/Cmd + K opens "search or jump to" from anywhere, fields included.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+    e.preventDefault();
+    if (cmdk.open) closeCmdk(); else openCmdk();
+    return;
+  }
+  if (cmdk.open) return; // the palette handles its own keys
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
+  if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.
   if (e.key === "Escape" && !$("#cite-card").hidden) {
     hideCiteCard();

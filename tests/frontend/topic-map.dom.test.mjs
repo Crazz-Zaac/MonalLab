@@ -49,19 +49,28 @@ async function openMap(reply = MAP) {
 
 const sent = (h) => h.calls.fetches.map((f) => `${f.method} ${f.url}`);
 const text = (h, sel) => (h.$(sel) ? h.$(sel).textContent : null);
-// Where a paper is drawn, by the view's own transform.
-const at = (h, p) => h.run(`mapToScreen(${p.x}, ${p.y}, ${W}, ${H})`);
+// Where a paper (or a suggestion's ring) is drawn, from the view's own scene:
+// the layout fits the points to the canvas and fans out stacked rings, so the
+// scene, not the raw coordinates, says where to point.
+const at = (h, p) => h.run(`(() => {
+  const sc = mapScene();
+  const it = [...sc.papers, ...sc.suggested].find((i) => (i.p.paper_id || i.p.openalex_id) === ${JSON.stringify(p.paper_id || p.openalex_id)});
+  return [it.sx, it.sy];
+})()`);
 const pointer = (h, type, [x, y]) =>
   h.$("#map-canvas").dispatchEvent(h.makeEvent(type, { clientX: x, clientY: y, button: 0, pointerId: 1 }));
 
 function fillsOf(h) {
   // A dot is arc, fillStyle, fill (rings only stroke): a dot's colour is the
-  // fill style current at its fill.
+  // fill style current at its fill. The faint cluster discs behind the dots are
+  // fills too, at a low alpha; they are not dots, so they are skipped.
   const out = [];
   let style = null;
+  let alpha = 1;
   for (const d of h.$("#map-canvas").draws) {
     if (d.op === "fillStyle") style = d.value;
-    if (d.op === "fill") out.push(style);
+    if (d.op === "globalAlpha") alpha = d.value;
+    if (d.op === "fill" && alpha >= 0.3) out.push(style);
   }
   return out;
 }
@@ -80,11 +89,12 @@ test("the map fetches /api/map, counts what it shows, and lists clusters as link
   // The suggestion sits under the cluster whose papers cite it.
   assert.deepEqual([...h.$$(".map-gap")].map((b) => b.textContent), ["+ GraphSAGE"]);
 
-  // Every paper is drawn, plus a ring for the suggestion, plus two labels.
+  // A disc per cluster, a ring for the suggestion and a dot per paper; then
+  // the two cluster labels and each paper's name.
   const draws = h.$("#map-canvas").draws;
-  assert.equal(draws.filter((d) => d.op === "arc").length, 4);
+  assert.equal(draws.filter((d) => d.op === "arc").length, 2 + 1 + 3);
   assert.deepEqual(draws.filter((d) => d.op === "fillText").map((d) => d.text),
-    ["graph · node · message", "speech · audio · phoneme"]);
+    ["graph · node · message", "speech · audio · phoneme", "GCN", "WaveNet", "GAT"]);
 });
 
 test("without Ollama the server's explanation is shown; an empty library says how to start", async () => {
