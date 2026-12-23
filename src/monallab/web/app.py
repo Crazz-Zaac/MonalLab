@@ -222,6 +222,11 @@ def _ink_fields(h) -> dict[str, Any]:
     return {"strokes": h.strokes, "rects": h.rects, "listed": h.listed}
 
 
+def _n_listed(paper: Paper) -> int:
+    """The highlight count the lists show: page-only ink marks aren't in it."""
+    return sum(1 for h in paper.highlights if h.in_lists)
+
+
 def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
     return {
         "paper_id": paper.paper_id,
@@ -235,7 +240,7 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
         "arxiv_id": paper.arxiv_id,
         "arxiv_version": paper.arxiv_version,
         # Page-only ink marks are markup, not highlights, so they aren't counted.
-        "n_highlights": sum(1 for h in paper.highlights if h.in_lists),
+        "n_highlights": _n_listed(paper),
         "has_pdf": has_pdf,
     }
 
@@ -776,7 +781,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             )
             paper.highlights.append(h)
             save_sidecar(paper, sc)
-            return {"id": h.id, "n_highlights": len(paper.highlights),
+            return {"id": h.id, "n_highlights": _n_listed(paper),
                     "rects": h.rects, "strokes": h.strokes, "listed": h.listed}
         if body.strokes:
             raise HTTPException(status_code=400,
@@ -802,7 +807,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)
-        return {"id": h.id, "n_highlights": len(paper.highlights)}
+        return {"id": h.id, "n_highlights": _n_listed(paper)}
 
     @app.patch("/api/papers/{paper_id}/highlights/{highlight_id}")
     def update_highlight(
@@ -972,6 +977,8 @@ def create_app(project: Project | None = None) -> FastAPI:
             except Exception:
                 continue
             for h in paper.highlights:
+                if not h.in_lists:
+                    continue
                 for t in h.tags:
                     counts[t] = counts.get(t, 0) + 1
         used = [{"tag": t, "count": n} for t, n in
@@ -986,7 +993,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         if len(paper.highlights) == before:
             raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
         save_sidecar(paper, sc)
-        return {"n_highlights": len(paper.highlights)}
+        return {"n_highlights": _n_listed(paper)}
 
     @app.get("/api/search")
     def search(q: str, mode: str = "semantic", k: int = 8, tier: str | None = None):

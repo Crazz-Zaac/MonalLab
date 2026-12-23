@@ -99,7 +99,7 @@ def save(project: Any, data: dict[str, Any]) -> dict[str, Any]:
 
 def _derive(paper: Any, tag: str) -> tuple[str, list[dict[str, Any]]]:
     """Cell value and sources from a paper's highlights carrying `tag`."""
-    hits = [h for h in paper.highlights if tag in (h.tags or [])]
+    hits = [h for h in paper.highlights if h.in_lists and tag in (h.tags or [])]
     sources = [
         {"id": h.id, "page": h.page, "text": dehyphenate(h.text or h.note)}
         for h in hits

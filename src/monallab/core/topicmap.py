@@ -650,7 +650,7 @@ def build(
             "status": paper.status,
             "tier": tier,
             "highlights": sum(1 for h in paper.highlights if h.in_lists),
-            "tags": sorted({t for h in paper.highlights for t in h.tags}),
+            "tags": sorted({t for h in paper.highlights if h.in_lists for t in h.tags}),
             "x": p["x"],
             "y": p["y"],
             "cluster": p["cluster"],

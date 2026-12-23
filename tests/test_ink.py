@@ -427,3 +427,58 @@ def test_semantic_hits_name_their_highlight_too(tmp_path, monkeypatch):
     index_mod.rebuild(db, proj)
 
     assert sorted(r[-1] for r in index_mod.search_semantic(db, "anything")) == ["h_0001", "h_0002"]
+
+
+# --- page-only marks stay out of every list; ids are never reused ---------------
+
+
+def test_a_new_id_is_never_one_still_in_use(tmp_path):
+    # Two marks, erase the first, draw again: the count would hand out h_0003 twice.
+    _proj, client = _client(tmp_path)
+    assert client.post("/api/papers/p/highlights", json=_mark()).json()["id"] == "h_0002"
+    assert client.post("/api/papers/p/highlights", json=_mark()).json()["id"] == "h_0003"
+    client.delete("/api/papers/p/highlights/h_0002")
+
+    new = client.post("/api/papers/p/highlights", json=_mark()).json()["id"]
+
+    assert new == "h_0004"
+    ids = [h["id"] for h in client.get("/api/papers/p").json()["highlights"]]
+    assert ids == ["h_0001", "h_0003", "h_0004"]
+
+
+def test_ids_that_are_not_numbered_still_get_a_fresh_one():
+    paper = _paper_with(Highlight(id="imported", text="a"), Highlight(id="h_0007", text="b"))
+    assert paper.next_highlight_id() == "h_0008"
+    assert _paper_with(Highlight(id="x", text="a")).next_highlight_id() == "h_0002"
+
+
+def test_counts_in_responses_leave_page_only_marks_out(tmp_path):
+    _proj, client = _client(tmp_path)
+    r = client.post("/api/papers/p/highlights", json=_mark(listed=False))
+    assert r.json()["listed"] is False and r.json()["n_highlights"] == 1
+    r = client.post("/api/papers/p/highlights", json={"text": "another passage", "page": 1})
+    assert r.json()["n_highlights"] == 2
+    assert client.delete("/api/papers/p/highlights/h_0003").json()["n_highlights"] == 1
+
+
+def test_page_only_marks_are_not_indexed_tag_counted_or_in_the_matrix(tmp_path, monkeypatch):
+    import monallab.storage.index as index_mod
+    from monallab.storage import matrix
+
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark(tags=["baseline"], listed=False))
+    client.post("/api/papers/p/highlights", json=_mark(tags=["baseline"]))
+    hl = {h["id"]: h for h in client.get("/api/papers/p").json()["highlights"]}
+    assert hl["h_0002"]["listed"] is False and hl["h_0003"].get("listed", True) is True
+
+    monkeypatch.setattr(index_mod, "embed", lambda texts: [[0.0] * config.EMBED_DIM for _ in texts])
+    db = index_mod.connect(proj.index_db)
+    assert index_mod.rebuild(db, proj) == 2, "the text highlight and the listed mark"
+    assert [r[-1] for r in index_mod.search_keyword(db, "baseline")] == ["h_0003"]
+
+    used = {u["tag"]: u["count"] for u in client.get("/api/tags").json()["used"]}
+    assert used["baseline"] == 1
+
+    paper = load_sidecar(proj.open_access / "p.json")
+    _value, sources = matrix._derive(paper, "baseline")
+    assert [s["id"] for s in sources] == ["h_0003"]

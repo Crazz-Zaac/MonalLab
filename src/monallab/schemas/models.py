@@ -105,7 +105,14 @@ class Paper:
     highlights: list[Highlight] = field(default_factory=list)
 
     def next_highlight_id(self) -> str:
-        return f"h_{len(self.highlights) + 1:04d}"
+        """One past the highest id in use: after a delete, the count would hand
+        out an id that is still taken (erasing ink marks makes that common)."""
+        top = 0
+        for h in self.highlights:
+            head, _, num = h.id.rpartition("_")
+            if head == "h" and num.isdigit():
+                top = max(top, int(num))
+        return f"h_{max(top, len(self.highlights)) + 1:04d}"
 
     def to_dict(self) -> dict[str, Any]:
         return {

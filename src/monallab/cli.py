@@ -419,7 +419,8 @@ def cmd_list(args) -> None:
         except Exception as e:
             print(f"  ! could not read {sc}: {e}")
             continue
-        rows.append((paper.paper_id, len(paper.highlights), tier, paper.title))
+        listed = sum(1 for h in paper.highlights if h.in_lists)
+        rows.append((paper.paper_id, listed, tier, paper.title))
     if not rows:
         print("No papers yet. Add one with `monal paper <pdf>` then `monal add`.")
         return
