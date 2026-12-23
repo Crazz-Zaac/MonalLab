@@ -27,6 +27,7 @@ from .. import config
 from ..core.project import Project
 from ..core.text import dehyphenate
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
+from ..schemas.models import _opacity
 
 
 def _frontend_dir() -> Path:
@@ -71,6 +72,8 @@ class HighlightIn(BaseModel):
     # An ink mark sent with listed=false stays on the page and out of the
     # highlight lists until added to them. Ignored for text highlights.
     listed: bool = True
+    # How strongly the colour is laid over the text (0..1); none = the default.
+    opacity: float | None = None
 
 
 class HighlightPatch(BaseModel):
@@ -804,6 +807,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             ],
             latex=body.latex.strip(),
             latex_source=_latex_source(body.latex_source, body.latex.strip()),
+            opacity=_opacity(body.opacity),
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)

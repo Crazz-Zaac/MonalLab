@@ -36,10 +36,14 @@ const isHexColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 const hlSolid = (c) => (isHexColor(c) ? c.toLowerCase() : HL_SOLID[c] || HL_SOLID.yellow);
 // The Highlights page's colour filter: a name, or "custom" for any picked colour.
 const hlColorIs = (h, c) => (c === "custom" ? isHexColor(h.color) : h.color === c);
-function hlFill(c) {
-  if (!isHexColor(c)) return HL_COLORS[c] || HL_COLORS.yellow;
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-  return `rgba(${r}, ${g}, ${b}, 0.38)`;
+// How strongly a highlight's colour is laid over the text: its own opacity, or
+// the default (orange a touch stronger, as it always was).
+const HL_ALPHA_DEFAULT = 0.38;
+const hlAlphaOf = (c, a) => (typeof a === "number" && a > 0 && a <= 1 ? a : c === "orange" ? 0.4 : HL_ALPHA_DEFAULT);
+function hlFill(c, a) {
+  const hex = hlSolid(c);
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${hlAlphaOf(c, a)})`;
 }
 
 const state = {
@@ -55,7 +59,10 @@ const state = {
   repaired: false, // currently showing the server-repaired copy?
   repairTried: false, // have we already attempted a repair for this paper?
   hlColor: "yellow", // color the next highlight is saved with
-  hlMine: "",        // your own highlight colour ("#rrggbb"), once picked
+  // The five highlight colours, shared by the text popover and the Highlight
+  // tool; the colour picker replaces the selected one with "#rrggbb".
+  hlPalette: ["yellow", "green", "blue", "pink", "orange"],
+  hlAlpha: 0.38,     // how strongly new text highlights colour the text
   cites: null, // { style, byKey: Map } parsed bibliography for the open paper
   outline: null, // { source, sections } section outline (#65)
   citegraph: null, // { references, cited_by } citation graph (#61)
@@ -2049,7 +2056,7 @@ function drawPageHighlights(p) {
         d.classList.add("hl-area");
         d.style.borderColor = hlSolid(h.color);
       } else {
-        d.style.background = hlFill(h.color);
+        d.style.background = hlFill(h.color, h.opacity);
       }
       d.title = h.text || h.note || "";
       p.hlLayer.appendChild(d);
@@ -2131,28 +2138,27 @@ const INK_WIDTH_RANGE = {
   line: [0.001, 0.008],
   highlighter: [0.005, 0.03],
 };
-const INK_PREFS_KEY = "monallab.ink.v2"; // colour and width per tool, per browser
+const INK_PREFS_KEY = "monallab.ink.v3"; // colours, palettes and widths per tool, per browser
 // The Highlight tool's colours are the highlight colours.
 const HL_INK_COLORS = () => HL_ORDER.map((n) => [n, HL_SOLID[n], n]);
+const INK_PALETTE_DEFAULT = { annotate: () => INK_COLORS.map((c) => c[0]), highlight: () => [...HL_ORDER] };
 // The Highlight tool and the text popover are one highlighter: one colour
-// (state.hlColor) and one colour of your own (state.hlMine), whichever you
-// pick it in.
+// (state.hlColor) from one palette (state.hlPalette), whichever you pick in.
 function sharedHlPrefs() {
-  const pr = inkPrefsFor("yellow", "yellow");
+  const pr = inkPrefsFor("yellow", "yellow", INK_PALETTE_DEFAULT.highlight());
   pr.color = {
     get line() { return state.hlColor; }, set line(c) { setHlColor(c); },
     get highlighter() { return state.hlColor; }, set highlighter(c) { setHlColor(c); },
   };
-  pr.custom = {
-    get line() { return state.hlMine || ""; }, set line(c) { setHlMine(c); },
-    get highlighter() { return state.hlMine || ""; }, set highlighter(c) { setHlMine(c); },
-  };
+  Object.defineProperty(pr, "palette", {
+    get() { return state.hlPalette; }, set(v) { state.hlPalette = v; }, enumerable: true,
+  });
   pr.last = "highlighter";
   return pr;
 }
-const inkPrefsFor = (line, highlighter) => ({
+const inkPrefsFor = (line, highlighter, palette = INK_PALETTE_DEFAULT.annotate()) => ({
   color: { line, highlighter },
-  custom: { line: "", highlighter: "" }, // the last picked colour, per family
+  palette,                               // five swatches: a preset name or "#rrggbb"
   size: { line: 3, highlighter: 4 },     // the width slider, 1..INK_SIZE_MAX
   last: "pen",                           // what the tool's button turns on
 });
@@ -2162,13 +2168,12 @@ const INK_SHAPES = new Set(["underline", "box", "ellipse", "arrow"]);
 const ink = {
   tool: null,        // null = text selection; otherwise a tool id
   mode: "annotate",  // which tool: "highlight" or "annotate" (INK_MODES)
-  // Each tool keeps its own colours, widths and last tool; `color`, `custom`,
-  // `size` and `last` below are the current tool's (see setInkMode).
+  // Each tool keeps its own colours, widths and last tool; `color`, `size`
+  // and `last` below are the current tool's (see setInkMode).
   prefs: { annotate: inkPrefsFor("red", "yellow"), highlight: sharedHlPrefs() },
   last: "pen",
-  // A preset's id, or "#rrggbb" picked with the colour picker.
+  // A palette entry: a preset's name, or "#rrggbb" from the colour picker.
   color: null,
-  custom: null,
   size: null,
   drawing: null,     // the stroke being drawn: { page, tool, color, width, points, el }
   undo: [],          // ids of marks made in this session, newest last
@@ -2181,7 +2186,6 @@ const ink = {
 };
 
 ink.color = ink.prefs.annotate.color;
-ink.custom = ink.prefs.annotate.custom;
 ink.size = ink.prefs.annotate.size;
 
 // Switch between the Highlight and Annotate PDF tools (each with its settings).
@@ -2191,7 +2195,6 @@ function setInkMode(mode) {
   ink.mode = mode;
   const pr = ink.prefs[mode];
   ink.color = pr.color;
-  ink.custom = pr.custom;
   ink.size = pr.size;
   ink.last = pr.last;
   $("#ink-colors").dataset.built = ""; // its swatches differ per tool
@@ -2203,7 +2206,18 @@ function startInk(mode) {
   setInkTool(ink.last);
 }
 
-const inkPalette = () => (ink.mode === "highlight" ? HL_INK_COLORS() : INK_COLORS);
+// The current tool's five swatches, as [value, stroke colour, highlight colour].
+const inkPalette = () => ink.prefs[ink.mode].palette.map(inkEntry);
+// A palette value: a preset name, or a picked "#rrggbb". A highlight keeps the
+// colour itself; a page mark files under the nearest preset's name.
+function inkEntry(v) {
+  if (isInkHex(v)) {
+    const hex = v.toLowerCase();
+    return [hex, hex, ink.mode === "highlight" ? hex : nearestInkColor(hex)[2]];
+  }
+  const base = ink.mode === "highlight" ? HL_INK_COLORS() : INK_COLORS;
+  return base.find((x) => x[0] === v) || base[0];
+}
 const inkFamily = (tool) => (tool === "highlighter" ? "highlighter" : "line");
 const isInkHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 
@@ -2211,8 +2225,9 @@ const isInkHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 function nearestInkColor(hex) {
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [r, g, b] = rgb(hex);
-  let best = inkPalette()[0], bestD = Infinity;
-  for (const c of inkPalette()) {
+  const base = ink.mode === "highlight" ? HL_INK_COLORS() : INK_COLORS;
+  let best = base[0], bestD = Infinity;
+  for (const c of base) {
     const [r2, g2, b2] = rgb(c[1]);
     const d = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
     if (d < bestD) { best = c; bestD = d; }
@@ -2220,22 +2235,10 @@ function nearestInkColor(hex) {
   return best;
 }
 
-// [id, stroke colour, highlight colour]; a picked colour's id is "custom".
-// A highlight keeps the colour you picked; a page mark files under the nearest
-// preset's name.
-function inkColor(tool) {
-  const c = ink.color[inkFamily(tool)];
-  if (isInkHex(c)) {
-    const hex = c.toLowerCase();
-    return ["custom", hex, ink.mode === "highlight" ? hex : nearestInkColor(c)[2]];
-  }
-  const pal = inkPalette();
-  return pal.find((x) => x[0] === c) || pal[0];
-}
-const inkColorName = (tool) => {
-  const [id, hex] = inkColor(tool);
-  return id === "custom" ? `custom colour ${hex}` : id[0].toUpperCase() + id.slice(1);
-};
+// [value, stroke colour, highlight colour] of the colour a tool draws with.
+const inkColor = (tool) => inkEntry(ink.color[inkFamily(tool)]);
+const colourName = (v) => (isInkHex(v) ? `colour ${v.toLowerCase()}` : v[0].toUpperCase() + v.slice(1));
+const inkColorName = (tool) => colourName(inkColor(tool)[0]);
 function inkWidth(tool) {
   const f = inkFamily(tool);
   const [lo, hi] = INK_WIDTH_RANGE[f];
@@ -2253,22 +2256,26 @@ function loadInkPrefs() {
       const pr = ink.prefs[mode];
       if (!v) continue;
       const names = (mode === "highlight" ? HL_INK_COLORS() : INK_COLORS).map((x) => x[0]);
+      const ok = (c) => isInkHex(c) || names.includes(c);
+      if (Array.isArray(v.palette) && v.palette.length === 5 && v.palette.every(ok)) pr.palette = v.palette.slice();
       for (const f of ["line", "highlighter"]) {
         const c = v.color && v.color[f];
-        if (isInkHex(c) || names.includes(c)) pr.color[f] = c;
-        if (v.custom && isInkHex(v.custom[f])) pr.custom[f] = v.custom[f];
+        if (ok(c)) pr.color[f] = c;
         const n = v.size && Number(v.size[f]);
         if (n >= 1 && n <= INK_SIZE_MAX) pr.size[f] = Math.round(n);
       }
       if (INK_MODES[mode].tools.includes(v.last) && v.last !== "eraser") pr.last = v.last;
     }
     ink.last = ink.prefs[ink.mode].last;
+    const a = Number(all.hlAlpha);
+    if (a >= 0.1 && a <= 0.8) state.hlAlpha = a;
   } catch (e) { /* no storage here */ }
+  renderHlSwatches();
 }
 function saveInkPrefs() {
   try {
     ink.prefs[ink.mode].last = ink.last;
-    localStorage.setItem(INK_PREFS_KEY, JSON.stringify(ink.prefs));
+    localStorage.setItem(INK_PREFS_KEY, JSON.stringify({ ...ink.prefs, hlAlpha: state.hlAlpha }));
   } catch (e) { /* no storage here */ }
 }
 
@@ -2857,70 +2864,120 @@ const inkMenuTool = () => (ink.tool && ink.tool !== "eraser" ? ink.tool : ink.la
 // Pick a colour for the current tool's family; a stopped tool starts again.
 function pickInkColor(c) {
   const tool = inkMenuTool();
-  const f = inkFamily(tool);
-  ink.color[f] = c;
-  if (isInkHex(c)) ink.custom[f] = c.toLowerCase();
+  ink.color[inkFamily(tool)] = c;
   saveInkPrefs();
   if (!ink.tool || ink.tool === "eraser") setInkTool(tool); else renderInkMenu();
 }
 
-// The swatches, the picker and the slider are made once: rebuilding them while
-// the system colour picker is open would cut it off from its input.
+// The colour picker replaces the selected swatch with the colour you pick; the
+// tool draws with it at once. `final` is the picker closing (save, rebuild).
+function replaceInkSwatch(hex, final) {
+  hex = hex.toLowerCase();
+  if (!isInkHex(hex)) return;
+  const pr = ink.prefs[ink.mode];
+  const f = inkFamily(inkMenuTool());
+  let i = pr.palette.indexOf(ink.color[f]);
+  if (i < 0) i = Math.max(0, pr.palette.indexOf(ink.replacing));
+  const pal = pr.palette.slice();
+  pal[i] = hex;
+  pr.palette = pal;
+  ink.replacing = hex;
+  ink.color[f] = hex;
+  const b = document.querySelectorAll("#ink-colors .ink-swatch")[i];
+  if (b) { b.dataset.color = hex; b.style.background = hex; b.setAttribute("aria-label", colourName(hex)); }
+  if (ink.mode === "highlight") renderHlSwatches();
+  syncInkMenu();
+  if (final) {
+    saveInkPrefs();
+    if (!ink.tool || ink.tool === "eraser") setInkTool(inkMenuTool()); else renderInkMenu();
+  }
+}
+
+function resetInkPalette() {
+  const pr = ink.prefs[ink.mode];
+  const was = pr.palette;
+  pr.palette = INK_PALETTE_DEFAULT[ink.mode]();
+  // A colour that was a replaced swatch goes back to that swatch's preset.
+  for (const f of ["line", "highlighter"]) {
+    const i = was.indexOf(ink.color[f]);
+    if (!pr.palette.includes(ink.color[f])) ink.color[f] = pr.palette[Math.max(0, i)];
+  }
+  if (ink.mode === "highlight") renderHlSwatches();
+  saveInkPrefs();
+  renderInkMenu();
+}
+
+const inkPaletteChanged = () =>
+  ink.prefs[ink.mode].palette.join() !== INK_PALETTE_DEFAULT[ink.mode]().join();
+
+// The swatches are rebuilt only when the palette changes: rebuilding while the
+// system colour picker is open would cut it off from its input.
 function buildInkMenu() {
   const colors = $("#ink-colors");
-  if (colors.dataset.built === ink.mode) return;
-  colors.dataset.built = ink.mode;
-  colors.innerHTML = "";
-  for (const [id, hex] of inkPalette()) {
-    const b = el("button", "ink-color");
-    b.type = "button";
-    b.dataset.color = id;
-    b.style.background = hex;
-    b.setAttribute("aria-label", id[0].toUpperCase() + id.slice(1));
-    b.addEventListener("click", () => pickInkColor(id));
-    colors.append(b);
-  }
-  // Any colour: a colour-wheel swatch over the system picker.
-  const custom = el("button", "ink-color ink-custom");
-  custom.type = "button";
-  custom.dataset.color = "custom";
-  custom.setAttribute("aria-label", "Pick any colour");
-  custom.setAttribute("title", "Pick any colour");
-  const wheel = el("span", "ink-custom-dot");
-  wheel.setAttribute("aria-hidden", "true");
-  custom.append(wheel);
-  const input = el("input", "ink-color-input");
-  input.type = "color";
-  input.id = "ink-color-input";
-  input.tabIndex = -1;
-  input.setAttribute("aria-hidden", "true");
-  custom.addEventListener("click", () => {
-    const f = inkFamily(inkMenuTool());
-    input.value = ink.custom[f] || inkColor(inkMenuTool())[1];
-    if (typeof input.showPicker === "function") {
-      try { input.showPicker(); return; } catch (e) { /* fall back to click */ }
+  const key = ink.mode + ":" + ink.prefs[ink.mode].palette.join();
+  if (colors.dataset.built !== key) {
+    colors.dataset.built = key;
+    colors.innerHTML = "";
+    for (const [v, hex] of inkPalette()) {
+      const b = el("button", "ink-color ink-swatch");
+      b.type = "button";
+      b.dataset.color = v;
+      b.style.background = hex;
+      b.setAttribute("aria-label", colourName(v));
+      b.addEventListener("click", () => pickInkColor(b.dataset.color));
+      colors.append(b);
     }
-    input.click();
-  });
-  // While dragging in the picker: follow it; on close, start the tool again.
-  input.addEventListener("input", () => {
-    const f = inkFamily(inkMenuTool());
-    ink.color[f] = input.value.toLowerCase();
-    ink.custom[f] = ink.color[f];
-    syncInkMenu(inkMenuTool());
-  });
-  input.addEventListener("change", () => pickInkColor(input.value));
-  colors.append(custom, input);
+    // The colour wheel: change the selected swatch to any colour.
+    const edit = el("button", "ink-color ink-custom");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "Change the selected colour");
+    edit.setAttribute("title", "Change the selected colour");
+    const plus = el("span", "ink-custom-dot");
+    plus.setAttribute("aria-hidden", "true");
+    edit.append(plus);
+    const input = el("input", "ink-color-input");
+    input.type = "color";
+    input.id = "ink-color-input";
+    input.tabIndex = -1;
+    input.setAttribute("aria-hidden", "true");
+    edit.addEventListener("click", () => {
+      ink.replacing = ink.color[inkFamily(inkMenuTool())];
+      input.value = inkColor(inkMenuTool())[1];
+      if (typeof input.showPicker === "function") {
+        try { input.showPicker(); return; } catch (e) { /* fall back to click */ }
+      }
+      input.click();
+    });
+    input.addEventListener("input", () => replaceInkSwatch(input.value, false));
+    input.addEventListener("change", () => replaceInkSwatch(input.value, true));
+    colors.append(edit, input);
+  }
+  const reset = $("#ink-reset");
+  if (!reset.dataset.wired) {
+    reset.dataset.wired = "1";
+    reset.addEventListener("click", resetInkPalette);
+  }
 
   const range = $("#ink-size");
-  if (range.dataset.wired) return;
-  range.dataset.wired = "1";
-  range.max = String(INK_SIZE_MAX);
-  range.addEventListener("input", () => {
-    ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value)) || 1));
-    saveInkPrefs();
-    syncInkMenu(inkMenuTool());
-  });
+  if (!range.dataset.wired) {
+    range.dataset.wired = "1";
+    range.max = String(INK_SIZE_MAX);
+    range.addEventListener("input", () => {
+      ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value)) || 1));
+      saveInkPrefs();
+      syncInkMenu(inkMenuTool());
+    });
+  }
+  const alpha = $("#ink-alpha");
+  if (!alpha.dataset.wired) {
+    alpha.dataset.wired = "1";
+    alpha.addEventListener("input", () => {
+      const v = Math.round(Number(alpha.value)) || 40;
+      state.hlAlpha = Math.max(10, Math.min(80, v)) / 100;
+      saveInkPrefs();
+      syncInkMenu(inkMenuTool());
+    });
+  }
 }
 
 // Bring the swatches, slider, preview and the pill's colour dot up to date.
@@ -2933,12 +2990,22 @@ function syncInkMenu(tool = inkMenuTool()) {
     dot.style.background = chex;
     dot.style.boxShadow = `0 0 0 2px var(--panel), 0 0 0 3.5px ${chex}`;
   }
-  $("#ink-btn").setAttribute("aria-label", `Colour and width: ${inkColorName(tool)}, width ${ink.size[f]} of ${INK_SIZE_MAX}`);
-  for (const b of document.querySelectorAll("#ink-colors .ink-color")) b.setAttribute("aria-pressed", String(b.dataset.color === cid));
-  const wheel = $("#ink-colors .ink-custom-dot");
-  if (wheel) wheel.style.background = ink.custom[f] || "";
-  const custom = $("#ink-colors .ink-custom");
-  if (custom) custom.classList.toggle("has-color", !!ink.custom[f]);
+  $("#ink-btn").setAttribute("aria-label", ink.mode === "highlight" && f === "highlighter"
+    ? `Colour and opacity: ${inkColorName(tool)}, ${Math.round(state.hlAlpha * 100)}%`
+    : `Colour and width: ${inkColorName(tool)}, width ${ink.size[f]} of ${INK_SIZE_MAX}`);
+  for (const b of document.querySelectorAll("#ink-colors .ink-swatch")) b.setAttribute("aria-pressed", String(b.dataset.color === cid));
+  $("#ink-reset").hidden = !inkPaletteChanged();
+  // Highlighting text: an opacity instead of a width.
+  const onText = ink.mode === "highlight" && f === "highlighter";
+  $("#ink-alpha-row").hidden = !onText;
+  const alpha = $("#ink-alpha");
+  if (alpha) {
+    alpha.value = String(Math.round(state.hlAlpha * 100));
+    alpha.setAttribute("aria-valuetext", `${Math.round(state.hlAlpha * 100)}%`);
+  }
+  const sample = $("#ink-alpha-row .ink-alpha-preview");
+  // Over white, as it will look on the page.
+  if (sample) sample.style.background = `linear-gradient(${hlFill(cid, state.hlAlpha)}, ${hlFill(cid, state.hlAlpha)}), #fff`;
   // Highlighting text has no width to set.
   $("#ink-widths").hidden = ink.mode === "highlight" && f === "highlighter";
   const range = $("#ink-size");
@@ -3744,34 +3811,28 @@ function setHlColor(color) {
   });
 }
 
-// Your own highlight colour: a swatch of it once picked (a click highlights in
-// it, like the others), and the colour wheel to pick a new one.
-const HL_MINE_KEY = "monallab.hl-color.v1";
-function showHlMine(hex) {
-  const mine = $("#hl-mine");
-  if (!isHexColor(hex)) { mine.hidden = true; return; }
-  mine.hidden = false;
-  mine.dataset.color = hex.toLowerCase();
-  mine.style.background = hex;
-  mine.setAttribute("aria-label", `Your colour ${hex.toLowerCase()}`);
-  mine.setAttribute("title", `Your colour ${hex.toLowerCase()}`);
+// The popover's five swatches show the shared highlight palette.
+function renderHlSwatches() {
+  const pal = state.hlPalette;
+  document.querySelectorAll("#swatches .swatch").forEach((b, i) => {
+    if (b.classList.contains("swatch-custom") || i >= pal.length) return;
+    b.dataset.color = pal[i];
+    b.style.background = hlSolid(pal[i]);
+    b.setAttribute("aria-label", colourName(pal[i]));
+    b.setAttribute("title", colourName(pal[i]));
+  });
+  setHlColor(state.hlColor);
 }
-function setHlMine(hex) {
-  if (!isHexColor(hex)) return;
-  state.hlMine = hex.toLowerCase();
-  try { localStorage.setItem(HL_MINE_KEY, state.hlMine); } catch (e) { /* no storage */ }
-  showHlMine(state.hlMine);
-}
-function wireHlMine() {
-  try { state.hlMine = localStorage.getItem(HL_MINE_KEY) || ""; } catch (e) { /* no storage */ }
-  if (!isHexColor(state.hlMine)) state.hlMine = "";
-  showHlMine(state.hlMine);
+
+// The popover's colour wheel changes the selected swatch to the colour you
+// pick (as in the Highlight tool), then highlights the selection in it.
+function wireHlPicker() {
   const input = $("#hl-color-input");
   let kept = null; // the selection, kept while the system picker has focus
   $("#hl-custom").addEventListener("click", () => {
     const sel = window.getSelection && window.getSelection();
     kept = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-    input.value = $("#hl-mine").dataset.color || "#ffd54a";
+    input.value = hlSolid(state.hlColor);
     if (typeof input.showPicker === "function") {
       try { input.showPicker(); return; } catch (e) { /* fall back to click */ }
     }
@@ -3780,7 +3841,15 @@ function wireHlMine() {
   input.addEventListener("change", () => {
     const hex = input.value.toLowerCase();
     if (!isHexColor(hex)) return;
-    setHlMine(hex);
+    const pal = state.hlPalette.slice();
+    pal[Math.max(0, pal.indexOf(state.hlColor))] = hex;
+    state.hlPalette = pal;
+    setHlColor(hex);
+    renderHlSwatches();
+    const was = ink.mode;
+    if (was !== "highlight") setInkMode("highlight");
+    saveInkPrefs();
+    if (was !== "highlight") setInkMode(was);
     const sel = window.getSelection && window.getSelection();
     if (kept && sel && sel.removeAllRanges) { sel.removeAllRanges(); sel.addRange(kept); }
     kept = null;
@@ -3802,7 +3871,9 @@ async function makeHighlight(color, withNote) {
     const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, page, rects, color: state.hlColor }),
+      // An opacity only when it isn't the default, so files stay as they were.
+      body: JSON.stringify({ text, page, rects, color: state.hlColor,
+        ...(Math.abs(state.hlAlpha - HL_ALPHA_DEFAULT) > 0.001 ? { opacity: state.hlAlpha } : {}) }),
     });
     $("#floating").hidden = true;
     sel.removeAllRanges();
@@ -6783,7 +6854,7 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
   // mousedown would clear the selection before we read it; click keeps it.
   b.addEventListener("click", () => makeHighlight(b.dataset.color));
 });
-wireHlMine();
+wireHlPicker();
 setHlColor(state.hlColor); // mark the default swatch active
 $("#reindex").addEventListener("click", reindex); // also in Ctrl K
 

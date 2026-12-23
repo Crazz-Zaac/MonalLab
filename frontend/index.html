@@ -407,7 +407,12 @@
                     <input id="ink-size" class="ink-size" type="range" min="1" max="10" step="1" value="3">
                     <span class="ink-size-preview" aria-hidden="true"><span class="ink-size-line"></span></span>
                   </div>
-                  <p class="ink-hint">Highlight saves to Highlights; Annotate stays on the page. Click a mark later to move it. P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
+                  <div class="ink-row ink-widths" role="group" aria-label="Opacity" id="ink-alpha-row" hidden>
+                    <label class="ink-size-label" for="ink-alpha">Opacity</label>
+                    <input id="ink-alpha" class="ink-size" type="range" min="10" max="80" step="5" value="40">
+                    <span class="ink-alpha-preview" aria-hidden="true">Aa</span>
+                  </div>
+                  <button type="button" id="ink-reset" class="ink-reset" hidden title="Back to the five preset colours">Reset colours</button>
                 </div>
               </span>
               <span class="ink-sep" aria-hidden="true"></span>
@@ -508,8 +513,7 @@
       <button type="button" class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
       <button type="button" class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
       <button type="button" class="swatch" data-color="orange" title="Orange" aria-label="Orange"></button>
-      <button type="button" class="swatch" id="hl-mine" hidden title="Your colour" aria-label="Your colour"></button>
-      <button type="button" class="swatch swatch-custom" id="hl-custom" title="Pick your own highlight colour" aria-label="Pick your own highlight colour"></button>
+      <button type="button" class="swatch swatch-custom" id="hl-custom" title="Change the selected colour" aria-label="Change the selected colour"></button>
       <input type="color" id="hl-color-input" class="ink-color-input" tabindex="-1" aria-hidden="true">
     </span>
   </div>

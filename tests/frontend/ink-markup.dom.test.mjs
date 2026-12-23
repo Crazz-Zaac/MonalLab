@@ -55,10 +55,12 @@ test("the colour dot opens colours and widths, and names the current ones", asyn
 
   assert.equal(h.$("#ink-btn").getAttribute("aria-expanded"), "true");
   assert.equal(shut(h, "#ink-menu"), false);
-  // Five presets and the colour wheel; a slider for the width.
-  assert.deepEqual([...h.$$("#ink-colors .ink-color")].map((b) => b.dataset.color),
-    ["red", "orange", "green", "blue", "yellow", "custom"]);
-  assert.equal(h.$("#ink-colors .ink-custom").getAttribute("aria-label"), "Pick any colour");
+  // Five swatches and the colour wheel; a slider for the width; no hint text.
+  assert.deepEqual([...h.$$("#ink-colors .ink-swatch")].map((b) => b.dataset.color),
+    ["red", "orange", "green", "blue", "yellow"]);
+  assert.equal(h.$("#ink-colors .ink-custom").getAttribute("aria-label"), "Change the selected colour");
+  assert.equal(h.$("#ink-menu .ink-hint"), null);
+  assert.equal(shut(h, "#ink-reset"), true, "nothing to reset yet");
   assert.equal(h.$("#ink-size").value, "3");
   h.$('#ink-colors [data-color="blue"]').click();
   assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Blue, width 3 of 10");
@@ -150,28 +152,35 @@ test("a colour applies to its family: pens and shapes share one, the highlighter
   assert.equal(h.$("#ink-size").value, "4", "the highlighter keeps its own width");
 });
 
-test("the colour wheel picks any colour; the mark files under the nearest preset", async () => {
+test("the colour wheel replaces the selected swatch; the mark files under the nearest preset", async () => {
   const { h, asked } = await reader();
   h.$("#ink-fab").click();
+  h.$('#ink-colors [data-color="green"]').click();
+  h.$("#ink-colors .ink-custom").click();
   const input = h.$("#ink-color-input");
   assert.equal(input.type, "color");
   input.value = "#7a3db8";
   input.dispatchEvent({ type: "input" }); // dragging in the picker
-  assert.equal(pressed(h, '#ink-colors [data-color="custom"]'), "true");
-  assert.equal(pressed(h, '#ink-colors [data-color="red"]'), "false");
-  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: custom colour #7a3db8, width 3 of 10");
+  assert.deepEqual([...h.$$("#ink-colors .ink-swatch")].map((b) => b.dataset.color),
+    ["red", "orange", "#7a3db8", "blue", "yellow"], "green, the selected one, is replaced");
+  assert.equal(pressed(h, '#ink-colors [data-color="#7a3db8"]'), "true");
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: colour #7a3db8, width 3 of 10");
   assert.equal(h.$("#ink-dot").style.background, "#7a3db8");
   input.dispatchEvent({ type: "change" });
+  assert.equal(shut(h, "#ink-reset"), false);
 
   await drawOn(h, 1, [[0.1, 0.5], [0.3, 0.6]]);
 
   const body = posts(asked)[0].body;
   assert.equal(body.strokes[0].color, "#7a3db8");
   assert.equal(body.color, "blue", "nearest preset for the card's colour bar");
-  // A preset again; the wheel keeps the colour picked last.
-  h.$('#ink-colors [data-color="green"]').click();
-  assert.equal(pressed(h, '#ink-colors [data-color="custom"]'), "false");
-  assert.equal(h.$("#ink-colors .ink-custom-dot").style.background, "#7a3db8");
+
+  // Reset colours puts the presets back, and the colour with them.
+  h.$("#ink-reset").click();
+  assert.deepEqual([...h.$$("#ink-colors .ink-swatch")].map((b) => b.dataset.color),
+    ["red", "orange", "green", "blue", "yellow"]);
+  assert.equal(pressed(h, '#ink-colors [data-color="green"]'), "true");
+  assert.equal(shut(h, "#ink-reset"), true);
 });
 
 // --- a mark's menu: page only, or in Highlights ------------------------------------
@@ -251,8 +260,8 @@ test("the Highlight tool saves to Highlights, in the highlight colours, with few
   assert.equal(pressed(h, '#ink-modes [data-mode="highlight"]'), "true");
   assert.deepEqual([...h.$$("#ink-tools .ink-tool")].map((b) => b.dataset.tool),
     ["pen", "highlighter", "underline", "eraser"]);
-  assert.deepEqual([...h.$$("#ink-colors .ink-color")].map((b) => b.dataset.color),
-    ["yellow", "green", "blue", "pink", "orange", "custom"]);
+  assert.deepEqual([...h.$$("#ink-colors .ink-swatch")].map((b) => b.dataset.color),
+    ["yellow", "green", "blue", "pink", "orange"]);
   assert.equal(pressed(h, '#ink-colors [data-color="yellow"]'), "true", "the highlight colour");
 
   await drawOn(h, 1, [[0.2, 0.3], [0.5, 0.3]]);
@@ -633,7 +642,7 @@ test("with the Highlight tool's highlighter, a selection is highlighted on letti
   assert.equal(h.run("window.__made"), 1);
 });
 
-test("the Highlight tool and the text popover share one colour, and your own colour", async () => {
+test("the Highlight tool and the text popover share one palette and colour; text gets an opacity, not a width", async () => {
   const { h } = await reader();
   h.$('#swatches [data-color="green"]').click(); // the popover (nothing selected: colour only)
   h.$("#ink-fab-hl").click();
@@ -643,12 +652,38 @@ test("the Highlight tool and the text popover share one colour, and your own col
   assert.equal(h.run("state.hlColor"), "pink");
   assert.equal(h.$('#swatches [data-color="pink"]').classList.contains("active"), true);
 
+  h.$("#ink-colors .ink-custom").click();
   const input = h.$("#ink-color-input");
   input.value = "#00a3a3";
   input.dispatchEvent({ type: "change" });
   assert.equal(h.run("state.hlColor"), "#00a3a3");
-  assert.equal(h.$("#hl-mine").dataset.color, "#00a3a3", "the popover has your colour's swatch");
+  assert.deepEqual(plain(h.run("state.hlPalette")), ["yellow", "green", "blue", "#00a3a3", "orange"]);
+  assert.deepEqual([...h.$$("#swatches .swatch")].slice(0, 5).map((b) => b.dataset.color),
+    ["yellow", "green", "blue", "#00a3a3", "orange"], "the popover's pink became it too");
+
   assert.equal(h.$("#ink-widths").hidden, true, "highlighting text has no width");
+  assert.equal(h.$("#ink-alpha-row").hidden, false, "but an opacity");
+  assert.equal(h.$("#ink-alpha").value, "38");
+  h.$("#ink-alpha").value = "60";
+  h.$("#ink-alpha").dispatchEvent({ type: "input" });
+  assert.equal(h.run("state.hlAlpha"), 0.6);
+  assert.match(h.$("#ink-alpha-row .ink-alpha-preview").style.background, /rgba\(0, 163, 163, 0\.6\).*#fff/);
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and opacity: colour #00a3a3, 60%");
+  h.$('#ink-tools [data-tool="pen"]').click();
+  assert.equal(h.$("#ink-alpha-row").hidden, true, "the pen has a width instead");
+});
+
+test("a text highlight is saved with the opacity you set, and drawn with it", async () => {
+  const { h, asked } = await reader();
+  h.run(`selectionPage = () => 1; selectionRects = () => [{ x: 0.1, y: 0.1, w: 0.3, h: 0.02 }];
+    window.getSelection = () => ({ toString: () => "graph data", rangeCount: 1, removeAllRanges() {} });`);
+  h.run("state.hlAlpha = 0.6");
+  h.run('makeHighlight("green")');
+  await h.settle(10);
+  assert.equal(posts(asked)[0].body.opacity, 0.6);
+  assert.equal(h.run('hlFill("green", 0.6)'), "rgba(120, 220, 120, 0.6)");
+  assert.equal(h.run('hlFill("green")'), "rgba(120, 220, 120, 0.38)", "none set: the default");
+  assert.equal(h.run('hlFill("orange")'), "rgba(255, 170, 90, 0.4)");
 });
 
 test("the Highlight tool's eraser takes text highlights too, but not saved figures", async () => {
@@ -669,18 +704,21 @@ test("the Highlight tool's eraser takes text highlights too, but not saved figur
 
 // --- your own highlight colour, for text highlights too -------------------------------
 
-test("the selection popover's colour wheel adds a swatch of your colour and highlights in it", async () => {
+test("the selection popover's colour wheel replaces the selected swatch and highlights in it", async () => {
   const { h } = await reader();
-  assert.equal(h.$("#hl-mine").hidden === true || h.$("#hl-mine").hasAttribute("hidden"), true);
-  h.run("makeHighlight = (c) => { window.__madeWith = c; }"); // the selection itself is the browser's
+  assert.equal(h.$("#hl-mine"), null, "no separate swatch of your own any more");
+  // The selection itself is the browser's; the real one sets the colour first.
+  h.run("makeHighlight = (c) => { setHlColor(c); window.__madeWith = c; }");
+  h.$('#swatches [data-color="blue"]').click();
   h.$("#hl-custom").click();
   const input = h.$("#hl-color-input");
   input.value = "#00A3A3";
   input.dispatchEvent({ type: "change" });
 
   assert.equal(h.run("window.__madeWith"), "#00a3a3");
-  assert.equal(h.$("#hl-mine").hidden, false);
-  assert.equal(h.$("#hl-mine").dataset.color, "#00a3a3");
+  assert.deepEqual([...h.$$("#swatches .swatch")].slice(0, 5).map((b) => b.dataset.color),
+    ["yellow", "green", "#00a3a3", "pink", "orange"]);
+  assert.equal(h.$('#swatches [data-color="#00a3a3"]').style.background, "#00a3a3");
   assert.equal(h.run('hlFill("#00a3a3")'), "rgba(0, 163, 163, 0.38)");
   assert.equal(h.run('hlSolid("#00A3A3")'), "#00a3a3");
   assert.equal(h.run('hlSolid("pink")'), "#ff8cbe");
