@@ -579,3 +579,17 @@ test("a saved figure or table is framed on the page, not filled; a text highligh
   assert.equal(line.classList.contains("hl-area"), false);
   assert.equal(line.style.background, "rgba(120, 220, 120, 0.38)");
 });
+
+test("a passage you tag 'figure' yourself keeps its fill", async () => {
+  const tagged = { id: "h_t", text: "the loss curve flattens after epoch 40", page: 3, tags: ["figure"],
+    color: "green", rects: [{ x: 0.1, y: 0.8, w: 0.5, h: 0.02 }] };
+  const caption = { id: "h_c", text: "Table S2: Ablations.", page: 3, tags: ["table"], color: "green",
+    rects: [{ x: 0.1, y: 0.2, w: 0.8, h: 0.3 }] };
+  const { h, state } = await gallery(FIGURES, { ...PAPER, highlights: [tagged, caption] });
+  const p = state.pages[2];
+  h.ctx.drawPageHighlights(p);
+  const [line, box] = p.hlLayer.querySelectorAll(".hl-rect");
+  assert.equal(line.classList.contains("hl-area"), false);
+  assert.equal(line.style.background, "rgba(120, 220, 120, 0.38)");
+  assert.equal(box.classList.contains("hl-area"), true, "a supplementary table is framed too");
+});

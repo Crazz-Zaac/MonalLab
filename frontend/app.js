@@ -2022,8 +2022,11 @@ function fitToPage() {
 
 // ---- Saved-highlight overlays ----------------------------------------------
 
-// A figure or table saved as an area highlight (detected or added by hand).
-const isFigureBox = (h) => (h.tags || []).some((t) => t === "figure" || t === "table");
+// A figure or table saved as an area highlight (detected or added by hand): its
+// tag, and its text as the gallery writes it, "Figure 2: caption". A passage you
+// merely tagged "figure" keeps its fill.
+const isFigureBox = (h) => (h.tags || []).some((t) => t === "figure" || t === "table")
+  && /^(?:fig(?:ure)?\.?|table)\s*S?\d{1,3}[A-Za-z]?\s*:/i.test(h.text || "");
 
 // Paint every saved highlight that belongs to page `p`. Rects are fractions of
 // the page, so percentage positioning tracks any zoom level for free.
