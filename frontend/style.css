@@ -684,6 +684,17 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .fig-act { padding: 2px 8px; font-size: 11px; border-radius: 6px; }
 .fig-saved { color: var(--accent-text); border-color: var(--accent-dim); }
 .fig-note { margin: 0; font-size: 11px; color: var(--muted); }
+/* Adding a figure or table by hand. */
+.fig-add { display: flex; gap: 6px; margin: 0 0 10px; }
+.fig-add button { flex: 1; padding: 6px 8px; font-size: 12px; border-radius: 8px; }
+.fig-draft {
+  display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 10px;
+  border: 1px solid var(--accent); border-radius: 10px; background: var(--panel-2);
+}
+.fig-draft[hidden] { display: none; }
+.fig-draft-head { margin: 0; font-size: 12px; font-weight: 600; }
+.fig-draft-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+.fig-draft-field input, .fig-draft-field textarea { font: inherit; font-size: 13px; color: var(--text); }
 
 /* --- Area capture: drag a box over a page (#63, shared with #64) --- */
 .area-capture {

@@ -444,6 +444,12 @@
               <button type="button" data-kind="figure" aria-pressed="false">Figures</button>
               <button type="button" data-kind="table" aria-pressed="false">Tables</button>
             </div>
+            <!-- A figure or table the captions missed: draw a box around it (#64 capture). -->
+            <div class="fig-add" role="group" aria-label="Add by hand">
+              <button type="button" id="fig-add-figure" title="Draw a box around a figure on its page">＋ Figure</button>
+              <button type="button" id="fig-add-table" title="Draw a box around a table on its page">＋ Table</button>
+            </div>
+            <div id="fig-draft" class="fig-draft" hidden></div>
             <div id="figures" class="figures"></div>
           </div>
           <div id="tabpanel-cites" role="tabpanel" aria-labelledby="tab-cites" class="tabpanel" hidden>

@@ -441,3 +441,123 @@ test("switching paper drops the previous document's thumbnails", async () => {
   assert.equal(h.lex("thumbCache").size, 0);
   assert.ok(h.pdf.destroyed);
 });
+
+// --- adding a figure or table the captions missed ---------------------------------
+
+test("with no captions found, the panel says how to add one, and ＋ Figure draws a box and asks for its label", async () => {
+  const { h } = await gallery([]);
+  assert.match(h.$("#figures").textContent, /Use ＋ Figure or ＋ Table to draw a box/);
+
+  h.$("#fig-add-figure").click();
+  await h.settle(5);
+  await drag(h, 3, { x: 0.1, y: 0.15 }, { x: 0.9, y: 0.75 });
+
+  assert.equal(h.$("#fig-draft").hidden, false);
+  assert.match(h.$("#fig-draft .fig-draft-head").textContent, /New figure on page 3/);
+  const label = h.$("#fig-draft input");
+  assert.equal(label.value, "Figure 1", "the next free number when nothing names it");
+  label.value = "Figure 2";
+  label.dispatchEvent({ type: "input" });
+  const caption = h.$("#fig-draft textarea");
+  caption.value = "Summary and examples of performance metrics.";
+  caption.dispatchEvent({ type: "input" });
+
+  h.reply({ json: { id: "h_0009" } }, { json: PAPER }, { json: [] });
+  h.$("#fig-draft .fig-act").click(); // Save
+  await h.settle(5);
+
+  const post = h.calls.fetches.find((f) => f.method === "POST");
+  assert.equal(post.body.text, "Figure 2: Summary and examples of performance metrics.");
+  assert.equal(post.body.page, 3);
+  assert.deepEqual(post.body.rects, [{ x: 0.1, y: 0.15, w: 0.8, h: 0.6 }]);
+  assert.deepEqual(post.body.tags, ["figure"]);
+  assert.equal(h.$("#fig-draft").hidden, true);
+});
+
+// Lines as linesInRegion gives them: { y (page fraction), text }.
+const lines = (h, ls) => h.run(`linesInRegion = () => ${JSON.stringify(ls)}`);
+
+test("the label and caption are read from the text in and under the box", async () => {
+  const { h } = await gallery([]);
+  lines(h, [
+    { y: 0.30, text: "Method_1 Method_2" },
+    { y: 0.62, text: "Fig. 2 Summary and examples of" },
+    { y: 0.634, text: "performance metrics. a Schematic" },
+  ]);
+  assert.deepEqual({ ...h.run('guessFigureLabel(6, { x: 0, y: 0.1, w: 1, h: 0.7 }, "figure")') },
+    { label: "Figure 2", caption: "Summary and examples of performance metrics. a Schematic" });
+  // A table's box with a figure's caption under it: not taken for the table's.
+  assert.equal(h.run('guessFigureLabel(6, { x: 0, y: 0.1, w: 1, h: 0.7 }, "table")').label, "Table 1");
+});
+
+test("the caption stops at the paragraph after the figure", async () => {
+  // As on p.6 of "Hyperbolic Graph Neural Networks": a bare "Figure 1" label,
+  // then body text a paragraph's gap below it.
+  const { h } = await gallery([]);
+  lines(h, [
+    { y: 0.235, text: "(a) Barabási-Albert (b) Watts-Strogatz (c) Erdős-Rényi" },
+    { y: 0.266, text: "Figure 1" },
+    { y: 0.317, text: "synthetic experiment, such that we have full control over the amount" },
+    { y: 0.331, text: "required for the classification decision. (see Figure 1)." },
+  ]);
+  assert.deepEqual({ ...h.run('guessFigureLabel(6, { x: 0.18, y: 0.08, w: 0.6, h: 0.18 }, "figure")') },
+    { label: "Figure 1", caption: "" });
+});
+
+test("a figure mentioned in the body isn't taken for the label", async () => {
+  const { h } = await gallery([]);
+  lines(h, [
+    { y: 0.40, text: "We compare the two methods (see Figure 3) on the results of Fig. 5. Then" },
+    { y: 0.414, text: "Table 2 shows the results of the ablation." },
+  ]);
+  const g = h.run('guessFigureLabel(6, { x: 0, y: 0.3, w: 1, h: 0.2 }, "figure")');
+  assert.equal(g.label, "Figure 1", "no label: the next free number");
+  assert.equal(g.caption, "");
+  // "Table 2 shows…" starts a line, but it's a sentence, not a caption.
+  const t = h.run('guessFigureLabel(6, { x: 0, y: 0.3, w: 1, h: 0.2 }, "table")');
+  assert.deepEqual({ ...t }, { label: "Table 1", caption: "" });
+});
+
+test("labels in the usual styles are read, with their captions", async () => {
+  const { h } = await gallery([]);
+  const guess = (text, kind = "figure") => {
+    lines(h, [{ y: 0.5, text }]);
+    return { ...h.run(`guessFigureLabel(6, { x: 0, y: 0.3, w: 1, h: 0.2 }, "${kind}")`) };
+  };
+  assert.deepEqual(guess("Figure 3: The model."), { label: "Figure 3", caption: "The model." });
+  assert.deepEqual(guess("FIG. 4. Overview"), { label: "Figure 4", caption: "Overview" });
+  assert.deepEqual(guess("Fig. 2Summary of x"), { label: "Figure 2", caption: "Summary of x" });
+  assert.deepEqual(guess("Figure S1 Extra plots"), { label: "Figure S1", caption: "Extra plots" });
+  assert.deepEqual(guess("Table 1 Results on Cora", "table"), { label: "Table 1", caption: "Results on Cora" });
+  assert.deepEqual(guess("Fig. 3A shows the loss"), { label: "Figure 1", caption: "" });
+});
+
+test("Cancel drops the new figure without saving", async () => {
+  const { h } = await gallery([]);
+  h.$("#fig-add-table").click();
+  await h.settle(5);
+  await drag(h, 4, { x: 0.1, y: 0.3 }, { x: 0.9, y: 0.6 });
+  assert.equal(h.$("#fig-draft input").value, "Table 1");
+  h.$$("#fig-draft .fig-act")[1].click(); // Cancel
+  assert.equal(h.$("#fig-draft").hidden, true);
+  assert.equal(h.calls.fetches.filter((f) => f.method === "POST").length, 0);
+});
+
+test("a figure added by hand is listed with the detected ones, and can be removed", async () => {
+  const mine = { id: "h_0009", text: "Figure 5: Drawn by hand.", page: 3, tags: ["figure"], color: "yellow",
+    rects: [{ x: 0.1, y: 0.15, w: 0.8, h: 0.6 }] };
+  const { h } = await gallery(FIGURES, { ...PAPER, highlights: [mine] });
+
+  assert.deepEqual(cards(h).map((c) => c.querySelector(".fig-badge").textContent),
+    ["Figure 1", "Figure 2", "Figure 5", "Table 1"], "in page order");
+  assert.equal(h.$("#figs-count").textContent, "4");
+  const card = cards(h)[2];
+  assert.deepEqual(actionLabels(card), ["Saved ✓", "Remove", "Redraw", "PNG", "Caption"]);
+  assert.equal(card.querySelector(".fig-note"), null, "its region is the box you drew");
+
+  h.reply({ json: {} }, { json: PAPER }, { json: [] });
+  card.querySelectorAll(".fig-act")[1].click(); // Remove
+  await h.settle(5);
+  const del = h.calls.fetches.find((f) => f.method === "DELETE");
+  assert.match(del.url, /highlights\/h_0009$/);
+});
