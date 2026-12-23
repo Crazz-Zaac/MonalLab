@@ -561,3 +561,35 @@ test("a figure added by hand is listed with the detected ones, and can be remove
   const del = h.calls.fetches.find((f) => f.method === "DELETE");
   assert.match(del.url, /highlights\/h_0009$/);
 });
+
+// --- how a saved figure looks on the page ----------------------------------------
+
+test("a saved figure or table is framed on the page, not filled; a text highlight is filled", async () => {
+  const fig = { id: "h_fig", text: "Figure 2: Metrics.", page: 3, tags: ["figure"], color: "green",
+    rects: [{ x: 0.1, y: 0.15, w: 0.8, h: 0.6 }] };
+  const text = { id: "h_txt", text: "a passage", page: 3, tags: [], color: "green",
+    rects: [{ x: 0.1, y: 0.8, w: 0.5, h: 0.02 }] };
+  const { h, state } = await gallery(FIGURES, { ...PAPER, highlights: [fig, text] });
+  const p = state.pages[2];
+  h.ctx.drawPageHighlights(p);
+  const [box, line] = p.hlLayer.querySelectorAll(".hl-rect");
+  assert.equal(box.classList.contains("hl-area"), true);
+  assert.equal(box.style.background || "", "", "no fill over the artwork");
+  assert.equal(box.style.borderColor, "#78dc78");
+  assert.equal(line.classList.contains("hl-area"), false);
+  assert.equal(line.style.background, "rgba(120, 220, 120, 0.38)");
+});
+
+test("a passage you tag 'figure' yourself keeps its fill", async () => {
+  const tagged = { id: "h_t", text: "the loss curve flattens after epoch 40", page: 3, tags: ["figure"],
+    color: "green", rects: [{ x: 0.1, y: 0.8, w: 0.5, h: 0.02 }] };
+  const caption = { id: "h_c", text: "Table S2: Ablations.", page: 3, tags: ["table"], color: "green",
+    rects: [{ x: 0.1, y: 0.2, w: 0.8, h: 0.3 }] };
+  const { h, state } = await gallery(FIGURES, { ...PAPER, highlights: [tagged, caption] });
+  const p = state.pages[2];
+  h.ctx.drawPageHighlights(p);
+  const [line, box] = p.hlLayer.querySelectorAll(".hl-rect");
+  assert.equal(line.classList.contains("hl-area"), false);
+  assert.equal(line.style.background, "rgba(120, 220, 120, 0.38)");
+  assert.equal(box.classList.contains("hl-area"), true, "a supplementary table is framed too");
+});
