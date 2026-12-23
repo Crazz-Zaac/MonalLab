@@ -28,10 +28,16 @@ from typing import Any
 from ..core.text import dehyphenate
 from .citations import _cache_path, _read_cache, _write_cache
 
-# "Figure 3:", "Fig. 3.", "Table 2 :" at the start of a line.
+# "Figure 3:", "Fig. 3.", "Table 2 :" at the start of a line; and the Springer /
+# BMC / Nature style with only a space after the number ("Fig. 2 Summary of…",
+# the label set in bold). Without punctuation the caption must start with a
+# capital, so body text that begins a line with "Figure 2 shows…" is not taken
+# for one; set in two fonts, the label and caption can also come out with no
+# space between them ("Fig. 2Summary"). Supplementary labels ("Figure S1") count.
 _CAPTION = re.compile(
-    r"^[ \t]*(figure|fig\.?|table)[ \t]*(\d{1,3})[ \t]*[:.\u2013-][ \t]*(.*)$",
-    re.I | re.M,
+    r"^[ \t]*(figure|fig\.?|table)[ \t]*(S?\d{1,3})"
+    r"(?:[ \t]*[:.|\u2013-][ \t]*|[ \t]+(?=(?-i:[A-Z(]))|(?=(?-i:[A-Z][a-z]{2})))(.*)$",
+    re.M | re.I,
 )
 MIN_BAND = 0.06   # a band thinner than ~6% of the page is not a figure
 MAX_BAND = 0.80   # nor is one that swallows the whole page
@@ -49,7 +55,7 @@ MAX_CAPTION_LINES = 8
 # Bumped whenever extraction changes what it returns for an unchanged PDF, so a
 # cache written by an older build is rebuilt instead of served. v1 captured only
 # a caption's first line, which was usually cut mid-word.
-CACHE_VERSION = 2
+CACHE_VERSION = 3  # v3: captions with only a space after the number
 
 
 def _kind(word: str) -> str:

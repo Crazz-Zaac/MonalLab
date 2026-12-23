@@ -148,6 +148,31 @@ def test_one_caption_does_not_swallow_the_next():
     assert [f["caption"] for f in got] == ["The first one", "The second one"]
 
 
+def test_a_label_followed_by_only_a_space_is_a_caption():
+    # Springer / BMC / Nature: "Fig. 2 Summary…" with the label in bold, and
+    # pypdf sometimes joins the two fonts' runs without the space.
+    lines = [
+        L(0.50, 0.52, "Fig. 2 Summary and examples of performance metrics."),
+        L(0.60, 0.62, "Table 1Overview of the benchmark datasets"),
+        L(0.70, 0.72, "Figure S3 (a) Supplementary results"),
+    ]
+    got = figures.figures_from_lines(6, lines)
+    assert [(f["label"], f["caption"][:20]) for f in got] == [
+        ("Figure 2", "Summary and examples"),
+        ("Table 1", "Overview of the benc"),
+        ("Figure S3", "(a) Supplementary re"),
+    ]
+
+
+def test_body_text_starting_with_a_label_is_not_a_caption():
+    lines = [
+        L(0.50, 0.52, "Figure 2 shows that the method holds up"),
+        L(0.60, 0.62, "Table 3 lists the datasets"),
+        L(0.70, 0.72, "Fig. 3A shows the same"),
+    ]
+    assert figures.figures_from_lines(1, lines) == []
+
+
 def test_pages_without_captions_yield_nothing():
     assert figures.figures_from_lines(1, [L(0.1, 0.2, "just prose")]) == []
     assert figures.figures_from_lines(1, []) == []

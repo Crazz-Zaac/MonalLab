@@ -4930,6 +4930,7 @@ function figRegion(fig) {
 
 async function loadFigures(paperId) {
   state.figures = null;
+  figView.draft = null; // a half-added figure belongs to the previous paper
   $("#figs-count").textContent = "";
   try {
     const data = await api(`/api/papers/${encodeURIComponent(paperId)}/figures`);
@@ -4942,8 +4943,31 @@ async function loadFigures(paperId) {
   renderFigures();
 }
 
+// Figures and tables you added by hand: saved area highlights tagged figure or
+// table that no detected caption accounts for. They list like the others.
+function handFigures() {
+  const found = (state.figures && state.figures.figures) || [];
+  const taken = new Set(found.map((f) => `${f.page}|${f.label}`));
+  const out = [];
+  for (const h of (state.paper && state.paper.highlights) || []) {
+    const kind = (h.tags || []).find((t) => t === "figure" || t === "table");
+    if (!kind || h.kind === "ink" || !(h.rects || []).length) continue;
+    const m = /^([^:]{1,40}):\s*([\s\S]*)$/.exec(h.text || "");
+    if (!m || taken.has(`${h.page}|${m[1]}`)) continue;
+    out.push({ kind, label: m[1], caption: m[2], page: h.page, region: null, byHand: h.id });
+  }
+  return out;
+}
+
+// Detected and hand-added, in page order (then by their number).
+function allFigures() {
+  const num = (f) => parseInt(String(f.label).replace(/^\D+/, ""), 10) || 0;
+  return [...((state.figures && state.figures.figures) || []), ...handFigures()]
+    .sort((a, b) => a.page - b.page || num(a) - num(b));
+}
+
 function visibleFigures() {
-  const all = (state.figures && state.figures.figures) || [];
+  const all = allFigures();
   return figView.kind === "all" ? all : all.filter((f) => f.kind === figView.kind);
 }
 
@@ -4952,15 +4976,16 @@ function renderFigures() {
   if (!box) return;
   box.innerHTML = "";
   const data = state.figures;
-  const all = (data && data.figures) || [];
+  const all = data ? allFigures() : [];
   $("#figs-count").textContent = all.length ? String(all.length) : "";
+  renderFigDraft();
   document.querySelectorAll("#fig-kind button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.kind === figView.kind)));
 
   if (!all.length) {
     let msg = "Loading…";
     if (data && data.error) msg = data.error;
-    else if (data) msg = "No figure or table captions found in this PDF.";
+    else if (data) msg = "No figure or table captions found in this PDF. Use ＋ Figure or ＋ Table to draw a box around one.";
     box.append(el("p", "muted", msg));
     return;
   }
@@ -5001,6 +5026,10 @@ function figureCard(fig) {
       () => { selectTab("#tab-hl"); flashHighlight(saved.id); });
     mark.classList.add("fig-saved");
     acts.append(mark);
+  }
+  if (fig.byHand) {
+    acts.append(action("Remove", `Remove ${fig.label} from the list (the page is untouched)`,
+      () => removeHandFigure(fig)));
   }
   if (!fig.region) {
     acts.append(action(saved ? "Redraw" : "Mark region",
@@ -5145,6 +5174,121 @@ async function markFigureRegion(fig) {
     } catch (e) { /* fall through: a duplicate is better than losing the box */ }
   }
   await saveFigureHighlight(fig, rect);
+}
+
+// --- adding a figure or table by hand ---------------------------------------------
+// For one whose caption wasn't found: draw a box around it on its page, check
+// the label and caption (guessed from the text in and just under the box), and
+// it is saved as an area highlight like any other figure.
+
+figView.draft = null; // { kind, page, rect, label, caption } while the form is open
+
+async function addFigureByHand(kind) {
+  if (!state.pdfDoc) return;
+  const pages = state.pages.filter((p) => p.rendered && p.hlLayer).map((p) => p.num);
+  if (!pages.length) return;
+  setStatus(`drag a box around the ${kind} on its page (Esc to cancel)`);
+  const got = await captureRegion(pages, { anyPage: true });
+  setStatus("");
+  if (!got) return;
+  const guess = guessFigureLabel(got.page, got.rect, kind);
+  figView.draft = { kind, page: got.page, rect: got.rect, ...guess };
+  if (figView.kind !== "all" && figView.kind !== kind) figView.kind = "all";
+  selectTab("#tab-figs");
+  renderFigures();
+  const input = document.querySelector("#fig-draft input");
+  if (input) { input.focus(); if (input.select) input.select(); }
+}
+
+// The page's text inside a region of it (page fractions), in reading order.
+function textInRegion(pageNo, r) {
+  const p = state.pages[pageNo - 1];
+  if (!p || !p.div || !p.div.getBoundingClientRect) return "";
+  const box = p.div.getBoundingClientRect();
+  if (!box.width || !box.height) return "";
+  const parts = [];
+  for (const span of p.div.querySelectorAll(".textLayer span")) {
+    const b = span.getBoundingClientRect();
+    const cx = (b.left + b.width / 2 - box.left) / box.width;
+    const cy = (b.top + b.height / 2 - box.top) / box.height;
+    if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) parts.push([cy, cx, span.textContent || ""]);
+  }
+  parts.sort((a, b) => (Math.abs(a[0] - b[0]) < 0.004 ? a[1] - b[1] : a[0] - b[0]));
+  return parts.map((x) => x[2]).join(" ").replace(/\s+/g, " ").trim();
+}
+
+// "Fig. 2 Summary…" in or just around the box → { label, caption }; otherwise
+// the next free number of that kind and an empty caption.
+const FIG_LABEL_RE = /\b(fig(?:ure)?\.?|table)\s*(S?\d{1,3})\s*[:.|\u2013-]?\s*/i;
+function guessFigureLabel(pageNo, rect, kind) {
+  // Figure captions sit under the artwork, table captions over the table.
+  const pad = 0.18;
+  const area = kind === "table"
+    ? { x: rect.x, w: rect.w, y: Math.max(0, rect.y - pad), h: rect.h + pad }
+    : { x: rect.x, w: rect.w, y: rect.y, h: Math.min(1 - rect.y, rect.h + pad) };
+  const text = textInRegion(pageNo, area);
+  const m = FIG_LABEL_RE.exec(text);
+  if (m && _kindOf(m[1]) === kind) {
+    const caption = text.slice(m.index + m[0].length).slice(0, 400).trim();
+    return { label: `${kind === "table" ? "Table" : "Figure"} ${m[2].toUpperCase()}`, caption };
+  }
+  const used = allFigures().filter((f) => f.kind === kind)
+    .map((f) => parseInt(String(f.label).replace(/^\D+/, ""), 10) || 0);
+  return { label: `${kind === "table" ? "Table" : "Figure"} ${Math.max(0, ...used) + 1}`, caption: "" };
+}
+const _kindOf = (word) => (/^table/i.test(word) ? "table" : "figure");
+
+function renderFigDraft() {
+  const box = $("#fig-draft");
+  if (!box) return;
+  const d = figView.draft;
+  box.innerHTML = "";
+  box.hidden = !d;
+  if (!d) return;
+  box.append(el("p", "fig-draft-head", `New ${d.kind} on page ${d.page}`));
+  const lab = el("label", "fig-draft-field", "Label");
+  const label = el("input");
+  label.id = "fig-draft-label";
+  label.value = d.label;
+  label.addEventListener("input", () => { d.label = label.value; });
+  label.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveFigDraft(); } });
+  lab.append(label);
+  const cap = el("label", "fig-draft-field", "Caption");
+  const caption = el("textarea");
+  caption.id = "fig-draft-caption";
+  caption.rows = 3;
+  caption.value = d.caption;
+  caption.placeholder = "Optional — searchable with your highlights";
+  caption.addEventListener("input", () => { d.caption = caption.value; });
+  cap.append(caption);
+  const acts = el("div", "fig-acts");
+  const save = action("Save", `Save this ${d.kind}`, () => saveFigDraft());
+  save.id = "fig-draft-save";
+  const cancel = action("Cancel", "Don't add it", () => { figView.draft = null; renderFigures(); });
+  cancel.id = "fig-draft-cancel";
+  acts.append(save, cancel);
+  box.append(lab, cap, acts);
+}
+
+async function saveFigDraft() {
+  const d = figView.draft;
+  if (!d) return;
+  const label = (d.label || "").replace(/:/g, " ").replace(/\s+/g, " ").trim();
+  if (!label) { setStatus("give it a label, e.g. Figure 2", "error"); return; }
+  const fig = { kind: d.kind, label, caption: (d.caption || "").trim(), page: d.page };
+  figView.draft = null;
+  await saveFigureHighlight(fig, d.rect);
+}
+
+async function removeHandFigure(fig) {
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(fig.byHand)}`,
+      { method: "DELETE" });
+    await refreshCurrentPaperMeta();
+    setStatus(`${fig.label} removed`);
+  } catch (e) {
+    setStatus("could not remove it: " + e.message, "error");
+  }
 }
 
 // --- area capture (shared with #64) -------------------------------------------
@@ -6703,6 +6847,8 @@ $("#papers-tabs").addEventListener("keydown", (e) => {
 });
 
 // --- figure gallery (#63)
+$("#fig-add-figure").addEventListener("click", () => addFigureByHand("figure"));
+$("#fig-add-table").addEventListener("click", () => addFigureByHand("table"));
 document.querySelectorAll("#fig-kind button").forEach((b) => b.addEventListener("click", () => {
   figView.kind = b.dataset.kind;
   renderFigures();
