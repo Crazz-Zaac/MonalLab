@@ -113,8 +113,8 @@ that swells keeps its shape) and rounded to 4 decimals, so a mark
 stays a few lines in the sidecar and its diffs stay readable. A mark can have
 at most 5,000 points (counted before simplification) and 200 strokes.
 
-**Search.** An ink mark has no text, so the index uses its note; a mark with
-no note isn't searchable.
+**Search.** An ink mark has no text, so the index uses its note and its tags
+(both semantic and keyword search); a mark with neither isn't searchable.
 
 ### Saving an ink mark
 

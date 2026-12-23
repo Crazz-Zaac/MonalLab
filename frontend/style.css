@@ -1049,3 +1049,15 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .ink-color { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 .ink-color[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--panel) inset; }
 .ink-hint { margin: 0; font-size: 11px; color: var(--muted); }
+
+/* Ink marks in lists (#123): a crop of the page around the mark, strokes on top. */
+.ink-preview {
+  position: relative; margin: 6px 0 2px; border-radius: 6px; overflow: hidden;
+  border: 1px solid var(--line); background: #fff; max-width: 100%;
+}
+.ink-preview.loading { width: 160px; height: 90px; background: var(--panel-2); }
+.ink-preview.no-page { background: #fff; }
+.ink-preview canvas { display: block; width: 100%; height: 100%; }
+.ink-preview-strokes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ink-preview-strokes .highlighter { stroke-opacity: 0.38; mix-blend-mode: multiply; }
+.hl.ink .htext { color: var(--muted); } /* "✎ Pen mark": what it is, not a passage */

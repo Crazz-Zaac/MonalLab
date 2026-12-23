@@ -70,10 +70,22 @@ def embed_payload(h) -> str:
     highlight with both contributed nothing of the note to its vector, and
     searching for your own phrasing couldn't find it.
 
-    An ink mark (#120) has no text, so it is indexed by its note alone, and
-    skipped (an empty payload) when it has none.
+    An ink mark (#120) has no text, so it is indexed by its note and its tags
+    (#123): "circled: ablation, baseline" is how you'd look for it. A mark with
+    neither is skipped (an empty payload).
     """
+    if getattr(h, "kind", "text") == "ink":
+        tags = ", ".join(t for t in h.tags if t.strip())
+        parts = (h.note.strip(), f"tags: {tags}" if tags else "")
+        return "\n\n".join(part for part in parts if part)
     return "\n\n".join(part for part in (h.text.strip(), h.note.strip()) if part)
+
+
+def fts_text(h) -> str:
+    """The keyword index's text column: the passage, or an ink mark's tags."""
+    if getattr(h, "kind", "text") == "ink":
+        return " ".join(h.tags)
+    return h.text
 
 
 def rebuild(db: sqlite3.Connection, project) -> int:
@@ -123,7 +135,7 @@ def rebuild(db: sqlite3.Connection, project) -> int:
         )
         db.execute(
             "INSERT INTO fts_highlights(rowid, text, note) VALUES (?, ?, ?)",
-            (rid, h.text, h.note),
+            (rid, fts_text(h), h.note),
         )
         count += 1
     db.commit()
@@ -165,6 +177,8 @@ def index_overview(db) -> dict:
 
 # Result tuple layout (shared by both search modes):
 #   (paper_id, title, text, note, page, tags, access_tier, score)
+# Each row is these, then the score, then the highlight's id (so a hit maps
+# back to the very highlight, even an ink mark with no text).
 _SELECT_COLS = "h.paper_id, h.title, h.text, h.note, h.page, h.tags, h.access_tier"
 
 
@@ -175,7 +189,7 @@ def search_semantic(db, query: str, k: int = 8, tier: str | None = None) -> list
     over_fetch = k * 3 if tier else k
     rows = db.execute(
         f"""
-        SELECT {_SELECT_COLS}, v.distance
+        SELECT {_SELECT_COLS}, v.distance, h.highlight_id
         FROM (
             SELECT rowid, distance FROM vec_highlights
             WHERE embedding MATCH ? ORDER BY distance LIMIT ?
@@ -211,7 +225,7 @@ def search_keyword(db, query: str, k: int = 8, tier: str | None = None) -> list[
     over_fetch = k * 3 if tier else k
     rows = db.execute(
         f"""
-        SELECT {_SELECT_COLS}, bm25(fts_highlights) AS score
+        SELECT {_SELECT_COLS}, bm25(fts_highlights) AS score, h.highlight_id
         FROM fts_highlights
         JOIN highlights h ON h.rowid = fts_highlights.rowid
         WHERE fts_highlights MATCH ?
