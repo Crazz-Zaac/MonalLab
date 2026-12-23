@@ -202,6 +202,11 @@ Pick a paper, select text in the PDF, click **+ Highlight** → it lands in the
 sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
 `monal search`) and the UI operate on identical files.
 
+**Papers** has two tabs: **Library**, your papers, and **Suggested**, the works
+several of your papers cite but you don't have yet (from cached reference lists;
+**Refresh from OpenAlex** fetches any that are missing). A paper's highlight count
+opens Highlights filtered to that paper.
+
 To remove a paper, use **Delete PDF** or **Delete** on its row in Papers, or in
 the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: the
 paper still opens and shows them. *Delete* takes the sidecar too, so its

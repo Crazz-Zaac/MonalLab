@@ -185,7 +185,7 @@ function syncContinueLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "suggested", "map", "matrix", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -195,6 +195,11 @@ function parseRoute() {
   const [path, qs] = raw.split("?");
   const parts = path.split("/").filter(Boolean);
   const params = new URLSearchParams(qs || "");
+  // Suggested is a tab of Papers now; its old route still lands there.
+  if (parts[0] === "suggested") return { view: "papers", tab: "suggested", legacy: true, params };
+  if (parts[0] === "papers") {
+    return { view: "papers", tab: parts[1] === "suggested" ? "suggested" : "library", params };
+  }
   if (parts[0] === "paper" && parts[1]) {
     return {
       view: "reader", paperId: decodeURIComponent(parts[1]),
@@ -229,12 +234,16 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", suggested: "Suggested", map: "Map", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Map", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
 async function route() {
   const r = parseRoute();
+  if (r.legacy) {
+    location.replace("#/papers/suggested");
+    return;
+  }
   if (r.view === "reader" && !r.paperId) {
     const id = state.paperId || lastReadPaper();
     location.replace(id ? "#/paper/" + encodeURIComponent(id) : "#/papers");
@@ -248,7 +257,7 @@ async function route() {
     $("#hls-q").value = hlsView.q;
     if (focusHighlightSearch) { focusHighlightSearch = false; $("#hls-q").focus(); }
   } else if (r.view === "papers") {
-    readPapersRoute(r.params);
+    readPapersRoute(r.params, r.tab);
   } else if (r.view === "matrix") {
     // Tag-bound cells are derived from highlights, so a matrix cached from an
     // earlier visit can be stale after tagging. Always re-fetch on entry.
@@ -271,7 +280,6 @@ function renderCurrentView() {
   else if (currentView === "papers") renderPapers();
   else if (currentView === "highlights") renderHighlightsView();
   else if (currentView === "matrix") renderMatrixView();
-  else if (currentView === "suggested") renderSuggestedView();
   else if (currentView === "map") renderMapView();
 }
 
@@ -312,6 +320,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
       updateSelectionBar();
     });
     if (pick.checked) card.classList.add("picked");
+    card.classList.add("selectable");
     card.append(pick);
   }
   const text = el("p", "hlc-text clamped", cleanHighlightText(h.text || h.note));
@@ -686,7 +695,7 @@ async function renderHome() {
 
 // `show` is a reading status, `has` a second, independent filter; `flip`
 // reverses the sort's natural direction.
-const papersView = { q: "", show: "all", has: "any", sort: "opened", flip: false, detail: null, full: new Map() };
+const papersView = { tab: "library", q: "", show: "all", has: "any", sort: "opened", flip: false, detail: null, full: new Map() };
 // Reading status (#62). "" is unset; the order is the triage order, which is
 // also the sort order below.
 const STATUSES = ["to-read", "skimmed", "read", "cited"];
@@ -713,7 +722,8 @@ const PAPER_SORT_DIR = { opened: "descending", title: "ascending", year: "descen
 
 const pickOption = (options, id) => options.find((o) => o[0] === id) || options[0];
 
-function readPapersRoute(params) {
+function readPapersRoute(params, tab = "library") {
+  papersView.tab = tab;
   const show = params.get("show");
   // Home's tiles and older bookmarks put either kind of filter in ?show=.
   papersView.show = pickOption(PAPER_FILTERS, show)[0];
@@ -721,6 +731,7 @@ function readPapersRoute(params) {
 }
 
 function syncPapersHash() {
+  if (papersView.tab === "suggested") { history.replaceState(null, "", "#/papers/suggested"); return; }
   const qs = new URLSearchParams();
   if (papersView.show !== "all") qs.set("show", papersView.show);
   if (papersView.has !== "any") qs.set("has", papersView.has);
@@ -772,7 +783,48 @@ function statusSelect(paper, onChange) {
   return sel;
 }
 
+// ---- Papers: Library / Suggested tabs ---------------------------------------
+// Suggested reading lives beside the library it comes from: a tab of Papers,
+// each tab with its own toolbar. The tabs follow the ARIA tabs pattern (arrow
+// keys move between them, only the selected one is in the tab order).
+
+const PAPER_TABS = ["library", "suggested"];
+
+function setPapersTab(tab, { focus = false } = {}) {
+  if (!PAPER_TABS.includes(tab) || tab === papersView.tab) {
+    if (focus) $(`#ptab-${tab}`).focus();
+    return;
+  }
+  papersView.tab = tab;
+  if (tab !== "library") { closeRowMenu(); if (papersView.detail) closePaperDetail(); }
+  syncPapersHash();
+  renderPapersTabs();
+  if (tab === "suggested") renderSuggestedView();
+  else renderPapers();
+  if (focus) $(`#ptab-${tab}`).focus();
+}
+
+function renderPapersTabs() {
+  for (const tab of PAPER_TABS) {
+    const on = papersView.tab === tab;
+    const b = $(`#ptab-${tab}`);
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    $(`#ppanel-${tab}`).hidden = !on;
+  }
+  document.querySelectorAll("#view-papers .ptab-acts").forEach((box) => {
+    box.hidden = box.dataset.tab !== papersView.tab;
+  });
+  $("#ptab-library-n").textContent = String(lib.papers.length);
+  $("#ptab-suggested-n").textContent = sgView.items ? String(sgView.items.length) : "";
+  // The Suggested count comes from the cache-only /api/suggested; fetch it
+  // once so the tab shows a number before you open it.
+  if (sgView.items === null && !sgView.loading) renderSuggestedView();
+}
+
 function renderPapers() {
+  renderPapersTabs();
+  if (papersView.tab !== "library") { renderSuggestedView(); return; }
   const mem = readingMemory();
   const q = papersView.q.toLowerCase();
   const [, , keepStatus] = pickOption(PAPER_FILTERS, papersView.show);
@@ -2850,28 +2902,30 @@ function citegraphSvg(refs, cites) {
 
 // ---- Suggested reading (co-citation) -----------------------------------------
 
-const sgView = { items: null, error: "" };
+const sgView = { items: null, error: "", loading: null };
 
 async function renderSuggestedView(refresh) {
   const list = $("#sg-list");
   if (!list) return;
+  const shown = () => currentView === "papers" && papersView.tab === "suggested";
   if (refresh || sgView.items === null) {
-    list.innerHTML = "";
-    list.append(el("p", "muted", refresh ? "Fetching from OpenAlex…" : "Loading…"));
-    try {
-      sgView.items = await api("/api/suggested" + (refresh ? "?refresh=true" : ""));
-      sgView.error = "";
-    } catch (e) {
-      sgView.items = [];
-      sgView.error = featureError(e, "Suggested reading");
+    if (shown()) {
+      list.innerHTML = "";
+      list.append(el("p", "muted", refresh ? "Fetching from OpenAlex…" : "Loading…"));
     }
+    // One request at a time: the tab's count and the tab itself both ask.
+    if (refresh || !sgView.loading) {
+      sgView.loading = api("/api/suggested" + (refresh ? "?refresh=true" : "")).then(
+        (items) => { sgView.items = items; sgView.error = ""; },
+        (e) => { sgView.items = []; sgView.error = featureError(e, "Suggested reading"); },
+      ).finally(() => { sgView.loading = null; });
+    }
+    await sgView.loading;
   }
-  if (currentView !== "suggested") return;
-
   const items = sgView.items || [];
   $("#sg-count").textContent = items.length ? `${items.length} suggestions` : "";
-  const nav = $("#nav-suggested");
-  if (nav) nav.textContent = items.length ? String(items.length) : "";
+  $("#ptab-suggested-n").textContent = String(items.length);
+  if (!shown()) return;
 
   list.innerHTML = "";
   if (sgView.error) { list.append(el("p", "muted", sgView.error)); return; }
@@ -4930,7 +4984,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Go to Home", run: go("#/home") },
     { label: "Go to Papers", run: go("#/papers") },
     { label: "Go to Highlights", run: go("#/highlights") },
-    { label: "Go to Suggested reading", run: go("#/suggested") },
+    { label: "Go to Suggested reading", run: go("#/papers/suggested") },
     { label: "Go to the topic map", run: go("#/map") },
     { label: "Go to the Matrix", run: go("#/matrix") },
     { label: "Open Vision (images)", run: () => { location.href = "vision/#images"; } },
@@ -5330,6 +5384,17 @@ document.querySelectorAll("#cg-mode button").forEach((b) => b.addEventListener("
   renderCitegraph();
 }));
 $("#sg-refresh").addEventListener("click", () => renderSuggestedView(true));
+$("#papers-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[role=tab]");
+  if (b) setPapersTab(b.dataset.tab);
+});
+$("#papers-tabs").addEventListener("keydown", (e) => {
+  const i = PAPER_TABS.indexOf(papersView.tab);
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: PAPER_TABS.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  setPapersTab(PAPER_TABS[(next + PAPER_TABS.length) % PAPER_TABS.length], { focus: true });
+});
 
 // --- figure gallery (#63)
 document.querySelectorAll("#fig-kind button").forEach((b) => b.addEventListener("click", () => {

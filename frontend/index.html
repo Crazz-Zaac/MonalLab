@@ -64,10 +64,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
           <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
         </a>
-        <a class="navlink" href="#/suggested" data-view="suggested">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/></svg>
-          <span>Suggested</span><span class="navcount" id="nav-suggested"></span>
-        </a>
         <a class="navlink" href="#/map" data-view="map">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="18" cy="16" r="2"/><path d="M8 8l2 7M15.5 7.5l-5 8M11 17h5"/></svg>
           <span>Map</span>
@@ -156,8 +152,20 @@
         <div class="page-inner">
           <div class="page-head">
             <h1 id="papers-h">Papers</h1>
-            <span class="muted" id="papers-count"></span>
+            <div class="ptabs" role="tablist" aria-labelledby="papers-h" id="papers-tabs">
+              <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
+                      aria-selected="true" data-tab="library">Library <span class="chip-n" id="ptab-library-n"></span></button>
+              <button type="button" role="tab" id="ptab-suggested" aria-controls="ppanel-suggested"
+                      aria-selected="false" tabindex="-1" data-tab="suggested">Suggested <span class="chip-n" id="ptab-suggested-n"></span></button>
+            </div>
             <span class="spacer"></span>
+            <!-- Each tab's own actions; only the active tab's are shown. -->
+            <div class="ptab-acts" data-tab="suggested" hidden>
+              <span class="muted" id="sg-count"></span>
+              <button type="button" id="sg-refresh">Refresh from OpenAlex</button>
+            </div>
+            <div class="ptab-acts" data-tab="library">
+            <span class="muted" id="papers-count"></span>
             <label class="inline-label">Sort
               <select id="papers-sort">
                 <option value="opened">Last opened</option>
@@ -175,7 +183,17 @@
               Import .bib
               <input type="file" id="papers-importbib" accept=".bib,.json,text/plain,application/json" />
             </label>
+            </div>
           </div>
+          <div class="ppanel" role="tabpanel" id="ppanel-suggested" aria-labelledby="ptab-suggested" hidden>
+            <p class="muted mx-intro">
+              Papers your library cites but doesn't contain, ranked by how many of
+              your papers cite them. Built from cached reference lists, so it works
+              offline; Refresh fetches anything missing.
+            </p>
+            <div id="sg-list" class="hl-list"></div>
+          </div>
+          <div class="ppanel" role="tabpanel" id="ppanel-library" aria-labelledby="ptab-library">
           <div class="filters">
             <label for="papers-q" class="visually-hidden">Filter papers</label>
             <input id="papers-q" type="search" class="filter-input" placeholder="Filter by title, author, venue…" autocomplete="off" />
@@ -202,6 +220,7 @@
           <!-- Details of the row you clicked, beside the list (Zotero-style), so
                triaging papers doesn't mean opening each one. -->
           <aside class="pdetail" id="paper-detail" aria-label="Paper details" hidden></aside>
+          </div>
           </div>
         </div>
       </section>
@@ -261,22 +280,6 @@
       </section>
 
       <!-- ===== Reader ===== -->
-      <section id="view-suggested" class="view page-view" aria-labelledby="sg-h" hidden>
-        <div class="page-inner">
-          <div class="page-head">
-            <h1 id="sg-h">Suggested reading</h1>
-            <span class="muted" id="sg-count"></span>
-            <span class="spacer"></span>
-            <button type="button" id="sg-refresh">Refresh from OpenAlex</button>
-          </div>
-          <p class="muted mx-intro">
-            Papers your library cites but doesn't contain, ranked by how many of
-            your papers cite them. Built from cached reference lists, so it works
-            offline; Refresh fetches anything missing.
-          </p>
-          <div id="sg-list" class="hl-list"></div>
-        </div>
-      </section>
 
       <section id="view-map" class="view page-view" aria-labelledby="map-h" hidden>
         <div class="page-inner map-page">
