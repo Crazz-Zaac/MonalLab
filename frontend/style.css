@@ -1031,7 +1031,11 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
    text selection under the pen. */
 .pages.ink-active .ink-layer { z-index: 4; pointer-events: auto; cursor: crosshair; touch-action: none; }
 .pages.ink-active[data-ink-tool="eraser"] .ink-layer { cursor: cell; }
+/* The Highlight tool's highlighter selects text: the pointer goes through. */
+.pages.ink-active.ink-on-text .ink-layer { pointer-events: none; }
+.pages.ink-on-text .textLayer span { cursor: text; }
 .pages.ink-active .textLayer { user-select: none; }
+.pages.ink-active.ink-on-text .textLayer { user-select: text; }
 
 /* The markup dock floats over the pages (#121): a round ✎ button, bottom
    right; while marking up, a pill of tools along the bottom centre instead. */
