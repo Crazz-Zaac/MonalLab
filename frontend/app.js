@@ -55,6 +55,7 @@ const state = {
   repaired: false, // currently showing the server-repaired copy?
   repairTried: false, // have we already attempted a repair for this paper?
   hlColor: "yellow", // color the next highlight is saved with
+  hlMine: "",        // your own highlight colour ("#rrggbb"), once picked
   cites: null, // { style, byKey: Map } parsed bibliography for the open paper
   outline: null, // { source, sections } section outline (#65)
   citegraph: null, // { references, cited_by } citation graph (#61)
@@ -2120,6 +2121,22 @@ const INK_WIDTH_RANGE = {
 const INK_PREFS_KEY = "monallab.ink.v2"; // colour and width per tool, per browser
 // The Highlight tool's colours are the highlight colours.
 const HL_INK_COLORS = () => HL_ORDER.map((n) => [n, HL_SOLID[n], n]);
+// The Highlight tool and the text popover are one highlighter: one colour
+// (state.hlColor) and one colour of your own (state.hlMine), whichever you
+// pick it in.
+function sharedHlPrefs() {
+  const pr = inkPrefsFor("yellow", "yellow");
+  pr.color = {
+    get line() { return state.hlColor; }, set line(c) { setHlColor(c); },
+    get highlighter() { return state.hlColor; }, set highlighter(c) { setHlColor(c); },
+  };
+  pr.custom = {
+    get line() { return state.hlMine || ""; }, set line(c) { setHlMine(c); },
+    get highlighter() { return state.hlMine || ""; }, set highlighter(c) { setHlMine(c); },
+  };
+  pr.last = "highlighter";
+  return pr;
+}
 const inkPrefsFor = (line, highlighter) => ({
   color: { line, highlighter },
   custom: { line: "", highlighter: "" }, // the last picked colour, per family
@@ -2134,7 +2151,7 @@ const ink = {
   mode: "annotate",  // which tool: "highlight" or "annotate" (INK_MODES)
   // Each tool keeps its own colours, widths and last tool; `color`, `custom`,
   // `size` and `last` below are the current tool's (see setInkMode).
-  prefs: { annotate: inkPrefsFor("red", "yellow"), highlight: inkPrefsFor("orange", "yellow") },
+  prefs: { annotate: inkPrefsFor("red", "yellow"), highlight: sharedHlPrefs() },
   last: "pen",
   // A preset's id, or "#rrggbb" picked with the colour picker.
   color: null,
@@ -2633,6 +2650,11 @@ function onEraserPointer(e, p) {
   const pt = inkPoint(e, p);
   const aspect = p.base.height / p.base.width;
   const h = inkMarkAt(p.num, pt, aspect, mine);
+  if (!h && ink.mode === "highlight") {
+    const t = textHighlightAt(p.num, pt);
+    if (t && !ink.erased.has(t.id)) { ink.erased.add(t.id); eraseTextHighlight(t); }
+    if (t) return;
+  }
   if (!h) {
     const other = inkMarkAt(p.num, pt, aspect);
     if (other && !ink.erased.has(other.id)) {
@@ -2666,6 +2688,38 @@ async function eraseInkMark(h) {
   }
 }
 
+// A text highlight under a point (page fractions), for the Highlight tool's
+// eraser. Saved figures and tables are left alone: their box is the whole
+// figure, too easy to wipe in passing.
+function textHighlightAt(pageNum, [x, y]) {
+  const pad = 0.004;
+  for (const h of (state.paper && state.paper.highlights) || []) {
+    if (h.kind === "ink" || h.page !== pageNum) continue;
+    if ((h.tags || []).some((t) => t === "figure" || t === "table")) continue;
+    for (const r of h.rects || []) {
+      if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return h;
+    }
+  }
+  return null;
+}
+
+async function eraseTextHighlight(h) {
+  if (h.note && !confirm(`Delete this highlight and its note?\n\n“${h.note}”`)) {
+    ink.erasing = null;
+    return;
+  }
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`, { method: "DELETE" });
+    state.paper.highlights = state.paper.highlights.filter((x) => x.id !== h.id);
+    redrawAllHighlights();
+    renderHighlights();
+    setStatus("highlight erased");
+    refreshCurrentPaperMeta().catch(() => {});
+  } catch (err) {
+    setStatus("could not erase: " + err.message, "error");
+  }
+}
+
 // Ctrl+Z: remove the last mark made in this session that still exists.
 async function undoInk() {
   const have = new Set(((state.paper && state.paper.highlights) || []).map((h) => h.id));
@@ -2676,6 +2730,7 @@ async function undoInk() {
     await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(id)}`, { method: "DELETE" });
     state.paper.highlights = state.paper.highlights.filter((x) => x.id !== id);
     redrawAllInk();
+    redrawAllHighlights();
     renderHighlights();
     setStatus("mark undone");
     refreshCurrentPaperMeta().catch(() => {});
@@ -2708,6 +2763,7 @@ function setInkTool(tool) {
   $("#ink-bar").hidden = !next;
   $("#ink-bar").dataset.mode = ink.mode;
   pages.dataset.inkMode = next ? ink.mode : "";
+  pages.classList.toggle("ink-on-text", inkOnText());
   $("#ink-fab").hidden = !!next;
   $("#ink-fab-hl").hidden = !!next;
   for (const b of document.querySelectorAll("#ink-modes [data-mode]")) {
@@ -2728,8 +2784,9 @@ function renderInkMenu() {
   const tools = $("#ink-tools");
   tools.innerHTML = "";
   const allowed = INK_MODES[ink.mode].tools;
-  for (const [id, label, key] of INK_TOOLS) {
+  for (const [id, toolLabel, key] of INK_TOOLS) {
     if (!allowed.includes(id)) continue;
+    const label = ink.mode === "highlight" && id === "highlighter" ? "Highlight text" : toolLabel;
     const b = el("button", "ink-tool");
     b.type = "button";
     b.dataset.tool = id;
@@ -2835,6 +2892,8 @@ function syncInkMenu(tool = inkMenuTool()) {
   if (wheel) wheel.style.background = ink.custom[f] || "";
   const custom = $("#ink-colors .ink-custom");
   if (custom) custom.classList.toggle("has-color", !!ink.custom[f]);
+  // Highlighting text has no width to set.
+  $("#ink-widths").hidden = ink.mode === "highlight" && f === "highlighter";
   const range = $("#ink-size");
   if (range) {
     range.value = String(ink.size[f]);
@@ -3618,7 +3677,8 @@ function onSelectionChange() {
   const floating = $("#floating");
   const sel = window.getSelection();
   const text = sel ? sel.toString().trim() : "";
-  if (!text || !state.paperId || !sel.rangeCount || !selectionPage(sel)) {
+  // With the Highlight tool's highlighter, letting go highlights: no popover.
+  if (!text || !state.paperId || !sel.rangeCount || !selectionPage(sel) || inkOnText()) {
     floating.hidden = true;
     return;
   }
@@ -3649,10 +3709,16 @@ function showHlMine(hex) {
   mine.setAttribute("aria-label", `Your colour ${hex.toLowerCase()}`);
   mine.setAttribute("title", `Your colour ${hex.toLowerCase()}`);
 }
+function setHlMine(hex) {
+  if (!isHexColor(hex)) return;
+  state.hlMine = hex.toLowerCase();
+  try { localStorage.setItem(HL_MINE_KEY, state.hlMine); } catch (e) { /* no storage */ }
+  showHlMine(state.hlMine);
+}
 function wireHlMine() {
-  let saved = "";
-  try { saved = localStorage.getItem(HL_MINE_KEY) || ""; } catch (e) { /* no storage */ }
-  showHlMine(saved);
+  try { state.hlMine = localStorage.getItem(HL_MINE_KEY) || ""; } catch (e) { /* no storage */ }
+  if (!isHexColor(state.hlMine)) state.hlMine = "";
+  showHlMine(state.hlMine);
   const input = $("#hl-color-input");
   let kept = null; // the selection, kept while the system picker has focus
   $("#hl-custom").addEventListener("click", () => {
@@ -3667,8 +3733,7 @@ function wireHlMine() {
   input.addEventListener("change", () => {
     const hex = input.value.toLowerCase();
     if (!isHexColor(hex)) return;
-    try { localStorage.setItem(HL_MINE_KEY, hex); } catch (e) { /* no storage */ }
-    showHlMine(hex);
+    setHlMine(hex);
     const sel = window.getSelection && window.getSelection();
     if (kept && sel && sel.removeAllRanges) { sel.removeAllRanges(); sel.addRange(kept); }
     kept = null;
@@ -3682,9 +3747,9 @@ function wireHlMine() {
 async function makeHighlight(color, withNote) {
   if (color) setHlColor(color);
   const sel = window.getSelection();
-  const text = sel.toString().trim();
+  const text = sel ? sel.toString().trim() : "";
+  if (!text) return; // a swatch with nothing selected only sets the colour
   const page = selectionPage(sel);
-  if (!text) return;
   const rects = page ? selectionRects(page) : [];
   try {
     const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
@@ -3697,8 +3762,25 @@ async function makeHighlight(color, withNote) {
     await refreshCurrentPaperMeta();
     setStatus("highlight saved");
     if (withNote && out && out.id) openNoteEditorFor(out.id);
+    return out && out.id;
   } catch (e) {
     setStatus("save failed: " + e.message, "error");
+  }
+}
+
+// The Highlight tool's highlighter works on text: the pointer goes through to
+// the text, and whatever you select becomes a highlight as you let go, with no
+// popover in between.
+const inkOnText = () => ink.tool === "highlighter" && ink.mode === "highlight";
+
+async function highlightSelectionNow() {
+  if (!inkOnText()) return;
+  const sel = window.getSelection && window.getSelection();
+  if (!sel || !String(sel).trim() || !selectionPage(sel)) return;
+  const id = await makeHighlight(null);
+  if (id) {
+    ink.undo.push(id);
+    setStatus("highlight saved · Ctrl+Z to undo");
   }
 }
 
@@ -6472,6 +6554,7 @@ renderInkMenu();
 // In text selection, a click on an ink mark opens its menu (add it to
 // Highlights, take it off, delete it); the pointer shows which marks you can.
 $("#pages").addEventListener("click", onPagesClickForInk);
+$("#pages").addEventListener("pointerup", () => { if (inkOnText()) setTimeout(highlightSelectionNow, 0); });
 $("#pages").addEventListener("pointermove", onPagesHoverForInk);
 // The menu closes on a click elsewhere; the chosen tool stays on.
 // Ask the event's path, not target.closest(): a click on a tool, colour or

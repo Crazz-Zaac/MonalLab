@@ -15,6 +15,7 @@ import { test } from "node:test";
 import {
   plain, CIRCLE, reader, key, tool, pressed, layer, marks, posts, deletes, ptr, drawOn,
 } from "./ink-fixture.mjs";
+import { TEXT_HL } from "./ink-fixture.mjs";
 
 // --- the floating button, the pill and its colour menu --------------------------
 
@@ -242,6 +243,9 @@ test("the Highlight tool saves to Highlights, in the highlight colours, with few
   const { h, asked } = await reader();
   h.$("#ink-fab-hl").click();
 
+  assert.equal(tool(h), "highlighter", "it opens on highlighting text");
+  assert.equal(h.$('#ink-tools [data-tool="highlighter"]').getAttribute("aria-label"), "Highlight text");
+  h.$('#ink-tools [data-tool="pen"]').click();
   assert.equal(h.run("ink.mode"), "highlight");
   assert.equal(h.$("#ink-bar").dataset.mode, "highlight");
   assert.equal(pressed(h, '#ink-modes [data-mode="highlight"]'), "true");
@@ -249,14 +253,14 @@ test("the Highlight tool saves to Highlights, in the highlight colours, with few
     ["pen", "highlighter", "underline", "eraser"]);
   assert.deepEqual([...h.$$("#ink-colors .ink-color")].map((b) => b.dataset.color),
     ["yellow", "green", "blue", "pink", "orange", "custom"]);
-  assert.equal(pressed(h, '#ink-colors [data-color="orange"]'), "true", "the pen starts orange");
+  assert.equal(pressed(h, '#ink-colors [data-color="yellow"]'), "true", "the highlight colour");
 
   await drawOn(h, 1, [[0.2, 0.3], [0.5, 0.3]]);
 
   const body = posts(asked)[0].body;
   assert.equal(body.listed, true);
-  assert.equal(body.color, "orange");
-  assert.equal(body.strokes[0].color, "#ffaa5a");
+  assert.equal(body.color, "yellow");
+  assert.equal(body.strokes[0].color, "#ffd54a");
   assert.match(h.$("#status").textContent, /saved to Highlights/);
   assert.ok(h.$(`#highlights .hl.ink[data-hid="${marks(h, 1)[0]}"]`), "its card is in the panel");
 });
@@ -264,6 +268,7 @@ test("the Highlight tool saves to Highlights, in the highlight colours, with few
 test("a colour you pick in the Highlight tool is the highlight's own colour", async () => {
   const { h, asked } = await reader();
   h.$("#ink-fab-hl").click();
+  h.$('#ink-tools [data-tool="pen"]').click();
   const input = h.$("#ink-color-input");
   input.value = "#00a3a3";
   input.dispatchEvent({ type: "change" });
@@ -282,8 +287,8 @@ test("each tool keeps its own colour and last drawing tool; the pill switches be
   h.$('#ink-colors [data-color="blue"]').click();
 
   h.$('#ink-modes [data-mode="highlight"]').click();
-  assert.equal(tool(h), "pen", "the box isn't a Highlight tool");
-  assert.equal(pressed(h, '#ink-colors [data-color="orange"]'), "true");
+  assert.equal(tool(h), "highlighter");
+  assert.equal(pressed(h, '#ink-colors [data-color="yellow"]'), "true");
 
   h.$('#ink-modes [data-mode="annotate"]').click();
   assert.equal(tool(h), "box");
@@ -342,9 +347,11 @@ test("with markup off, P and E keep their jobs; H opens the Highlight tool", asy
   assert.equal(tool(h), null);
   assert.equal(h.run("panelCollapsed()"), true, "P toggled the panel");
   key(h, "h");
-  assert.equal(tool(h), "pen");
+  assert.equal(tool(h), "highlighter");
   assert.equal(h.run("ink.mode"), "highlight");
-  key(h, "h"); // inside a tool, H is the highlighter
+  key(h, "p"); // inside a tool, P is the pen and H the highlighter
+  assert.equal(tool(h), "pen");
+  key(h, "h");
   assert.equal(tool(h), "highlighter");
   key(h, "m"); // M closes either tool
   assert.equal(tool(h), null);
@@ -597,6 +604,67 @@ test("a page re-render gets a fresh ink layer with its marks", async () => {
   h.run("drawPageInk(state.pages[1])");
 
   assert.deepEqual(marks(h, 2), ["h_ink1"]);
+});
+
+// --- one highlighter: the Highlight tool's highlighter highlights text ---------------
+
+test("with the Highlight tool's highlighter, a selection is highlighted on letting go, without the popover", async () => {
+  const { h } = await reader();
+  h.run(`selectionPage = () => 1;
+    window.getSelection = () => ({ toString: () => "graph data", rangeCount: 1, getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 10, left: 10, width: 50, height: 12 }) }) });
+    makeHighlight = async (c) => { window.__made = (window.__made || 0) + 1; return "h_new"; };`);
+  h.$("#ink-fab-hl").click();
+  assert.equal(h.$("#pages").classList.contains("ink-on-text"), true, "the pointer goes through to the text");
+
+  h.run("onSelectionChange()");
+  assert.equal(h.$("#floating").hidden, true, "no popover while highlighting");
+  h.$("#pages").dispatchEvent({ type: "pointerup", bubbles: true });
+  await h.settle(10);
+
+  assert.equal(h.run("window.__made"), 1);
+  assert.deepEqual(plain(h.run("ink.undo.slice()")), ["h_new"], "Ctrl+Z takes it back");
+  assert.match(h.$("#status").textContent, /highlight saved · Ctrl\+Z to undo/);
+
+  // With the pen (or out of the tool), letting go highlights nothing.
+  h.$('#ink-tools [data-tool="pen"]').click();
+  assert.equal(h.$("#pages").classList.contains("ink-on-text"), false);
+  h.$("#pages").dispatchEvent({ type: "pointerup", bubbles: true });
+  await h.settle(10);
+  assert.equal(h.run("window.__made"), 1);
+});
+
+test("the Highlight tool and the text popover share one colour, and your own colour", async () => {
+  const { h } = await reader();
+  h.$('#swatches [data-color="green"]').click(); // the popover (nothing selected: colour only)
+  h.$("#ink-fab-hl").click();
+  assert.equal(pressed(h, '#ink-colors [data-color="green"]'), "true");
+
+  h.$('#ink-colors [data-color="pink"]').click();
+  assert.equal(h.run("state.hlColor"), "pink");
+  assert.equal(h.$('#swatches [data-color="pink"]').classList.contains("active"), true);
+
+  const input = h.$("#ink-color-input");
+  input.value = "#00a3a3";
+  input.dispatchEvent({ type: "change" });
+  assert.equal(h.run("state.hlColor"), "#00a3a3");
+  assert.equal(h.$("#hl-mine").dataset.color, "#00a3a3", "the popover has your colour's swatch");
+  assert.equal(h.$("#ink-widths").hidden, true, "highlighting text has no width");
+});
+
+test("the Highlight tool's eraser takes text highlights too, but not saved figures", async () => {
+  const fig = { id: "h_fig", text: "Figure 1", note: "", tags: ["figure"], page: 1, color: "yellow",
+    rects: [{ x: 0.1, y: 0.5, w: 0.8, h: 0.3 }] };
+  const { h, asked } = await reader([TEXT_HL, fig, CIRCLE]);
+  h.$("#ink-fab-hl").click();
+  h.$('#ink-tools [data-tool="eraser"]').click();
+
+  await drawOn(h, 1, [[0.5, 0.6], [0.6, 0.65]]); // across the figure
+  assert.deepEqual(deletes(asked), []);
+  const r = h.run('state.paper.highlights.find((x) => x.id === "h_text").rects[0]');
+  await drawOn(h, 1, [[r.x + r.w / 2, r.y + r.h / 2], [r.x + r.w / 2 + 0.01, r.y + r.h / 2]]);
+
+  assert.deepEqual(deletes(asked), ["h_text"]);
+  assert.match(h.$("#status").textContent, /highlight erased/);
 });
 
 // --- your own highlight colour, for text highlights too -------------------------------
