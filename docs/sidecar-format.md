@@ -101,12 +101,15 @@ appears in the Highlights views and can be searched by its note.
   - `width`: line width as a fraction of the page width (at most 0.05).
   - `points`: `[x, y]` or `[x, y, pressure]`, as page fractions, with pressure
     from 0 to 1. Either every point in a stroke has a pressure or none does.
+    The reader records pressure only for the pen tool used with a stylus, and
+    draws such a stroke 0.6× its `width` at no pressure, 1× at 0.5 and 1.6× at 1.
 - **`rects`:** one box around all the strokes, widened by half the widest line,
   so scrolling to a mark and the page's hit-testing work as for text.
 - **`text`:** always empty. Describe a mark in its `note`.
 
 **Size.** On save, points are simplified with the Ramer-Douglas-Peucker
-algorithm (tolerance 0.0015 of the page) and rounded to 4 decimals, so a mark
+algorithm (tolerance 0.0015 of the page, and 0.05 for pressure, so a stroke
+that swells keeps its shape) and rounded to 4 decimals, so a mark
 stays a few lines in the sidecar and its diffs stay readable. A mark can have
 at most 5,000 points (counted before simplification) and 200 strokes.
 
