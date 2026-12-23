@@ -1029,11 +1029,11 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .ink-stroke.live { opacity: 0.9; }
 /* A markup tool takes the page: above the citation markers, no scrolling or
    text selection under the pen. */
-.pages.ink-active .ink-layer { z-index: 4; pointer-events: auto; cursor: crosshair; touch-action: none; }
-.pages.ink-active[data-ink-tool="eraser"] .ink-layer { cursor: cell; }
+/* The pointer is the tool's own icon, its tip in the current colour (set from JS). */
+.pages.ink-active .ink-layer { z-index: 4; pointer-events: auto; cursor: var(--ink-cursor, crosshair); touch-action: none; }
 /* The Highlight tool's highlighter selects text: the pointer goes through. */
 .pages.ink-active.ink-on-text .ink-layer { pointer-events: none; }
-.pages.ink-on-text .textLayer span { cursor: text; }
+.pages.ink-on-text .textLayer span { cursor: var(--ink-cursor, text); }
 .pages.ink-active .textLayer { user-select: none; }
 .pages.ink-active.ink-on-text .textLayer { user-select: text; }
 

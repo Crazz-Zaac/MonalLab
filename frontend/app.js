@@ -2773,6 +2773,39 @@ function setInkTool(tool) {
   renderInkMenu();
 }
 
+// ---- the pointer while drawing: the tool's icon -----------------------------------
+// The pill's icons, over a white halo so they show on any page. The pen and
+// highlighter tips, and the shapes, take the current colour. The hotspot is
+// where the stroke starts: a tip, or a shape's starting corner.
+const INK_CURSORS = {
+  pen: { d: "M4 20l4-1L19 8l-3-3L5 16z M14 7l3 3", tip: "M4 20l3.6-.9-2.7-2.7z", hot: [4, 20] },
+  highlighter: { d: "M9 14l-3 3v3h3l3-3 M9 14l7-9 4 4-9 7z", tip: "M6.6 17.4v2h2l2.4-2.4-2-2z", hot: [6, 20] },
+  eraser: { d: "M5 15l9-10 6 6-8 9H9z M9 11l5 5", tip: "", hot: [8, 19] },
+  underline: { d: "M7 4v6a5 5 0 0 0 10 0V4", shape: "M4 20h16", hot: [4, 20] },
+  box: { d: "", shape: "M4 5h16v14H4z", hot: [4, 5] },
+  ellipse: { d: "", shape: "M3 12a9 6.5 0 1 0 18 0a9 6.5 0 1 0 -18 0", hot: [3, 5] },
+  arrow: { d: "", shape: "M5 19L19 5M10 5h9v9", hot: [5, 19] },
+};
+
+function inkCursor(tool, hex) {
+  const c = INK_CURSORS[tool] || INK_CURSORS.pen;
+  const path = (d, stroke, w, fill = "none") => (d
+    ? `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`
+    : "");
+  const body = path(c.d, "#fff", 4.5) + path(c.shape, "#fff", 5)
+    + path(c.d, "#1b1b1b", 1.7) + path(c.shape, hex, 2.4)
+    + (c.tip ? path(c.tip, "#1b1b1b", 0.8, hex) : "");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">${body}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${c.hot[0]} ${c.hot[1]}, crosshair`;
+}
+
+function syncInkCursor() {
+  const pages = $("#pages");
+  if (!pages || !pages.style.setProperty) return;
+  // Off: an empty value falls back to the CSS default.
+  pages.style.setProperty("--ink-cursor", ink.tool ? inkCursor(ink.tool, inkColor(ink.tool)[1]) : "");
+}
+
 // The dock shows only over a paper's pages (none while a paper has no PDF).
 function syncInkDock() {
   const dock = $("#ink-dock");
@@ -2879,6 +2912,7 @@ function buildInkMenu() {
 
 // Bring the swatches, slider, preview and the pill's colour dot up to date.
 function syncInkMenu(tool = inkMenuTool()) {
+  syncInkCursor();
   const [cid, chex] = inkColor(tool);
   const f = inkFamily(tool);
   const dot = $("#ink-dot");
