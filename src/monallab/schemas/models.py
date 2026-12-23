@@ -19,6 +19,17 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _opacity(v: Any) -> float | None:
+    """A highlight's opacity, kept within what still reads (0.05..0.95)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f:  # NaN
+        return None
+    return round(min(0.95, max(0.05, f)), 2)
+
+
 @dataclass
 class Highlight:
     id: str
@@ -51,6 +62,9 @@ class Highlight:
     # text highlight is always listed. Written only when False, so every
     # sidecar from before this field loads and saves byte-identically.
     listed: bool = True
+    # How strongly a text highlight's colour is laid over the page (0..1);
+    # None means the reader's default. Written only when set.
+    opacity: float | None = None
 
     @property
     def in_lists(self) -> bool:
@@ -64,6 +78,8 @@ class Highlight:
                 del d["strokes"]
         if self.listed or self.kind != "ink":
             del d["listed"]
+        if self.opacity is None:
+            del d["opacity"]
         return d
 
     @classmethod
@@ -82,6 +98,7 @@ class Highlight:
             kind=d.get("kind") or "text",
             strokes=list(d.get("strokes", [])),
             listed=d.get("listed", True) is not False,
+            opacity=_opacity(d.get("opacity")),
         )
 
 

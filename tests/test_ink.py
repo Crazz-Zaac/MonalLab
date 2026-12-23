@@ -482,3 +482,21 @@ def test_page_only_marks_are_not_indexed_tag_counted_or_in_the_matrix(tmp_path, 
     paper = load_sidecar(proj.open_access / "p.json")
     _value, sources = matrix._derive(paper, "baseline")
     assert [s["id"] for s in sources] == ["h_0003"]
+
+
+# --- a text highlight's opacity ----------------------------------------------------
+
+
+def test_a_text_highlight_keeps_the_opacity_it_was_made_with(tmp_path):
+    proj, client = _client(tmp_path)
+    r = client.post("/api/papers/p/highlights",
+                    json={"text": "a passage", "page": 1, "color": "green", "opacity": 0.6})
+    hid = r.json()["id"]
+    got = [h for h in client.get("/api/papers/p").json()["highlights"] if h["id"] == hid][0]
+    assert got["opacity"] == 0.6
+    # Out of range is held to what still reads; none set writes nothing.
+    r = client.post("/api/papers/p/highlights", json={"text": "b", "page": 1, "opacity": 3})
+    assert load_sidecar(proj.open_access / "p.json").highlights[-1].opacity == 0.95
+    client.post("/api/papers/p/highlights", json={"text": "c", "page": 1})
+    last = load_sidecar(proj.open_access / "p.json").highlights[-1]
+    assert '"opacity"' not in json.dumps(last.to_dict())
