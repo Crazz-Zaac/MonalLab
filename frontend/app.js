@@ -2022,6 +2022,9 @@ function fitToPage() {
 
 // ---- Saved-highlight overlays ----------------------------------------------
 
+// A figure or table saved as an area highlight (detected or added by hand).
+const isFigureBox = (h) => (h.tags || []).some((t) => t === "figure" || t === "table");
+
 // Paint every saved highlight that belongs to page `p`. Rects are fractions of
 // the page, so percentage positioning tracks any zoom level for free.
 function drawPageHighlights(p) {
@@ -2037,7 +2040,14 @@ function drawPageHighlights(p) {
       d.style.top = (r.y * 100) + "%";
       d.style.width = (r.w * 100) + "%";
       d.style.height = (r.h * 100) + "%";
-      d.style.background = hlFill(h.color);
+      if (isFigureBox(h)) {
+        // A saved figure or table: a thin frame, not a wash of colour over
+        // the whole artwork (which also got in the way of annotating it).
+        d.classList.add("hl-area");
+        d.style.borderColor = hlSolid(h.color);
+      } else {
+        d.style.background = hlFill(h.color);
+      }
       d.title = h.text || h.note || "";
       p.hlLayer.appendChild(d);
     }

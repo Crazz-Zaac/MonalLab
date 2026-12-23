@@ -364,6 +364,8 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
    transparent to pointer events so text selection still reaches the text layer. */
 .hl-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .hl-rect { position: absolute; border-radius: 2px; }
+/* A saved figure or table: framed, never filled. */
+.hl-rect.hl-area { background: none; border: 1.5px dashed; border-radius: 4px; opacity: .6; pointer-events: none; }
 
 /* PDF.js text layer: transparent, selectable text over the canvas */
 .textLayer {
