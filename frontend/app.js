@@ -168,7 +168,7 @@ function lastReadPaper() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "suggested", "matrix", "reader"];
+const VIEWS = ["home", "papers", "highlights", "suggested", "map", "matrix", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -208,7 +208,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", suggested: "Suggested", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", suggested: "Suggested", map: "Map", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -231,6 +231,9 @@ async function route() {
     // Tag-bound cells are derived from highlights, so a matrix cached from an
     // earlier visit can be stale after tagging. Always re-fetch on entry.
     mxView.data = null;
+  } else if (r.view === "map") {
+    // Status and tags change elsewhere; the server's layout cache makes this cheap.
+    mapView.data = null;
   }
   if (r.view === "reader") {
     if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
@@ -247,6 +250,7 @@ function renderCurrentView() {
   else if (currentView === "highlights") renderHighlightsView();
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "suggested") renderSuggestedView();
+  else if (currentView === "map") renderMapView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -2592,6 +2596,515 @@ async function renderSuggestedView(refresh) {
     list.append(neighbourCard(rec,
       `Cited by ${rec.cited_by_library} of your papers: ${via.join("; ")}`));
   }
+}
+
+// ---- Topic map (#104) ---------------------------------------------------------
+
+// Papers as dots, placed by the server (core/topicmap.py) from what they are
+// about; clusters carry labels, and suggested papers (#61) are rings among the
+// papers that cite them. Hover names a dot, a click opens it, and a drag across
+// empty space lassoes a group whose reading status can be set in one go. The
+// cluster list beside the canvas holds the same papers as links, so nothing on
+// the map is reachable only with a mouse.
+const mapView = {
+  data: null,       // /api/map response
+  error: "",
+  color: "cluster", // "cluster" | "status" | "year" | "tag"
+  tag: "",
+  showSuggested: true,
+  selected: new Set(), // paper ids
+  focus: null,      // { kind: "suggested", rec } shown in the side panel
+  hover: null,      // hit under the pointer
+  lasso: null,      // [[x, y], ...] in CSS px while dragging
+  size: { w: 0, h: 0 },
+  wired: false,
+};
+
+const MAP_PAD = 28;
+const MAP_HIT = 9; // px: how close the pointer must be to a dot
+const CLUSTER_COLORS = [
+  "#5b9cf2", "#f2a65b", "#6fcf8f", "#e07a9a", "#b48cf2",
+  "#4fc6c6", "#d9c15a", "#f07f6a", "#9fb0c8", "#8fd16a",
+];
+const STATUS_COLORS = {
+  "": "#7d8594", "to-read": "#5b9cf2", skimmed: "#d9c15a", read: "#6fcf8f", cited: "#b48cf2",
+};
+const MAP_MUTED = "#4a505c";
+
+// Server coordinates are in [-1, 1]; this maps them into the canvas, keeping
+// the aspect ratio so distances mean the same in both directions.
+function mapToScreen(x, y, w, h) {
+  const s = Math.max(1, Math.min(w, h) / 2 - MAP_PAD);
+  return [w / 2 + x * s, h / 2 - y * s];
+}
+
+function mapPointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function mapYearColor(year, lo, hi) {
+  if (!year) return MAP_MUTED;
+  const t = hi > lo ? (year - lo) / (hi - lo) : 1;
+  // Old papers cool and faded, recent ones warm and bright.
+  const hue = 220 - 190 * t;
+  return `hsl(${Math.round(hue)}, 70%, ${Math.round(48 + 14 * t)}%)`;
+}
+
+function mapYears(papers) {
+  const ys = papers.map((p) => p.year).filter(Boolean);
+  return ys.length ? [Math.min(...ys), Math.max(...ys)] : [0, 0];
+}
+
+function mapPaperColor(p, years) {
+  if (mapView.color === "status") return STATUS_COLORS[p.status || ""] || STATUS_COLORS[""];
+  if (mapView.color === "year") return mapYearColor(p.year, years[0], years[1]);
+  if (mapView.color === "tag") {
+    return mapView.tag && (p.tags || []).includes(mapView.tag) ? "#ffd54a" : MAP_MUTED;
+  }
+  return CLUSTER_COLORS[p.cluster % CLUSTER_COLORS.length];
+}
+
+function mapRadius(p) {
+  return 3.5 + Math.min(3.5, Math.sqrt(p.highlights || 0));
+}
+
+// Everything drawable, in screen coordinates: one list for drawing and for
+// hit-testing, so what you see is what you click.
+function mapScene() {
+  const d = mapView.data;
+  const { w, h } = mapView.size;
+  if (!d || !w || !h) return { papers: [], suggested: [], clusters: [] };
+  const at = (o) => mapToScreen(o.x, o.y, w, h);
+  const papers = d.papers.map((p) => { const [sx, sy] = at(p); return { kind: "paper", p, sx, sy }; });
+  return {
+    papers,
+    suggested: mapView.showSuggested
+      ? (d.suggested || []).map((s) => { const [sx, sy] = at(s); return { kind: "suggested", p: s, sx, sy }; })
+      : [],
+    // A label sits just above its cluster's top dot, so it covers none of them.
+    clusters: (d.clusters || []).map((c) => {
+      const mine = papers.filter((it) => it.p.cluster === c.id);
+      const [cx] = at(c);
+      const top = mine.length ? Math.min(...mine.map((it) => it.sy - mapRadius(it.p))) : at(c)[1];
+      return { c, sx: cx, sy: Math.max(20, top - 4) };
+    }),
+  };
+}
+
+// Scene objects are rebuilt on every call, so hits compare by what they point at.
+function mapHitKey(hit) {
+  return hit ? `${hit.kind}:${hit.p.paper_id || hit.p.openalex_id || hit.p.title}` : "";
+}
+
+function mapHit(scene, x, y) {
+  let best = null;
+  let bestD = MAP_HIT * MAP_HIT;
+  for (const it of [...scene.suggested, ...scene.papers]) {
+    const dx = it.sx - x;
+    const dy = it.sy - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= bestD) { best = it; bestD = d2; }
+  }
+  return best;
+}
+
+// The canvas can't use CSS variables directly; read them per draw so a theme
+// switch (dark, light, sepia) is picked up on the next frame.
+function mapTheme() {
+  const css = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+  const v = (name, fallback) => ((css && css.getPropertyValue(name)) || "").trim() || fallback;
+  return { panel: v("--panel", "#171a21"), text: v("--text", "#e6e8ec") };
+}
+
+function drawMap() {
+  const canvas = $("#map-canvas");
+  if (!canvas || !mapView.data) return;
+  const { w, h } = mapView.size;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const theme = mapTheme();
+  const scene = mapScene();
+  const years = mapYears(mapView.data.papers);
+  const anySelected = mapView.selected.size > 0;
+
+  for (const it of scene.papers) {
+    const sel = mapView.selected.has(it.p.paper_id);
+    ctx.globalAlpha = anySelected && !sel ? 0.35 : 1;
+    ctx.beginPath();
+    ctx.arc(it.sx, it.sy, mapRadius(it.p), 0, Math.PI * 2);
+    ctx.fillStyle = mapPaperColor(it.p, years);
+    ctx.fill();
+    if (sel || mapHitKey(mapView.hover) === mapHitKey(it)) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.text;
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Suggested: hollow rings, so a gap reads as "not yours yet".
+  for (const it of scene.suggested) {
+    ctx.beginPath();
+    ctx.arc(it.sx, it.sy, 5, 0, Math.PI * 2);
+    ctx.lineWidth = mapHitKey(mapView.hover) === mapHitKey(it) ? 2.5 : 1.5;
+    ctx.strokeStyle = "#ffd54a";
+    ctx.stroke();
+  }
+
+  if (mapView.color === "cluster") {
+    ctx.font = "600 12px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const { c, sx, sy } of scene.clusters) {
+      const tw = ctx.measureText(c.label).width;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = theme.panel;
+      ctx.fillRect(sx - tw / 2 - 5, sy - 18, tw + 10, 18);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
+      ctx.fillText(c.label, sx, sy - 9);
+    }
+  }
+
+  if (mapView.lasso && mapView.lasso.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(...mapView.lasso[0]);
+    for (const pt of mapView.lasso.slice(1)) ctx.lineTo(...pt);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(91, 156, 242, 0.12)";
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "#5b9cf2";
+    ctx.stroke();
+  }
+}
+
+let mapDrawQueued = false;
+function queueMapDraw() {
+  if (mapDrawQueued) return;
+  mapDrawQueued = true;
+  requestAnimationFrame(() => { mapDrawQueued = false; drawMap(); });
+}
+
+function mapMeasure() {
+  const wrap = $("#map-wrap");
+  if (!wrap) return;
+  const r = wrap.getBoundingClientRect();
+  mapView.size = { w: Math.max(0, r.width), h: Math.max(0, r.height) };
+}
+
+function mapPos(e) {
+  const r = $("#map-canvas").getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+}
+
+function showMapTip(hit) {
+  const tip = $("#map-tip");
+  if (!hit) { tip.hidden = true; return; }
+  const p = hit.p;
+  const bits = [p.year, hit.kind === "suggested"
+    ? `suggested · cited by ${p.cited_by_library} of your papers`
+    : (mapView.data.clusters[p.cluster] || {}).label].filter(Boolean);
+  tip.textContent = "";
+  tip.append(el("strong", null, p.title || p.paper_id || p.openalex_id));
+  if (bits.length) tip.append(el("span", "muted", bits.join(" · ")));
+  tip.style.left = `${Math.round(hit.sx + 12)}px`;
+  tip.style.top = `${Math.round(hit.sy + 12)}px`;
+  tip.hidden = false;
+}
+
+function wireMap() {
+  if (mapView.wired) return;
+  mapView.wired = true;
+  const canvas = $("#map-canvas");
+  let downAt = null;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const pos = mapPos(e);
+    downAt = { pos, hit: mapHit(mapScene(), ...pos) };
+    if (!downAt.hit) {
+      mapView.lasso = [pos];
+      if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const pos = mapPos(e);
+    if (mapView.lasso) {
+      mapView.lasso.push(pos);
+      queueMapDraw();
+      return;
+    }
+    const hit = mapHit(mapScene(), ...pos);
+    if (mapHitKey(hit) !== mapHitKey(mapView.hover)) {
+      mapView.hover = hit;
+      canvas.style.cursor = hit ? "pointer" : "crosshair";
+      showMapTip(hit);
+      queueMapDraw();
+    }
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (mapView.lasso) return;
+    mapView.hover = null;
+    showMapTip(null);
+    queueMapDraw();
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    const start = downAt;
+    downAt = null;
+    if (mapView.lasso) {
+      const poly = mapView.lasso;
+      mapView.lasso = null;
+      if (poly.length >= 3) mapSelectPolygon(poly);
+      else mapClearSelection();
+      return;
+    }
+    if (!start || !start.hit) return;
+    const hit = mapHit(mapScene(), ...mapPos(e));
+    if (mapHitKey(hit) !== mapHitKey(start.hit)) return; // pressed on one dot, released elsewhere
+    if (hit.kind === "paper") location.hash = "#/paper/" + encodeURIComponent(hit.p.paper_id);
+    else { mapView.focus = { kind: "suggested", rec: hit.p }; renderMapSide(); }
+  });
+
+  $("#map-color").addEventListener("change", (e) => {
+    mapView.color = e.target.value;
+    $("#map-tag").hidden = mapView.color !== "tag";
+    renderMapSide();
+    queueMapDraw();
+  });
+  $("#map-tag").addEventListener("change", (e) => {
+    mapView.tag = e.target.value;
+    renderMapSide();
+    queueMapDraw();
+  });
+  $("#map-suggested").addEventListener("change", (e) => {
+    mapView.showSuggested = e.target.checked;
+    queueMapDraw();
+  });
+  $("#map-refresh").addEventListener("click", () => renderMapView(true));
+
+  document.addEventListener("keydown", (e) => {
+    if (currentView !== "map" || e.key !== "Escape") return;
+    if (mapView.selected.size || mapView.focus) mapClearSelection();
+  });
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (currentView !== "map") return;
+      mapMeasure();
+      queueMapDraw();
+    }).observe($("#map-wrap"));
+  }
+}
+
+function mapSelectPolygon(poly) {
+  mapView.selected = new Set(
+    mapScene().papers.filter((it) => mapPointInPolygon(it.sx, it.sy, poly)).map((it) => it.p.paper_id),
+  );
+  mapView.focus = null;
+  renderMapSide();
+  queueMapDraw();
+}
+
+function mapClearSelection() {
+  mapView.selected = new Set();
+  mapView.focus = null;
+  renderMapSide();
+  queueMapDraw();
+}
+
+function mapPaperLink(p) {
+  const a = el("a", "map-paper", p.title || p.paper_id);
+  a.href = "#/paper/" + encodeURIComponent(p.paper_id);
+  if (p.year) a.append(el("span", "muted", ` ${p.year}`));
+  return a;
+}
+
+// The side panel: the lasso selection (with its status action), or a clicked
+// suggestion, above the legend and the cluster list.
+function renderMapSide() {
+  const d = mapView.data;
+  const detail = $("#map-detail");
+  if (!detail) return;
+  detail.innerHTML = "";
+
+  if (d && mapView.selected.size) {
+    const papers = d.papers.filter((p) => mapView.selected.has(p.paper_id));
+    const box = el("section", "map-sel");
+    const head = el("div", "map-sel-head");
+    head.append(el("strong", null, `${papers.length} selected`));
+    const clear = el("button", "map-clear", "Clear");
+    clear.type = "button";
+    clear.addEventListener("click", mapClearSelection);
+    head.append(clear);
+    box.append(head);
+
+    const row = el("div", "map-sel-act");
+    const sel = el("select", "status-select");
+    sel.id = "map-sel-status";
+    sel.setAttribute("aria-label", "Reading status for the selected papers");
+    for (const value of ["", ...STATUSES]) {
+      const opt = el("option", null, value ? STATUS_LABEL[value] : "No status");
+      opt.value = value;
+      sel.append(opt);
+    }
+    const apply = el("button", null, "Set status");
+    apply.type = "button";
+    apply.id = "map-sel-apply";
+    apply.addEventListener("click", () => mapSetStatus(papers, sel.value, apply));
+    row.append(sel, apply);
+    box.append(row);
+
+    const list = el("div", "map-sel-list");
+    for (const p of papers) list.append(mapPaperLink(p));
+    box.append(list);
+    detail.append(box);
+  } else if (mapView.focus && mapView.focus.kind === "suggested") {
+    const rec = mapView.focus.rec;
+    const via = (rec.via || []).map((id) => (lib.byId.get(id) || {}).title || id);
+    detail.append(neighbourCard(rec, `Cited by ${rec.cited_by_library} of your papers: ${via.join("; ")}`));
+  }
+  renderMapLegend();
+  renderMapClusters();
+}
+
+async function mapSetStatus(papers, status, button) {
+  button.disabled = true;
+  let failed = 0;
+  for (const p of papers) {
+    try {
+      await setPaperStatus(p.paper_id, status);
+      p.status = status;
+    } catch (e) {
+      failed += 1;
+    }
+  }
+  button.disabled = false;
+  const label = status ? STATUS_LABEL[status] : "no status";
+  if (failed) setStatus(`set ${papers.length - failed} of ${papers.length} to ${label}; ${failed} failed`, "error");
+  else setStatus(`${papers.length} paper${papers.length === 1 ? "" : "s"} set to ${label}`);
+  queueMapDraw();
+}
+
+function renderMapLegend() {
+  const box = $("#map-legend");
+  if (!box) return;
+  box.innerHTML = "";
+  const d = mapView.data;
+  if (!d || !d.papers.length) return;
+  const item = (color, label, ring) => {
+    const row = el("div", "map-key");
+    const sw = el("span", "map-swatch" + (ring ? " ring" : ""));
+    sw.style[ring ? "borderColor" : "background"] = color;
+    row.append(sw, el("span", null, label));
+    return row;
+  };
+  if (mapView.color === "status") {
+    for (const s of ["", ...STATUSES]) box.append(item(STATUS_COLORS[s], s ? STATUS_LABEL[s] : "No status"));
+  } else if (mapView.color === "year") {
+    const [lo, hi] = mapYears(d.papers);
+    if (lo) {
+      box.append(item(mapYearColor(lo, lo, hi), String(lo)));
+      if (hi !== lo) box.append(item(mapYearColor(hi, lo, hi), String(hi)));
+    }
+    box.append(item(MAP_MUTED, "No year"));
+  } else if (mapView.color === "tag") {
+    box.append(item("#ffd54a", mapView.tag ? `Has a "${mapView.tag}" highlight` : "Pick a tag"));
+    box.append(item(MAP_MUTED, "Other papers"));
+  }
+  if ((d.suggested || []).length) box.append(item("#ffd54a", "Suggested (not in your library)", true));
+}
+
+function renderMapClusters() {
+  const box = $("#map-clusters");
+  if (!box) return;
+  box.innerHTML = "";
+  const d = mapView.data;
+  if (!d) return;
+  for (const c of d.clusters) {
+    const sec = el("details", "map-cluster");
+    if (d.clusters.length <= 3) sec.open = true;
+    const sum = el("summary");
+    const dot = el("span", "map-swatch");
+    dot.style.background = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
+    sum.append(dot, el("span", null, c.label), el("span", "muted", ` ${c.size}`));
+    sec.append(sum);
+    for (const p of d.papers.filter((x) => x.cluster === c.id)) sec.append(mapPaperLink(p));
+    const gaps = (d.suggested || []).filter((s) =>
+      (s.via || []).some((id) => (d.papers.find((p) => p.paper_id === id) || {}).cluster === c.id));
+    for (const s of gaps.slice(0, 5)) {
+      const g = el("button", "map-gap", `+ ${s.title}`);
+      g.type = "button";
+      g.title = `Suggested: cited by ${s.cited_by_library} of your papers`;
+      g.addEventListener("click", () => { mapView.focus = { kind: "suggested", rec: s }; mapView.selected = new Set(); renderMapSide(); queueMapDraw(); });
+      sec.append(g);
+    }
+    box.append(sec);
+  }
+}
+
+function renderMapTagOptions() {
+  const sel = $("#map-tag");
+  const tags = [...new Set((mapView.data ? mapView.data.papers : []).flatMap((p) => p.tags || []))].sort();
+  sel.innerHTML = "";
+  for (const t of tags) {
+    const opt = el("option", null, t);
+    opt.value = t;
+    sel.append(opt);
+  }
+  if (!tags.includes(mapView.tag)) mapView.tag = tags[0] || "";
+  sel.value = mapView.tag;
+}
+
+async function renderMapView(refresh) {
+  wireMap();
+  const note = $("#map-note");
+  const count = $("#map-count");
+  if (refresh || mapView.data === null) {
+    count.textContent = refresh ? "recomputing…" : "loading…";
+    try {
+      mapView.data = await api("/api/map" + (refresh ? "?refresh=true" : ""));
+      mapView.error = "";
+    } catch (e) {
+      mapView.data = null;
+      mapView.error = featureError(e, "The topic map");
+    }
+  }
+  if (currentView !== "map") return;
+  const d = mapView.data;
+  // Selections from an earlier visit may name papers that left the library.
+  if (d) mapView.selected = new Set([...mapView.selected].filter((id) => d.papers.some((p) => p.paper_id === id)));
+
+  note.hidden = true;
+  if (mapView.error) {
+    count.textContent = "";
+    note.textContent = mapView.error;
+    note.hidden = false;
+  } else if (!d.papers.length) {
+    count.textContent = "";
+    note.textContent = "No papers yet. Add some (or run `monal seed`) and they will appear here.";
+    note.hidden = false;
+  } else {
+    count.textContent = `${d.papers.length} papers · ${d.clusters.length} clusters`
+      + ((d.suggested || []).length ? ` · ${d.suggested.length} suggested` : "");
+    if (d.message) { note.textContent = d.message; note.hidden = false; }
+  }
+  renderMapTagOptions();
+  renderMapSide();
+  mapMeasure();
+  drawMap();
 }
 
 // ---- Figure and table gallery (#63) -----------------------------------------

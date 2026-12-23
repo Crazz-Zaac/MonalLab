@@ -11,6 +11,7 @@
     monal math status | download              optional equation OCR (#64)
     monal rm PAPER_ID [--pdf-only] [--yes]    move a paper (or just its PDF) to the trash
     monal trash list | restore ENTRY | empty [ENTRY] --yes
+    monal map [--refresh] [--no-embed]        topic clusters of the library (#104)
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
 
@@ -506,6 +507,43 @@ def cmd_rm(args) -> None:
     print(f"undo: monal trash restore {out['entry']}")
 
 
+def cmd_map(args) -> None:
+    from .core import topicmap
+    from .ingest import citegraph
+
+    proj = Project.find()
+    embed = None
+    if not args.no_embed:
+        from .llm.embeddings import embed
+    try:
+        suggested = citegraph.suggestions(proj, allow_network=False)
+    except Exception:  # noqa: BLE001 — the map must not fail on #61
+        suggested = []
+    m = topicmap.build(proj, embed=embed, suggestions=suggested, refresh=args.refresh)
+    if not m["papers"]:
+        print("no papers yet: add some, or try `monal seed`")
+        return
+    if m["message"]:
+        print(m["message"])
+    how = "meaning (embeddings)" if m["mode"] == "embeddings" else "shared words (TF-IDF)"
+    print(f"{len(m['papers'])} papers in {len(m['clusters'])} cluster(s), placed by {how}"
+          + ("  [cached]" if m["cached"] else ""))
+    for c in m["clusters"]:
+        print(f"\n[{c['id'] + 1}] {c['label']}  ({c['size']} paper(s))")
+        for p in m["papers"]:
+            if p["cluster"] == c["id"]:
+                year = f" ({p['year']})" if p["year"] else ""
+                print(f"    {p['title'] or p['paper_id']}{year}")
+        gaps = [s for s in m["suggested"]
+                if any(_cluster_of(m, pid) == c["id"] for pid in s["via"])]
+        for s in gaps[:3]:
+            print(f"    + suggested: {s['title']}  (cited by {s['cited_by_library']})")
+
+
+def _cluster_of(m, paper_id):
+    return next((p["cluster"] for p in m["papers"] if p["paper_id"] == paper_id), None)
+
+
 def cmd_trash_list(args) -> None:
     from .core import trash
 
@@ -624,6 +662,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="delete only the PDF; keep the paper and its highlights")
     s.add_argument("--yes", action="store_true", help="don't ask for confirmation")
     s.set_defaults(func=cmd_rm)
+
+    s = sub.add_parser("map", help="topic clusters of the library (#104)")
+    s.add_argument("--refresh", action="store_true", help="recompute instead of using the cache")
+    s.add_argument("--no-embed", action="store_true",
+                   help="place papers by shared words (TF-IDF), without Ollama")
+    s.set_defaults(func=cmd_map)
 
     s = sub.add_parser("trash", help="list, restore or empty the trash (#81)")
     tsub = s.add_subparsers(dest="target", required=True)

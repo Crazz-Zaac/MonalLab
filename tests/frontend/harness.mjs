@@ -95,7 +95,7 @@ export function load({ pdf = fakePdf() } = {}) {
   const ctx = {
     console, setTimeout, clearTimeout, setInterval, clearInterval,
     Promise, JSON, Math, Date, Error, Set, Map, Array, Object, String, Number,
-    encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN,
+    encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN, URLSearchParams,
     document,
     window: win,
     localStorage: {
@@ -136,6 +136,8 @@ export function load({ pdf = fakePdf() } = {}) {
       }
     },
     ResizeObserver: class { observe() {} disconnect() {} },
+    // Frames run on the next tick; await h.settle() to let them draw.
+    requestAnimationFrame: (fn) => setTimeout(() => fn(0), 0),
     // For `v instanceof Node` (renderPaperInfo); minidom's elements are the nodes.
     Node: Element,
     fetch: (url, opts = {}) => {
