@@ -218,7 +218,7 @@ const DOT = (id, x) => ({
 
 test("the stylus's eraser end erases, with the pen tool on", async () => {
   const { h, asked } = await reader([DOT("h_a", 0.1), DOT("h_b", 0.6)]);
-  h.run('setInkTool("pen")');
+  h.run('startInk("highlight")'); // these sample marks are highlights
 
   await drawOn(h, 1, [[0.15, 0.5], [0.15, 0.5]], { ...PEN, button: 5, buttons: 32 });
 
@@ -230,7 +230,7 @@ test("the stylus's eraser end erases, with the pen tool on", async () => {
 
 test("holding the barrel button erases too; a mouse's right button doesn't", async () => {
   const { h, asked } = await reader([DOT("h_a", 0.1), DOT("h_b", 0.6)]);
-  h.run('setInkTool("pen")');
+  h.run('startInk("highlight")'); // these sample marks are highlights
 
   await drawOn(h, 1, [[0.65, 0.5], [0.66, 0.5]], { ...PEN, button: 2, buttons: 2 });
   await drawOn(h, 1, [[0.15, 0.5], [0.16, 0.5]], { button: 2, buttons: 2 });

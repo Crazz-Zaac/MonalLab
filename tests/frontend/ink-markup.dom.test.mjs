@@ -26,7 +26,8 @@ test("over a paper there is a round ✎ button; it opens the pill with the last 
   assert.equal(shut(h, "#ink-dock"), false, "shown once a PDF is open");
   assert.equal(shut(h, "#ink-fab"), false);
   assert.equal(shut(h, "#ink-bar"), true);
-  assert.equal(h.$("#ink-fab").getAttribute("aria-label"), "Mark up the page (M)");
+  assert.equal(h.$("#ink-fab").getAttribute("aria-label"), "Annotate PDF (M)");
+  assert.equal(h.$("#ink-fab-hl").getAttribute("aria-label"), "Highlight (H)");
 
   h.$("#ink-fab").click();
 
@@ -235,6 +236,74 @@ test("while marking up, a click on a mark draws instead of opening its menu", as
   assert.equal(h.$(".ink-pop"), null);
 });
 
+// --- Highlight vs Annotate PDF -------------------------------------------------------
+
+test("the Highlight tool saves to Highlights, in the highlight colours, with fewer tools", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab-hl").click();
+
+  assert.equal(h.run("ink.mode"), "highlight");
+  assert.equal(h.$("#ink-bar").dataset.mode, "highlight");
+  assert.equal(pressed(h, '#ink-modes [data-mode="highlight"]'), "true");
+  assert.deepEqual([...h.$$("#ink-tools .ink-tool")].map((b) => b.dataset.tool),
+    ["pen", "highlighter", "underline", "eraser"]);
+  assert.deepEqual([...h.$$("#ink-colors .ink-color")].map((b) => b.dataset.color),
+    ["yellow", "green", "blue", "pink", "orange", "custom"]);
+  assert.equal(pressed(h, '#ink-colors [data-color="orange"]'), "true", "the pen starts orange");
+
+  await drawOn(h, 1, [[0.2, 0.3], [0.5, 0.3]]);
+
+  const body = posts(asked)[0].body;
+  assert.equal(body.listed, true);
+  assert.equal(body.color, "orange");
+  assert.equal(body.strokes[0].color, "#ffaa5a");
+  assert.match(h.$("#status").textContent, /saved to Highlights/);
+  assert.ok(h.$(`#highlights .hl.ink[data-hid="${marks(h, 1)[0]}"]`), "its card is in the panel");
+});
+
+test("a colour you pick in the Highlight tool is the highlight's own colour", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab-hl").click();
+  const input = h.$("#ink-color-input");
+  input.value = "#00a3a3";
+  input.dispatchEvent({ type: "change" });
+
+  await drawOn(h, 1, [[0.2, 0.3], [0.5, 0.3]]);
+
+  assert.equal(posts(asked)[0].body.color, "#00a3a3", "not the nearest preset");
+  const card = h.$(`#highlights .hl.ink[data-hid="${marks(h, 1)[0]}"]`);
+  assert.equal(card.style.borderLeftColor, "#00a3a3");
+});
+
+test("each tool keeps its own colour and last drawing tool; the pill switches between them", async () => {
+  const { h } = await reader();
+  h.$("#ink-fab").click();
+  h.$('#ink-tools [data-tool="box"]').click();
+  h.$('#ink-colors [data-color="blue"]').click();
+
+  h.$('#ink-modes [data-mode="highlight"]').click();
+  assert.equal(tool(h), "pen", "the box isn't a Highlight tool");
+  assert.equal(pressed(h, '#ink-colors [data-color="orange"]'), "true");
+
+  h.$('#ink-modes [data-mode="annotate"]').click();
+  assert.equal(tool(h), "box");
+  assert.equal(pressed(h, '#ink-colors [data-color="blue"]'), "true");
+  h.$("#ink-done").click();
+  assert.equal(h.$("#ink-fab").hidden, false);
+  assert.equal(h.$("#ink-fab-hl").hidden, false);
+});
+
+test("Annotate's eraser leaves highlights alone and says which tool erases them", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab").click();
+  h.$('#ink-tools [data-tool="eraser"]').click();
+
+  await drawOn(h, 2, [[0.6, 0.5], [0.6, 0.5]]); // on the circle, a highlight
+
+  assert.deepEqual(deletes(asked), []);
+  assert.match(h.$("#status").textContent, /that mark is a highlight — erase it with the Highlight tool/);
+});
+
 // --- keys -----------------------------------------------------------------------
 
 test("M turns markup on with the last tool, and off again", async () => {
@@ -264,7 +333,7 @@ test("P, H and E pick pen, highlighter and eraser only while marking up", async 
   assert.equal(h.run("panelCollapsed()"), false, "P didn't hide the panel");
 });
 
-test("with markup off, P and E keep their jobs and don't turn markup on", async () => {
+test("with markup off, P and E keep their jobs; H opens the Highlight tool", async () => {
   const { h } = await reader();
   assert.equal(h.run("panelCollapsed()"), false);
 
@@ -273,7 +342,11 @@ test("with markup off, P and E keep their jobs and don't turn markup on", async 
   assert.equal(tool(h), null);
   assert.equal(h.run("panelCollapsed()"), true, "P toggled the panel");
   key(h, "h");
-  key(h, "e");
+  assert.equal(tool(h), "pen");
+  assert.equal(h.run("ink.mode"), "highlight");
+  key(h, "h"); // inside a tool, H is the highlighter
+  assert.equal(tool(h), "highlighter");
+  key(h, "m"); // M closes either tool
   assert.equal(tool(h), null);
 });
 
@@ -343,7 +416,7 @@ test("a pen stroke is saved as an ink mark on its page, in page fractions", asyn
   }, "a repeated point is dropped; the mark is kept on the page only");
   assert.equal(marks(h, 3).length, 1);
   assert.equal(state.paper.highlights.filter((x) => x.kind === "ink").length, 2);
-  assert.match(h.$("#status").textContent, /Pen mark saved on the page — click it to add it to Highlights/);
+  assert.match(h.$("#status").textContent, /Pen mark saved on the page \(not in Highlights\)/);
   assert.equal(h.$(`#highlights .hl.ink[data-hid="${marks(h, 3)[0]}"]`), null, "no card in the panel");
   assert.match(h.$("#highlights .hl-pageonly").textContent, /1 ink mark on the page only/);
 });
@@ -415,7 +488,7 @@ test("only the main button draws", async () => {
 
 test("the eraser deletes the mark it touches, and nothing else", async () => {
   const { h, asked, confirms } = await reader();
-  h.run('setInkTool("eraser")');
+  h.run('startInk("highlight"); setInkTool("eraser")'); // the circle is a highlight
 
   await drawOn(h, 2, [[0.1, 0.9], [0.2, 0.9]]); // nowhere near the circle
   assert.deepEqual(deletes(asked), []);
@@ -439,7 +512,7 @@ test("the eraser leaves text highlights alone", async () => {
 
 test("erasing a mark with a note asks first; No keeps it", async () => {
   const { h, asked, confirms } = await reader([{ ...CIRCLE, note: "the loop in fig. 2" }]);
-  h.run('setInkTool("eraser")');
+  h.run('startInk("highlight"); setInkTool("eraser")');
   h.confirmAnswer = false;
 
   await drawOn(h, 2, [[0.6, 0.5], [0.6, 0.5]]);
@@ -524,4 +597,25 @@ test("a page re-render gets a fresh ink layer with its marks", async () => {
   h.run("drawPageInk(state.pages[1])");
 
   assert.deepEqual(marks(h, 2), ["h_ink1"]);
+});
+
+// --- your own highlight colour, for text highlights too -------------------------------
+
+test("the selection popover's colour wheel adds a swatch of your colour and highlights in it", async () => {
+  const { h } = await reader();
+  assert.equal(h.$("#hl-mine").hidden === true || h.$("#hl-mine").hasAttribute("hidden"), true);
+  h.run("makeHighlight = (c) => { window.__madeWith = c; }"); // the selection itself is the browser's
+  h.$("#hl-custom").click();
+  const input = h.$("#hl-color-input");
+  input.value = "#00A3A3";
+  input.dispatchEvent({ type: "change" });
+
+  assert.equal(h.run("window.__madeWith"), "#00a3a3");
+  assert.equal(h.$("#hl-mine").hidden, false);
+  assert.equal(h.$("#hl-mine").dataset.color, "#00a3a3");
+  assert.equal(h.run('hlFill("#00a3a3")'), "rgba(0, 163, 163, 0.38)");
+  assert.equal(h.run('hlSolid("#00A3A3")'), "#00a3a3");
+  assert.equal(h.run('hlSolid("pink")'), "#ff8cbe");
+  assert.equal(h.run('hlColorIs({ color: "#00a3a3" }, "custom")'), true);
+  assert.equal(h.run('hlColorIs({ color: "pink" }, "custom")'), false);
 });
