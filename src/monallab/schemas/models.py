@@ -39,6 +39,21 @@ class Highlight:
     # image) or "manual" (typed, or a recognised result the user corrected).
     latex_source: str = ""
     created_at: str = field(default_factory=_now_iso)
+    # Freehand marks (#120): "text" for a highlight of selected text, "ink" for
+    # strokes drawn on the page. An ink mark's `strokes` are vector strokes in
+    # page fractions (format in core/ink.py and docs/sidecar-format.md); its
+    # `rects` is one box around them. Both are written only for ink marks, so
+    # a text highlight's JSON is exactly what it was before they existed.
+    kind: str = "text"
+    strokes: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        if self.kind == "text":
+            del d["kind"]
+            if not self.strokes:
+                del d["strokes"]
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Highlight:
@@ -53,6 +68,8 @@ class Highlight:
             latex=d.get("latex", ""),
             latex_source=d.get("latex_source", ""),
             created_at=d.get("created_at") or _now_iso(),
+            kind=d.get("kind") or "text",
+            strokes=list(d.get("strokes", [])),
         )
 
 
@@ -92,7 +109,7 @@ class Paper:
             "arxiv_id": self.arxiv_id,
             "arxiv_version": self.arxiv_version,
             "schema_version": self.schema_version,
-            "highlights": [asdict(h) for h in self.highlights],
+            "highlights": [h.to_dict() for h in self.highlights],
         }
 
     @classmethod

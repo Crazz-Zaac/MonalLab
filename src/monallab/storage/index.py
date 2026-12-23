@@ -69,6 +69,9 @@ def embed_payload(h) -> str:
     only as a stand-in for an empty passage — as this did before — meant a
     highlight with both contributed nothing of the note to its vector, and
     searching for your own phrasing couldn't find it.
+
+    An ink mark (#120) has no text, so it is indexed by its note alone, and
+    skipped (an empty payload) when it has none.
     """
     return "\n\n".join(part for part in (h.text.strip(), h.note.strip()) if part)
 

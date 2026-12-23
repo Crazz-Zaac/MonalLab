@@ -1,0 +1,291 @@
+"""Ink marks as highlights (#120): format, simplification, API and search."""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+from pathlib import Path
+
+import pytest
+
+from monallab import config
+from monallab.core import ink
+from monallab.core.project import Project
+from monallab.schemas import Highlight, Paper, load_sidecar, save_sidecar
+from monallab.storage.index import embed_payload
+
+STROKE = json.loads(
+    (Path(__file__).parent / "fixtures" / "ink" / "circle_stroke.json").read_text()
+)["stroke"]
+
+
+def _s(points, tool="pen", color="#000000", width=0.002):
+    """One stroke, as a client would send it."""
+    return {"tool": tool, "color": color, "width": width, "points": points}
+
+
+def _seg_dist(p, a, b):
+    ax, ay, bx, by = a[0], a[1], b[0], b[1]
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy))
+
+
+def _deviation(original, simplified):
+    """Largest distance from an original point to the simplified polyline."""
+    return max(min(_seg_dist(p, a, b) for a, b in zip(simplified, simplified[1:]))
+               for p in original)
+
+
+# --- simplification and rounding ------------------------------------------------
+
+
+def test_the_recorded_stroke_is_simplified_within_tolerance_and_rounded():
+    [out] = ink.clean_strokes([copy.deepcopy(STROKE)])
+    pts = out["points"]
+    assert len(STROKE["points"]) == 240
+    assert len(pts) < 60, f"240 samples should simplify to a few dozen, got {len(pts)}"
+    # Every original sample stays within the tolerance (plus rounding) of the line.
+    assert _deviation(STROKE["points"], pts) <= ink.EPSILON + 1e-4
+    # The ends stay, pressure stays with its point, and everything is 4 decimals.
+    assert pts[0][:2] == [round(v, 4) for v in STROKE["points"][0][:2]]
+    assert pts[-1][:2] == [round(v, 4) for v in STROKE["points"][-1][:2]]
+    assert all(len(p) == 3 for p in pts)
+    assert all(v == round(v, 4) for p in pts for v in p)
+    # Readable in a diff: the whole mark is a few hundred characters.
+    assert len(json.dumps(out)) < 1500
+
+
+def test_a_straight_line_keeps_only_its_ends():
+    line = [[0.1 + i * 0.001, 0.5] for i in range(300)]
+    assert ink.simplify(line) == [line[0], line[-1]]
+
+
+def test_rounding_drops_points_that_become_the_same():
+    [out] = ink.clean_strokes([_s([[0.10001, 0.2], [0.10002, 0.2]])])
+    assert out["points"] == [[0.1, 0.2]]
+
+
+def test_shapes_keep_their_defining_points():
+    corners = [[0.2, 0.3], [0.5, 0.6]]
+    [out] = ink.clean_strokes([_s(corners, tool="box", color="#2C5FB8", width=0.003)])
+    assert out == _s(corners, tool="box", color="#2c5fb8", width=0.003)
+
+
+def test_a_long_stroke_does_not_hit_the_recursion_limit():
+    zigzag = [[(i % 2) * 0.01 + 0.1, i / 5000] for i in range(5000)]
+    [out] = ink.clean_strokes([_s(zigzag)])
+    assert len(out["points"]) > 2
+
+
+@pytest.mark.parametrize(("stroke", "message"), [
+    (_s([[0.1, 0.1]], tool="spray"), "tool must be one of"),
+    (_s([[0.1, 0.1]], tool="eraser"), "tool must be one of"),  # erasing isn't a mark
+    (_s([[0.1, 0.1]], color="red"), "#rrggbb"),
+    (_s([[0.1, 0.1]], width=0), "width must be within"),
+    (_s([[0.1, 0.1]], width=0.2), "width must be within"),
+    (_s([]), "at least one point"),
+    (_s([[1.2, 0.1]]), "within 0..1"),
+    (_s([[0.1, -0.01]]), "within 0..1"),
+    (_s([[0.1]]), "[x, y] or [x, y, pressure]"),
+    (_s([[0.1, "a"]]), "must be a number"),
+    (_s([[0.1, float("nan")]]), "must be a number"),
+    (_s([[0.1, 0.1, 0.5], [0.2, 0.2]]), "for every point or for none"),
+])
+def test_bad_strokes_are_rejected_with_the_reason(stroke, message):
+    with pytest.raises(ink.InkError, match=re.escape(message)):
+        ink.clean_strokes([stroke])
+
+
+def test_a_mark_has_at_most_5000_points():
+    big = _s([[0.5, 0.5]] * 2600)
+    with pytest.raises(ink.InkError, match="at most 5000 points"):
+        ink.clean_strokes([big, copy.deepcopy(big)])
+    with pytest.raises(ink.InkError, match="at least one stroke"):
+        ink.clean_strokes([])
+
+
+def test_the_bounding_box_covers_every_stroke_and_its_line_width():
+    strokes = ink.clean_strokes([
+        _s([[0.2, 0.3], [0.2, 0.5]], width=0.01),
+        _s([[0.25, 0.4], [0.6, 0.45]], tool="arrow"),
+    ])
+    # Half the widest line (0.01 / 2) on every side.
+    assert ink.bounding_rect(strokes) == {"x": 0.195, "y": 0.295, "w": 0.41, "h": 0.21}
+    edge = ink.clean_strokes([_s([[0.0, 0.0], [1.0, 1.0]], width=0.02)])
+    assert ink.bounding_rect(edge) == {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0}
+
+
+# --- the model -----------------------------------------------------------------
+
+
+def _paper_with(*highlights) -> Paper:
+    return Paper(paper_id="p", title="T", highlights=list(highlights))
+
+
+def test_a_text_highlight_writes_no_ink_fields():
+    d = Highlight(id="h_0001", text="a passage", page=2).to_dict()
+    assert "kind" not in d and "strokes" not in d
+    assert list(d) == ["id", "text", "page", "note", "color", "tags", "rects",
+                       "latex", "latex_source", "created_at"]
+
+
+def test_a_sidecar_written_before_ink_loads_as_text_and_saves_byte_identically(tmp_path):
+    sc = tmp_path / "p.json"
+    save_sidecar(_paper_with(Highlight(id="h_0001", text="a passage", page=2, tags=["method"],
+                                       rects=[{"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.01}])), sc)
+    before = sc.read_bytes()
+    assert b'"kind"' not in before and b'"strokes"' not in before
+
+    paper = load_sidecar(sc)
+    assert paper.highlights[0].kind == "text" and paper.highlights[0].strokes == []
+    save_sidecar(paper, sc)
+    assert sc.read_bytes() == before
+
+
+def test_an_ink_mark_round_trips(tmp_path):
+    strokes = ink.clean_strokes([copy.deepcopy(STROKE)])
+    h = Highlight(id="h_0002", text="", page=4, note="compare with Table 2",
+                  rects=[ink.bounding_rect(strokes)], kind="ink", strokes=strokes)
+    sc = tmp_path / "p.json"
+    save_sidecar(_paper_with(h), sc)
+    d = json.loads(sc.read_text())["highlights"][0]
+    assert d["kind"] == "ink" and d["strokes"] == strokes
+    back = load_sidecar(sc).highlights[0]
+    assert (back.kind, back.strokes, back.rects, back.note) == ("ink", strokes, h.rects, h.note)
+    before = sc.read_bytes()
+    save_sidecar(load_sidecar(sc), sc)
+    assert sc.read_bytes() == before
+
+
+# --- the API -------------------------------------------------------------------
+
+
+def _client(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    proj = Project(tmp_path)
+    proj.init()
+    save_sidecar(_paper_with(Highlight(id="h_0001", text="a passage", page=1)),
+                 proj.open_access / "p.json")
+    return proj, TestClient(create_app(proj))
+
+
+def _mark(**extra):
+    return {"kind": "ink", "page": 3, "note": "", "color": "red",
+            "strokes": [copy.deepcopy(STROKE)], **extra}
+
+
+def test_an_ink_mark_saves_through_the_highlight_endpoint(tmp_path):
+    proj, client = _client(tmp_path)
+    r = client.post("/api/papers/p/highlights", json=_mark(tags=["Figure"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] == "h_0002" and body["n_highlights"] == 2
+    saved = load_sidecar(proj.open_access / "p.json").highlights[1]
+    assert saved.kind == "ink" and saved.text == "" and saved.page == 3
+    assert saved.tags == ["figure"]
+    assert saved.strokes == body["strokes"] == ink.clean_strokes([copy.deepcopy(STROKE)])
+    assert saved.rects == body["rects"] == [ink.bounding_rect(saved.strokes)]
+    assert len(saved.strokes[0]["points"]) < len(STROKE["points"])
+
+
+@pytest.mark.parametrize(("payload", "message"), [
+    (_mark(strokes=[]), "at least one stroke"),
+    (_mark(page=None), "needs its page"),
+    (_mark(text="some text"), "has no text"),
+    (_mark(kind="sticker"), 'kind must be "text" or "ink"'),
+    (_mark(strokes=[{**STROKE, "tool": "laser"}]), "tool must be one of"),
+    (_mark(strokes=[{**STROKE, "points": [[0.5, 1.5]]}]), "within 0..1"),
+    (_mark(strokes=[{**STROKE, "points": [[0.5, 0.5]] * 5001}]), "at most 5000 points"),
+    ({"text": "a passage", "page": 1, "strokes": [STROKE]}, "strokes belong to an ink mark"),
+])
+def test_bad_ink_input_gets_a_400_with_the_reason(tmp_path, payload, message):
+    proj, client = _client(tmp_path)
+    r = client.post("/api/papers/p/highlights", json=payload)
+    assert r.status_code == 400
+    assert message in r.json()["detail"]
+    assert len(load_sidecar(proj.open_access / "p.json").highlights) == 1
+
+
+def test_a_text_highlight_still_needs_text_or_a_note(tmp_path):
+    _proj, client = _client(tmp_path)
+    assert client.post("/api/papers/p/highlights", json={"text": " ", "page": 1}).status_code == 400
+    r = client.post("/api/papers/p/highlights", json={"text": "another passage", "page": 1})
+    assert r.status_code == 200
+
+
+def test_patch_redraws_an_ink_mark_and_edits_its_note(tmp_path):
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark())
+    box = _s([[0.2, 0.3], [0.5, 0.6]], tool="box", color="#2c5fb8", width=0.003)
+    r = client.patch("/api/papers/p/highlights/h_0002",
+                     json={"strokes": [box], "note": "the main result"})
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "ink"
+    assert r.json()["rects"] == [{"x": 0.1985, "y": 0.2985, "w": 0.303, "h": 0.303}]
+    saved = load_sidecar(proj.open_access / "p.json").highlights[1]
+    assert saved.strokes == [box] and saved.note == "the main result"
+    assert saved.rects == r.json()["rects"]
+
+
+def test_patch_refuses_strokes_on_text_and_a_change_of_kind(tmp_path):
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark())
+    r = client.patch("/api/papers/p/highlights/h_0001", json={"strokes": [STROKE]})
+    assert r.status_code == 400 and "only an ink mark" in r.json()["detail"]
+    r = client.patch("/api/papers/p/highlights/h_0002", json={"kind": "text"})
+    assert r.status_code == 400 and "can't change" in r.json()["detail"]
+    r = client.patch("/api/papers/p/highlights/h_0002",
+                     json={"strokes": [{**STROKE, "color": "blue"}]})
+    assert r.status_code == 400 and "#rrggbb" in r.json()["detail"]
+    # The same kind is fine, and nothing was changed by the refusals.
+    assert client.patch("/api/papers/p/highlights/h_0002", json={"kind": "ink"}).status_code == 200
+    assert load_sidecar(proj.open_access / "p.json").highlights[0].strokes == []
+
+
+def test_listings_say_which_highlights_are_ink(tmp_path):
+    _proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark(note="see the figure"))
+    kinds = {h["id"]: h["kind"] for h in client.get("/api/highlights").json()}
+    assert kinds == {"h_0001": "text", "h_0002": "ink"}
+    recent = client.get("/api/recent").json()["highlights"]
+    assert {h["id"]: h["kind"] for h in recent} == {"h_0001": "text", "h_0002": "ink"}
+    paper = client.get("/api/papers/p").json()
+    assert paper["highlights"][1]["kind"] == "ink" and paper["highlights"][1]["strokes"]
+    assert "kind" not in paper["highlights"][0]
+
+
+# --- search --------------------------------------------------------------------
+
+
+def test_search_skips_an_ink_mark_without_a_note_and_indexes_one_with(tmp_path, monkeypatch):
+    import monallab.storage.index as index_mod
+
+    strokes = ink.clean_strokes([copy.deepcopy(STROKE)])
+    bare = Highlight(id="h_0002", text="", page=4, kind="ink", strokes=strokes)
+    noted = Highlight(id="h_0003", text="", page=5, note="circled the ablation", kind="ink",
+                      strokes=strokes)
+    assert embed_payload(bare) == ""
+    assert embed_payload(noted) == "circled the ablation"
+
+    proj = Project(tmp_path)
+    proj.init()
+    save_sidecar(_paper_with(Highlight(id="h_0001", text="a passage", page=1), bare, noted),
+                 proj.open_access / "p.json")
+    seen: list[str] = []
+
+    def fake_embed(texts):
+        seen.extend(texts)
+        return [[0.0] * config.EMBED_DIM for _ in texts]
+
+    monkeypatch.setattr(index_mod, "embed", fake_embed)
+    db = index_mod.connect(proj.index_db)
+    assert index_mod.rebuild(db, proj) == 2
+    assert seen == ["a passage", "circled the ablation"]
+    hits = index_mod.search_keyword(db, "ablation")
+    assert [h[0] for h in hits] == ["p"]
