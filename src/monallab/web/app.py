@@ -54,7 +54,7 @@ class Rect(BaseModel):
 
 
 class HighlightIn(BaseModel):
-    text: str
+    text: str = ""  # required in practice for a text highlight; an ink mark has none
     page: int | None = None
     note: str = ""
     color: str = "yellow"
@@ -64,6 +64,10 @@ class HighlightIn(BaseModel):
     latex: str = ""
     # Where it came from: "arxiv", "ocr" or "manual" (see Highlight).
     latex_source: str = ""
+    # Freehand marks (#120): "ink" with `strokes`; validated by core/ink.py, so
+    # they arrive as plain JSON and a bad mark gets a precise 400.
+    kind: str = "text"
+    strokes: list[Any] = []
 
 
 class HighlightPatch(BaseModel):
@@ -73,6 +77,23 @@ class HighlightPatch(BaseModel):
     tags: list[str] | None = None
     latex: str | None = None
     latex_source: str | None = None
+    # Redraw an ink mark (#120). `kind` may be sent, but can't change.
+    kind: str | None = None
+    strokes: list[Any] | None = None
+
+
+HIGHLIGHT_KINDS = {"text", "ink"}
+
+
+def _ink(raw: list[Any]) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """Validated strokes and their bounding box, or a 400 saying what's wrong."""
+    from ..core import ink
+
+    try:
+        strokes = ink.clean_strokes(raw)
+    except ink.InkError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return strokes, ink.bounding_rect(strokes)
 
 
 LATEX_SOURCES = {"", "arxiv", "ocr", "manual"}
@@ -309,6 +330,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "title": paper.title,
                     "id": h.id,
                     "text": h.text or h.note,
+                    "kind": h.kind,
                     "page": h.page,
                     "color": h.color,
                     "created_at": h.created_at,
@@ -346,6 +368,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "tags": h.tags,
                     "page": h.page,
                     "color": h.color,
+                    "kind": h.kind,
                     "created_at": h.created_at,
                 })
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -710,6 +733,33 @@ def create_app(project: Project | None = None) -> FastAPI:
     @app.post("/api/papers/{paper_id}/highlights")
     def add_highlight(paper_id: str, body: HighlightIn) -> dict[str, Any]:
         sc, _tier, paper = _resolve(proj, paper_id)
+        if body.kind not in HIGHLIGHT_KINDS:
+            raise HTTPException(status_code=400, detail="kind must be \"text\" or \"ink\"")
+        if body.kind == "ink":
+            # A mark is its strokes: no text, and a note is optional.
+            if body.page is None or body.page < 1:
+                raise HTTPException(status_code=400, detail="an ink mark needs its page")
+            if body.text.strip():
+                raise HTTPException(status_code=400, detail="an ink mark has no text; use note")
+            strokes, box = _ink(body.strokes)
+            h = Highlight(
+                id=paper.next_highlight_id(),
+                text="",
+                page=body.page,
+                note=body.note,
+                color=body.color,
+                tags=normalize_tags(body.tags),
+                rects=[box],
+                kind="ink",
+                strokes=strokes,
+            )
+            paper.highlights.append(h)
+            save_sidecar(paper, sc)
+            return {"id": h.id, "n_highlights": len(paper.highlights),
+                    "rects": h.rects, "strokes": h.strokes}
+        if body.strokes:
+            raise HTTPException(status_code=400,
+                                detail="strokes belong to an ink mark (kind \"ink\")")
         if not body.text.strip() and not body.note.strip():
             raise HTTPException(status_code=400, detail="text or note required")
         def clamp(v: float) -> float:
@@ -746,6 +796,14 @@ def create_app(project: Project | None = None) -> FastAPI:
         h = next((x for x in paper.highlights if x.id == highlight_id), None)
         if h is None:
             raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
+        if body.kind is not None and body.kind != h.kind:
+            raise HTTPException(status_code=400,
+                                detail=f"a highlight's kind can't change (it is {h.kind})")
+        if body.strokes is not None:
+            if h.kind != "ink":
+                raise HTTPException(status_code=400, detail="only an ink mark has strokes")
+            h.strokes, box = _ink(body.strokes)
+            h.rects = [box]
         if body.note is not None:
             h.note = body.note
         if body.tags is not None:
@@ -760,8 +818,11 @@ def create_app(project: Project | None = None) -> FastAPI:
         if not h.latex:
             h.latex_source = ""
         save_sidecar(paper, sc)
-        return {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex,
-                "latex_source": h.latex_source}
+        out = {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex,
+               "latex_source": h.latex_source}
+        if h.kind == "ink":
+            out.update(kind="ink", strokes=h.strokes, rects=h.rects)
+        return out
 
     @app.get("/api/latex/status")
     def latex_status() -> dict[str, Any]:
