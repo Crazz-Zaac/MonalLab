@@ -50,6 +50,8 @@ test("the paper list and the reader's Info tab both carry the actions", async ()
   const { h } = await app();
   h.lex("lib").papers = [{ ...PAPER, n_highlights: 3 }];
   h.lex("renderPapers")();
+  assert.equal(h.$$("#papers-rows .remove-act").length, 0, "behind the ⋯ button");
+  h.$("#papers-rows .row-menu-btn").click();
   assert.equal(h.$$("#papers-rows .remove-act").length, 2);
 
   const state = h.lex("state");

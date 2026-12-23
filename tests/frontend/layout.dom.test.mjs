@@ -105,29 +105,50 @@ test("typing an l or a p in a field toggles nothing", async () => {
 
 // --- persistence -------------------------------------------------------------
 
-test("the saved layout is applied before the first paint, by index.html's inline script", () => {
+/** Runs index.html's inline script and returns what it set on <html>. */
+function firstPaint(saved, hash = "") {
   const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const attrs = new Map();
-  const store = new Map([["monal-nav", "rail"], ["monal-panel", "closed"]]);
+  const attrs = {};
   vm.runInNewContext(script, {
-    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null) },
-    document: { documentElement: { setAttribute: (k, v) => attrs.set(k, v) } },
+    localStorage: { getItem: (k) => (k in saved ? saved[k] : null) },
+    location: { hash },
+    document: { documentElement: { setAttribute: (k, v) => { attrs[k] = v; } } },
   });
+  return attrs;
+}
 
-  assert.equal(attrs.get("data-nav"), "rail");
-  assert.equal(attrs.get("data-panel"), "closed");
-
+test("the saved layout is applied before the first paint, by index.html's inline script", () => {
+  assert.deepEqual(firstPaint({ "monal-nav": "rail", "monal-panel": "closed" }),
+    { "data-nav": "rail", "data-panel": "closed" });
   // "open" (or nothing saved) leaves the default layout alone.
-  store.set("monal-nav", "open");
-  store.delete("monal-panel");
-  attrs.clear();
-  vm.runInNewContext(script, {
-    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null) },
-    document: { documentElement: { setAttribute: (k, v) => attrs.set(k, v) } },
-  });
-  assert.equal(attrs.has("data-nav"), false);
-  assert.equal(attrs.has("data-panel"), false);
+  assert.deepEqual(firstPaint({ "monal-nav": "open" }), {});
+});
+
+test("the first paint of an open paper has the menu as icons, unless expanded there", () => {
+  for (const hash of ["#/paper/kipf2017?page=2", "#/reader"]) {
+    assert.deepEqual(firstPaint({ "monal-nav": "open" }, hash), { "data-nav": "rail" });
+    assert.deepEqual(firstPaint({ "monal-nav-reader": "open" }, hash), {});
+  }
+  assert.deepEqual(firstPaint({}, "#/papers"), {});
+});
+
+test("the menu collapses for reading and comes back, remembering each choice", async () => {
+  const h = await app();
+  const show = h.lex("showView");
+
+  show("papers");
+  assert.equal(root(h).getAttribute("data-nav"), null);
+  show("reader");
+  assert.equal(root(h).getAttribute("data-nav"), "rail");
+  assert.equal(h.$("#nav-toggle").getAttribute("aria-expanded"), "false");
+
+  key(h, "l"); // expanded while reading: kept for the reader only
+  show("papers");
+  key(h, "l");
+  assert.equal(root(h).getAttribute("data-nav"), "rail");
+  show("reader");
+  assert.equal(root(h).getAttribute("data-nav"), null);
 });
 
 test("on load, the toggles reflect a layout restored from storage", async () => {

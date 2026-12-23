@@ -108,6 +108,7 @@ async function refreshLibrary() {
   const total = lib.papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
   $("#nav-papers").textContent = lib.papers.length || "";
   $("#nav-highlights").textContent = total || "";
+  syncContinueLink(); // its paper may be new, renamed or gone
   if (currentView && currentView !== "reader") renderCurrentView();
 }
 
@@ -161,12 +162,28 @@ function rememberReading(paperId, page, pages) {
 function lastReadPaper() {
   const m = readingMemory();
   let best = null;
-  for (const [id, r] of Object.entries(m)) if (!best || r.t > m[best].t) best = id;
+  for (const [id, r] of Object.entries(m)) {
+    if (!lib.byId.has(id)) continue; // deleted since
+    if (!best || r.t > m[best].t) best = id;
+  }
   return best;
 }
 
+// The menu's way back to the paper you were reading. Hidden while you are in
+// it (Papers is marked instead) and when there is nothing to go back to.
+function syncContinueLink() {
+  const a = $("#nav-reader");
+  const id = lib.byId.has(state.paperId) ? state.paperId : lastReadPaper();
+  a.hidden = !id || currentView === "reader";
+  if (!id) return;
+  const title = lib.byId.get(id).title || id;
+  a.href = "#/paper/" + encodeURIComponent(id);
+  a.title = "Continue reading: " + title;
+  $("#nav-reader-title").textContent = title;
+}
+
 // ---- Router -----------------------------------------------------------------
-// #/home · #/papers · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
+// #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
 const VIEWS = ["home", "papers", "highlights", "suggested", "map", "matrix", "reader"];
 let currentView = null;
@@ -196,8 +213,12 @@ function showView(view) {
   if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
   document.querySelectorAll(".navlink[data-view]").forEach((a) => {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    // An open paper is inside Papers: "true" marks the section, not the page.
+    else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   });
+  syncContinueLink();
+  applyNavLayout();
   if (view !== "reader") {
     $("#floating").hidden = true;
     hideCiteCard();
@@ -226,7 +247,7 @@ async function route() {
     hlsView.tag = r.params.get("tag") || null;
     $("#hls-q").value = hlsView.q;
   } else if (r.view === "papers") {
-    papersView.show = r.params.get("show") || "all";
+    readPapersRoute(r.params);
   } else if (r.view === "matrix") {
     // Tag-bound cells are derived from highlights, so a matrix cached from an
     // earlier visit can be stale after tagging. Always re-fetch on entry.
@@ -662,7 +683,9 @@ async function renderHome() {
 
 // ---- Papers ---------------------------------------------------------------------
 
-const papersView = { q: "", show: "all", sort: "opened" };
+// `show` is a reading status, `has` a second, independent filter; `flip`
+// reverses the sort's natural direction.
+const papersView = { q: "", show: "all", has: "any", sort: "opened", flip: false };
 // Reading status (#62). "" is unset; the order is the triage order, which is
 // also the sort order below.
 const STATUSES = ["to-read", "skimmed", "read", "cited"];
@@ -671,12 +694,38 @@ const STATUS_LABEL = { "": "—", "to-read": "To read", skimmed: "Skimmed", read
 const PAPER_FILTERS = [
   ["all", "All", () => true],
   ["to-read", "To read", (p) => p.status === "to-read"],
+  ["skimmed", "Skimmed", (p) => p.status === "skimmed"],
   ["read", "Read", (p) => p.status === "read" || p.status === "cited"],
   ["unset", "No status", (p) => !p.status],
+];
+
+const PAPER_HAS = [
+  ["any", "Any", () => true],
   ["hl", "With highlights", (p) => p.n_highlights > 0],
   ["nohl", "No highlights", (p) => !p.n_highlights],
   ["nopdf", "Missing PDF", (p) => !p.has_pdf],
 ];
+
+// The direction each sort runs in before it is flipped, for aria-sort.
+const PAPER_SORT_DIR = { opened: "descending", title: "ascending", year: "descending",
+  highlights: "descending", status: "ascending" };
+
+const pickOption = (options, id) => options.find((o) => o[0] === id) || options[0];
+
+function readPapersRoute(params) {
+  const show = params.get("show");
+  // Home's tiles and older bookmarks put either kind of filter in ?show=.
+  papersView.show = pickOption(PAPER_FILTERS, show)[0];
+  papersView.has = pickOption(PAPER_HAS, params.get("has") || show)[0];
+}
+
+function syncPapersHash() {
+  const qs = new URLSearchParams();
+  if (papersView.show !== "all") qs.set("show", papersView.show);
+  if (papersView.has !== "any") qs.set("has", papersView.has);
+  const q = qs.toString();
+  history.replaceState(null, "", "#/papers" + (q ? "?" + q : ""));
+}
 
 // Persist a paper's status and keep the cached library row in step, so the
 // list, the counts and the reader all agree without a refetch.
@@ -725,22 +774,39 @@ function statusSelect(paper, onChange) {
 function renderPapers() {
   const mem = readingMemory();
   const q = papersView.q.toLowerCase();
+  const [, , keepStatus] = pickOption(PAPER_FILTERS, papersView.show);
+  const [, , keepHas] = pickOption(PAPER_HAS, papersView.has);
+  closeRowMenu();
   const chips = $("#papers-chips");
   chips.innerHTML = "";
   for (const [id, label, fn] of PAPER_FILTERS) {
     const b = el("button", "chip");
     b.type = "button";
     b.setAttribute("aria-pressed", String(papersView.show === id));
-    b.append(label + " ", el("span", "chip-n", String(lib.papers.filter(fn).length)));
+    b.append(label + " ", el("span", "chip-n", String(lib.papers.filter((p) => fn(p) && keepHas(p)).length)));
     b.addEventListener("click", () => {
       papersView.show = id;
-      history.replaceState(null, "", id === "all" ? "#/papers" : "#/papers?show=" + id);
+      syncPapersHash();
       renderPapers();
     });
     chips.append(b);
   }
-  const keep = (PAPER_FILTERS.find((f) => f[0] === papersView.show) || PAPER_FILTERS[0])[2];
-  let rows = lib.papers.filter(keep).filter((p) => !q || [p.title, (p.authors || []).join(" "), p.venue, String(p.year || "")]
+  const has = $("#papers-has");
+  has.innerHTML = "";
+  for (const [id, label, fn] of PAPER_HAS) {
+    const n = lib.papers.filter((p) => fn(p) && keepStatus(p)).length;
+    const opt = el("option", null, id === "any" ? label : `${label} (${n})`);
+    opt.value = id;
+    if (papersView.has === id) opt.selected = true;
+    has.append(opt);
+  }
+  $("#papers-sort").value = papersView.sort;
+  document.querySelectorAll(".ptable th[data-sort]").forEach((th) => {
+    if (th.dataset.sort !== papersView.sort) { th.removeAttribute("aria-sort"); return; }
+    const down = (PAPER_SORT_DIR[papersView.sort] === "descending") !== papersView.flip;
+    th.setAttribute("aria-sort", down ? "descending" : "ascending");
+  });
+  let rows = lib.papers.filter((p) => keepStatus(p) && keepHas(p)).filter((p) => !q || [p.title, (p.authors || []).join(" "), p.venue, String(p.year || "")]
     .join(" ").toLowerCase().includes(q));
   const opened = (p) => (mem[p.paper_id] && mem[p.paper_id].t) || 0;
   const cmp = {
@@ -755,6 +821,7 @@ function renderPapers() {
     },
   }[papersView.sort];
   rows = rows.slice().sort(cmp);
+  if (papersView.flip) rows.reverse();
   $("#papers-count").textContent = `${rows.length} of ${lib.papers.length}`;
 
   const body = $("#papers-rows");
@@ -762,7 +829,7 @@ function renderPapers() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
-    td.colSpan = 8;
+    td.colSpan = 5;
     tr.append(td);
     body.append(tr);
     return;
@@ -776,6 +843,9 @@ function renderPapers() {
     const sub = el("div", "pauthors", (p.authors || []).length > 4
       ? p.authors.slice(0, 3).join(", ") + ", … " + p.authors[p.authors.length - 1]
       : (p.authors || []).join(", ") || "Unknown authors");
+    const where = [p.year, p.venue].filter(Boolean).join(" · ");
+    if (where) sub.append(" · " + where);
+    if (!p.has_pdf) sub.append(" ", el("span", "pill warn", "No PDF"));
     if (p.tier === "private") sub.append(" ", el("span", "pill private", "private"));
     const badge = arxivBadge(p.paper_id);
     if (badge) sub.append(" ", badge);
@@ -789,9 +859,7 @@ function renderPapers() {
     } else hl.append(el("span", "muted", "0"));
     const st = el("td", "status-cell");
     st.append(statusSelect(p, () => renderPapers()));
-    tr.append(t, st, el("td", "num", p.year ? String(p.year) : "—"), el("td", null, p.venue || "—"), hl,
-      el("td", p.has_pdf ? "ok" : "warn", p.has_pdf ? "On disk" : "Missing"),
-      el("td", "muted nowrap", timeAgo(opened(p))), removeCell(p));
+    tr.append(t, st, hl, el("td", "muted nowrap", timeAgo(opened(p))), rowMenuCell(p));
     body.append(tr);
   }
 }
@@ -1141,9 +1209,49 @@ function removeButtons(p) {
   return wrap;
 }
 
-function removeCell(p) {
-  const td = el("td", "remove-cell");
-  td.append(removeButtons(p));
+// In the paper list the same actions sit behind a "⋯" button, so that deleting
+// isn't the loudest thing in every row. One menu is open at a time.
+let rowMenu = null; // { button, box }
+
+function closeRowMenu(refocus) {
+  if (!rowMenu) return;
+  const { button, box } = rowMenu;
+  rowMenu = null;
+  box.remove();
+  button.setAttribute("aria-expanded", "false");
+  if (refocus) button.focus();
+}
+
+function openRowMenu(button, p) {
+  closeRowMenu();
+  const box = el("div", "row-menu");
+  box.append(removeButtons(p));
+  // Closed first: the confirmation blocks, and the row may be gone after it.
+  box.addEventListener("click", () => closeRowMenu(), true);
+  button.parentNode.append(box);
+  button.setAttribute("aria-expanded", "true");
+  rowMenu = { button, box };
+  // Fixed, because the table's wrapper scrolls and would clip it; above the
+  // button when there is no room below.
+  const r = button.getBoundingClientRect();
+  const h = box.offsetHeight || 0;
+  const below = r.bottom + 4 + h <= window.innerHeight;
+  box.style.top = `${below ? r.bottom + 4 : r.top - 4 - h}px`;
+  box.style.left = `${Math.max(8, r.right - (box.offsetWidth || 0))}px`;
+  box.querySelector("button").focus();
+}
+
+function rowMenuCell(p) {
+  const td = el("td", "row-menu-cell");
+  const b = el("button", "row-menu-btn", "⋯");
+  b.type = "button";
+  b.setAttribute("aria-label", `Actions for ${p.title || p.paper_id}`);
+  b.setAttribute("aria-expanded", "false");
+  b.title = "More actions";
+  b.addEventListener("click", () => {
+    if (rowMenu && rowMenu.button === b) closeRowMenu(); else openRowMenu(b, p);
+  });
+  td.append(b);
   return td;
 }
 
@@ -1240,7 +1348,6 @@ function selectTab(which) {
 async function openPaper(paperId, jumpPage) {
   state.paperId = paperId;
   state.paper = null;
-  $("#nav-reader").href = "#/paper/" + encodeURIComponent(paperId);
   let paper;
   try {
     paper = await api(`/api/papers/${encodeURIComponent(paperId)}`);
@@ -4119,7 +4226,7 @@ function sectionForPage(sections, page) {
 
 async function loadOutline(paperId) {
   state.outline = null;
-  $("#outline-count").textContent = "";
+  renderOutline(); // drop the previous paper's sections, and its breadcrumb
   try {
     const data = await api(`/api/papers/${encodeURIComponent(paperId)}/outline`);
     if (state.paperId !== paperId) return; // moved on while it was extracting
@@ -4146,6 +4253,7 @@ function renderOutline() {
     if (data && data.error) msg = data.error;
     else if (data) msg = "No sections found. This PDF has no bookmarks and no headings we could detect.";
     box.append(el("p", "muted", msg));
+    markCurrentSection(); // clears the breadcrumb's section
     return;
   }
   if (data.source === "headings") {
@@ -4481,7 +4589,10 @@ function setTheme(theme) {
 // The state lives on <html> (data-nav="rail", data-panel="closed") so the CSS
 // can lay out from it, and in localStorage so it survives a reload; the inline
 // script in index.html applies it before the first paint.
+// The menu has a setting of its own in the reader, where it starts as icons to
+// give the page the width.
 const NAV_KEY = "monal-nav";
+const NAV_READER_KEY = "monal-nav-reader";
 const PANEL_KEY = "monal-panel";
 
 const navCollapsed = () => document.documentElement.getAttribute("data-nav") === "rail";
@@ -4512,7 +4623,17 @@ function setLayout(attr, key, collapsed, value) {
 }
 
 function toggleNav() {
-  setLayout("data-nav", NAV_KEY, !navCollapsed(), "rail");
+  setLayout("data-nav", currentView === "reader" ? NAV_READER_KEY : NAV_KEY, !navCollapsed(), "rail");
+}
+
+// Apply the menu setting of the view being shown, without saving anything.
+function applyNavLayout() {
+  const reading = currentView === "reader";
+  let saved = null;
+  try { saved = localStorage.getItem(reading ? NAV_READER_KEY : NAV_KEY); } catch (e) { /* storage blocked */ }
+  if (reading ? saved !== "open" : saved === "rail") document.documentElement.setAttribute("data-nav", "rail");
+  else document.documentElement.removeAttribute("data-nav");
+  syncLayoutControls();
 }
 
 function togglePanel() {
@@ -4587,7 +4708,32 @@ $("#gsearch").addEventListener("submit", (e) => {
 
 // Papers page controls.
 $("#papers-q").addEventListener("input", (e) => { papersView.q = e.target.value; renderPapers(); });
-$("#papers-sort").addEventListener("change", (e) => { papersView.sort = e.target.value; renderPapers(); });
+$("#papers-sort").addEventListener("change", (e) => {
+  papersView.sort = e.target.value;
+  papersView.flip = false;
+  renderPapers();
+});
+$("#papers-has").addEventListener("change", (e) => {
+  papersView.has = e.target.value;
+  syncPapersHash();
+  renderPapers();
+});
+document.querySelectorAll(".ptable th[data-sort]").forEach((th) => {
+  th.querySelector("button").addEventListener("click", () => {
+    // The same column again reverses it.
+    papersView.flip = papersView.sort === th.dataset.sort && !papersView.flip;
+    papersView.sort = th.dataset.sort;
+    renderPapers();
+  });
+});
+// The "⋯" menu closes on a click or focus elsewhere, and when its row moves.
+for (const type of ["click", "focusin"]) {
+  document.addEventListener(type, (e) => {
+    if (rowMenu && !(e.target.closest && e.target.closest(".row-menu, .row-menu-btn"))) closeRowMenu();
+  });
+}
+document.addEventListener("scroll", () => closeRowMenu(), true);
+window.addEventListener("resize", () => closeRowMenu());
 
 // Highlights page controls.
 let hlsTimer = null;
@@ -4722,6 +4868,7 @@ $("#zoom-fitpage").addEventListener("click", fitToPage);
 // Keyboard: arrows page, +/- zoom (ignore while typing in a field).
 document.addEventListener("keydown", (e) => {
   const t = e.target;
+  if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   // Escape closes the citation card wherever focus is.
   if (e.key === "Escape" && !$("#cite-card").hidden) {
     hideCiteCard();

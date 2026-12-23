@@ -93,9 +93,14 @@ button:hover { border-color: var(--accent-dim); }
 }
 .navlink svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .navlink:hover { background: var(--panel-2); opacity: 1; }
-.navlink[aria-current="page"] { background: var(--accent-dim); opacity: 1; font-weight: 600; }
+.navlink[aria-current] { background: var(--accent-dim); opacity: 1; font-weight: 600; }
 .navcount { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.navlink[aria-current="page"] .navcount { color: var(--text); }
+.navlink[aria-current] .navcount { color: var(--text); }
+.navlink[hidden] { display: none; }
+/* "Continue: …", a shortcut under Papers rather than a view of its own. */
+.nav-sub { padding: 5px 10px 5px 24px; font-size: 12px; color: var(--muted); }
+.nav-sub svg { width: 14px; height: 14px; flex-basis: 14px; }
+.nav-sub-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar {
@@ -192,7 +197,7 @@ h1 { font-size: 22px; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
 
 /* Papers table */
 .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
-.ptable { width: 100%; border-collapse: collapse; min-width: 760px; }
+.ptable { width: 100%; border-collapse: collapse; min-width: 560px; }
 .ptable th {
   text-align: left; font-size: 12px; font-weight: 600; color: var(--muted);
   padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap;
@@ -205,9 +210,12 @@ h1 { font-size: 22px; line-height: 1.2; margin: 0; letter-spacing: -.01em; }
 .ptable tr.nopdf .ptitle { color: var(--muted); font-weight: 500; }
 .ptable .pauthors { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .ptable .num { font-variant-numeric: tabular-nums; }
-.ptable .ok { color: var(--text); }
-.ptable .warn { color: #d9774b; }
+.th-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.th-sort:hover, .ptable th[aria-sort] { color: var(--text); }
+.ptable th[aria-sort] .th-sort::after { content: " ↓"; }
+.ptable th[aria-sort="ascending"] .th-sort::after { content: " ↑"; }
 .pill { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.pill.warn { color: #d9774b; border-color: currentColor; }
 .pill.private { color: #f0a0a0; border-color: #553; }
 
 /* Highlights page */
@@ -759,6 +767,7 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 :root[data-nav="rail"] .navsec { display: none; }
 :root[data-nav="rail"] .brand { justify-content: center; padding: 4px 0 14px; }
 :root[data-nav="rail"] .navlink { justify-content: center; padding: 8px 0; }
+:root[data-nav="rail"] .nav-sub svg { width: 18px; height: 18px; flex-basis: 18px; }
 :root[data-nav="rail"] .nav-toggle { justify-content: center; padding: 8px 0; }
 /* Labels leave the screen but stay the links' accessible names. */
 :root[data-nav="rail"] .brand span,
@@ -798,7 +807,16 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .remove-acts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .remove-act { font-size: 11px; padding: 2px 8px; }
 .remove-act.danger { color: #f0a0a0; border-color: #553; }
-.remove-cell { text-align: right; white-space: nowrap; }
+.row-menu-cell { text-align: right; width: 1%; }
+.row-menu-btn { padding: 0 8px; font-size: 16px; line-height: 22px; background: none; border-color: transparent; color: var(--muted); }
+.row-menu-btn:hover, .row-menu-btn[aria-expanded="true"] { border-color: var(--line); color: var(--text); }
+.row-menu {
+  position: fixed; z-index: 20; padding: 4px; border-radius: 8px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+}
+.row-menu .remove-acts { display: flex; flex-direction: column; gap: 2px; }
+.row-menu .remove-act { border-color: transparent; background: none; text-align: left; font-size: 13px; padding: 6px 12px; }
+.row-menu .remove-act:hover { background: var(--panel-2); }
 .status-undo { font-size: 12px; padding: 1px 8px; margin-left: 4px; }
 
 /* --- Topic map (#104) --- */
