@@ -320,7 +320,7 @@ function parseCompound(text) {
 }
 
 function matchesCompound(node, c) {
-  if (c.tag && node.tagName !== c.tag) return false;
+  if (c.tag && node.tagName.toUpperCase() !== c.tag) return false;
   if (c.id && node.id !== c.id) return false;
   for (const cls of c.classes) if (!node.classList.contains(cls)) return false;
   for (const [name, value] of c.attrs) {
@@ -432,6 +432,12 @@ export function createDocument(html) {
     activeElement: null,
     title: "",
     createElement(tag) { return new Element(tag, doc); },
+    // SVG (the reader's ink layer, #121): an element like any other here.
+    createElementNS(_ns, tag) {
+      const node = new Element(tag, doc);
+      node.tagName = String(tag); // SVG keeps its case: "path", "g", "svg"
+      return node;
+    },
     createTextNode(text) { return new TextNode(text); },
     addEventListener(type, fn) {
       if (!doc.listeners.has(type)) doc.listeners.set(type, []);
