@@ -14,10 +14,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import __version__, config
 
 API = "https://api.openalex.org/works"
-USER_AGENT = "MonalLab/0.0.1 (local research tool)"
+USER_AGENT = f"MonalLab/{__version__} (local research tool)"
 
 _STOPWORDS = {
     "the", "a", "an", "of", "on", "in", "for", "and", "to", "with",

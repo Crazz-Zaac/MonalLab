@@ -5,4 +5,4 @@ annotations + semantic search over your *own* highlights beats keyword-only
 reference managers. Pure Python; everything stays on the machine.
 """
 
-__version__ = "0.0.1"
+__version__ = "0.1.0"

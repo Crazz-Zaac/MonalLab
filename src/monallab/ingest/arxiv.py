@@ -28,11 +28,12 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .. import __version__
 from ..core.text import dehyphenate
 
 API = "https://export.arxiv.org/api/query"  # http 301s; arXiv requires TLS
 PDF = "https://arxiv.org/pdf"
-USER_AGENT = "MonalLab/0.0.1 (local research tool)"
+USER_AGENT = f"MonalLab/{__version__} (local research tool)"
 
 # 2003.00982 / 2003.00982v5 (new style) and math/0211159 (old style).
 #

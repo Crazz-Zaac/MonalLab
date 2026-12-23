@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.gzip import GZipMiddleware
 
-from .. import config
+from .. import __version__, config
 from ..core.project import Project
 from ..core.text import dehyphenate
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
@@ -311,7 +311,7 @@ def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
-    app = FastAPI(title="MonalLab", version="0.0.1")
+    app = FastAPI(title="MonalLab", version=__version__)
 
     # Compress text responses (the 1.1 MB PDF.js worker and 320 KB main build
     # shrink several-fold); already-compressed PDFs/images gain little but stay
