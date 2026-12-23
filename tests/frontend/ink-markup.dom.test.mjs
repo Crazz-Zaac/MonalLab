@@ -12,95 +12,9 @@
  */
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { load, withRenderedPages } from "./harness.mjs";
-
-const plain = (v) => JSON.parse(JSON.stringify(v));
-
-const TEXT_HL = {
-  id: "h_text", kind: undefined, text: "a sentence", note: "", tags: [], page: 1, color: "yellow",
-  rects: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.02 }],
-};
-const CIRCLE = {
-  id: "h_ink1", kind: "ink", text: "", note: "", tags: [], page: 2, color: "pink",
-  rects: [{ x: 0.4, y: 0.4, w: 0.2, h: 0.2 }],
-  strokes: [{ tool: "pen", color: "#c0392b", width: 0.0025,
-    points: [[0.5, 0.4], [0.6, 0.5], [0.5, 0.6], [0.4, 0.5], [0.5, 0.4]] }],
-};
-
-function serve(h, paper) {
-  const asked = [];
-  let n = 0;
-  h.ctx.fetch = (url, opts = {}) => {
-    const method = opts.method || "GET";
-    const body = opts.body ? JSON.parse(opts.body) : null;
-    asked.push({ url, method, body });
-    let out = [];
-    if (method === "POST" && url.endsWith("/highlights")) {
-      const id = `h_new${++n}`;
-      const strokes = body.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [x, y]) }));
-      paper.highlights.push({ ...body, id, text: "", rects: [{ x: 0, y: 0, w: 0.1, h: 0.1 }], strokes });
-      out = { id, n_highlights: paper.highlights.length, rects: [{ x: 0, y: 0, w: 0.1, h: 0.1 }], strokes };
-    } else if (method === "DELETE") {
-      const id = decodeURIComponent(url.split("/").pop());
-      paper.highlights = paper.highlights.filter((x) => x.id !== id);
-      out = { ok: true };
-    } else if (url === `/api/papers/${paper.paper_id}`) {
-      out = JSON.parse(JSON.stringify(paper));
-    }
-    return Promise.resolve({ ok: true, status: 200, statusText: "OK", json: () => Promise.resolve(out) });
-  };
-  return asked;
-}
-
-async function reader(highlights = [TEXT_HL, CIRCLE]) {
-  const h = load();
-  await h.settle(5);
-  h.ctx.cancelAnimationFrame = (id) => clearTimeout(id);
-  const confirms = [];
-  h.ctx.confirm = (msg) => { confirms.push(msg); return h.confirmAnswer !== false; };
-  const server = { paper_id: "kipf2017", title: "GCN", highlights: plain(highlights) };
-  const asked = serve(h, server);
-  const state = h.lex("state");
-  state.paperId = server.paper_id;
-  state.paper = plain(server);
-  state.pdfDoc = { numPages: 3 };
-  h.run('currentView = "reader"');
-  const pages = withRenderedPages(h, 3);
-  // The ink layer as renderPage makes it, over each page.
-  for (const p of pages) {
-    const layer = h.run(`makeInkLayer(state.pages[${p.num - 1}])`);
-    layer.rect = { ...p.div.rect };
-    p.div.appendChild(layer);
-  }
-  h.run("redrawAllHighlights()");
-  h.run("renderHighlights()");
-  return { h, asked, server, confirms, state };
-}
-
-const key = (h, k, extra = {}) =>
-  h.document.dispatchEvent({ type: "keydown", key: k, target: h.document.body, preventDefault() {}, ...extra });
-const tool = (h) => h.run("ink.tool");
-const pressed = (h, sel) => (h.$(sel) ? h.$(sel).getAttribute("aria-pressed") : null);
-const layer = (h, page) => h.$(`.page[data-page="${page}"] .ink-layer`);
-const marks = (h, page) => [...layer(h, page).querySelectorAll(".ink-mark")].map((g) => g.dataset.hid);
-const posts = (asked) => asked.filter((a) => a.method === "POST");
-const deletes = (asked) => asked.filter((a) => a.method === "DELETE").map((a) => a.url.split("/").pop());
-
-function ptr(h, page, type, [fx, fy], extra = {}) {
-  const r = layer(h, page).rect;
-  layer(h, page).dispatchEvent({
-    type, clientX: r.left + fx * r.width, clientY: r.top + fy * r.height,
-    button: 0, pointerId: 1, preventDefault() {}, ...extra,
-  });
-}
-
-async function drawOn(h, page, points) {
-  ptr(h, page, "pointerdown", points[0]);
-  for (const pt of points.slice(1)) ptr(h, page, "pointermove", pt);
-  await h.settle(5);
-  ptr(h, page, "pointerup", points[points.length - 1]);
-  await h.settle(10);
-}
+import {
+  plain, CIRCLE, reader, key, tool, pressed, layer, marks, posts, deletes, ptr, drawOn,
+} from "./ink-fixture.mjs";
 
 // --- the button and its menu ------------------------------------------------
 

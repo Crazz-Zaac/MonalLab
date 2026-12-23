@@ -34,6 +34,7 @@ MAX_POINTS = 5000  # per mark, across its strokes, before simplification
 MAX_STROKES = 200
 MAX_WIDTH = 0.05  # 5% of the page width is already a very broad brush
 EPSILON = 0.0015  # simplification tolerance, as a fraction of the page
+PRESSURE_EPSILON = 0.05  # and for pressure, which sets a pen's width (#122)
 DECIMALS = 4
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -56,10 +57,12 @@ def _unit(v: Any, what: str) -> float:
 
 
 def simplify(points: list[list[float]], epsilon: float = EPSILON) -> list[list[float]]:
-    """Ramer-Douglas-Peucker on the x, y of each point; keeps pressure as is.
+    """Ramer-Douglas-Peucker on the x, y of each point, and on pressure.
 
-    Iterative, so a long stroke can't hit Python's recursion limit. The first
-    and last points always stay.
+    A point also stays where its pressure is more than ``PRESSURE_EPSILON``
+    off the line between its neighbours, so a straight stroke that presses
+    harder in the middle keeps its swell. Iterative, so a long stroke can't
+    hit Python's recursion limit. The first and last points always stay.
     """
     n = len(points)
     if n < 3:
@@ -80,6 +83,13 @@ def simplify(points: list[list[float]], epsilon: float = EPSILON) -> list[list[f
                 d = math.hypot(px - ax, py - ay)
             else:
                 d = abs(dy * px - dx * py + bx * ay - by * ax) / length
+            if len(points[i]) > 2 and len(points[a]) > 2 and len(points[b]) > 2:
+                # Pressure, interpolated along a -> b, on the same scale as d.
+                t = 0.5
+                if length >= 1e-12:
+                    t = min(1.0, max(0.0, ((px - ax) * dx + (py - ay) * dy) / (length * length)))
+                want = points[a][2] + t * (points[b][2] - points[a][2])
+                d = max(d, abs(points[i][2] - want) * epsilon / PRESSURE_EPSILON)
             if d > far_d:
                 far, far_d = i, d
         if far_d > epsilon:

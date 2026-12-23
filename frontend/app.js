@@ -2067,7 +2067,12 @@ const ink = {
   width: 1,          // index into INK_WIDTHS[...]
   drawing: null,     // the stroke being drawn: { page, tool, color, width, points, el }
   undo: [],          // ids of marks made in this session, newest last
+  erasing: null,     // the eraser drag under way: { id } of its pointer
   erased: new Set(), // marks being erased by the current eraser drag
+  pen: false,        // a stylus has drawn here: from now on touch scrolls (#122)
+  touches: new Map(), // touch pointers on the pages: id -> { x, y }
+  pinch: null,       // a two-finger zoom under way: { dist, ratio }
+  lastPointer: "",   // pointerType of the last press on a page
 };
 
 const inkFamily = (tool) => (tool === "highlighter" ? "highlighter" : "line");
@@ -2103,16 +2108,50 @@ function inkShapePath(stroke, W, H) {
   return "M" + pts.map(([x, y]) => `${f(x)} ${f(y)}`).join("L");
 }
 
-function inkStrokeEl(stroke, W, H) {
+function inkPathEl(d, stroke, widthPx) {
   const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", inkShapePath(stroke, W, H));
+  path.setAttribute("d", d);
   path.setAttribute("fill", "none");
   path.setAttribute("stroke", stroke.color);
-  path.setAttribute("stroke-width", String(Math.max(stroke.width * W, 0.5)));
+  path.setAttribute("stroke-width", String(Math.max(widthPx, 0.5)));
   path.setAttribute("stroke-linecap", stroke.tool === "highlighter" ? "butt" : "round");
   path.setAttribute("stroke-linejoin", "round");
   path.setAttribute("class", "ink-stroke " + stroke.tool);
   return path;
+}
+
+function inkStrokeEl(stroke, W, H) {
+  const pts = stroke.points;
+  if (stroke.tool === "pen" && pts.length > 1 && pts[0].length > 2) return inkPressureEl(stroke, W, H);
+  return inkPathEl(inkShapePath(stroke, W, H), stroke, stroke.width * W);
+}
+
+// Pen pressure (#122) sets the width: 0.6x the chosen width at the lightest
+// touch, 1x at 0.5 (what a mouse reports, so a mouse draws the chosen width),
+// 1.6x pressed hard.
+function inkPressureFactor(p) {
+  return p <= 0.5 ? 0.6 + 0.8 * p : 1 + 1.2 * (p - 0.5);
+}
+
+// A pressure stroke as runs of segments of one width each (in 0.1x steps), so
+// a long stroke is a handful of paths rather than one per segment. Round caps
+// hide the joins between runs.
+function inkPressureEl(stroke, W, H) {
+  const g = document.createElementNS(SVG_NS, "g");
+  g.setAttribute("class", "ink-stroke pen pressure");
+  const f = (n) => Math.round(n * 100) / 100;
+  const pts = stroke.points;
+  let run = null;
+  for (let i = 1; i < pts.length; i++) {
+    const level = Math.round(inkPressureFactor((pts[i - 1][2] + pts[i][2]) / 2) * 10) / 10;
+    if (!run || run.level !== level) {
+      if (run) g.append(inkPathEl(run.d, stroke, stroke.width * W * run.level));
+      run = { level, d: `M${f(pts[i - 1][0] * W)} ${f(pts[i - 1][1] * H)}` };
+    }
+    run.d += `L${f(pts[i][0] * W)} ${f(pts[i][1] * H)}`;
+  }
+  g.append(inkPathEl(run.d, stroke, stroke.width * W * run.level));
+  return g;
 }
 
 function inkMarks(pageNum) {
@@ -2160,6 +2199,11 @@ function makeInkLayer(p) {
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
     svg.addEventListener(type, (e) => onInkPointer(e, p));
   }
+  // A stylus's barrel button erases (#122); it shouldn't also open the
+  // browser's menu. A mouse's right button still does.
+  svg.addEventListener("contextmenu", (e) => {
+    if (ink.tool && ink.lastPointer === "pen") e.preventDefault();
+  });
   p.inkLayer = svg;
   return svg;
 }
@@ -2173,23 +2217,67 @@ function inkPoint(e, p) {
   return [c(x), c(y)];
 }
 
+// The pen tool records pressure from a stylus only: a mouse's is always 0.5
+// and a finger's means little, so their strokes keep the chosen width. A pen
+// that reports 0 while down (some do) counts as 0.5.
+function inkPointOf(e, p, stroke) {
+  const pt = inkPoint(e, p);
+  if (stroke.tool !== "pen" || !stroke.pressure) return pt;
+  const pr = e.pressure > 0 ? Math.min(1, e.pressure) : 0.5;
+  return [pt[0], pt[1], Math.round(pr * 100) / 100];
+}
+
+// The stylus's eraser end (buttons 32) or its barrel button (2) erases,
+// whatever the tool.
+const stylusErases = (e) => e.pointerType === "pen" && (e.buttons & 34) !== 0;
+
+function capturePointer(p, e) {
+  if (p.inkLayer && p.inkLayer.setPointerCapture && e.pointerId != null) {
+    try { p.inkLayer.setPointerCapture(e.pointerId); } catch (_) { /* not capturable */ }
+  }
+}
+
+function cancelInkStroke() {
+  const d = ink.drawing;
+  if (!d) return;
+  if (d.frame) cancelAnimationFrame(d.frame);
+  if (d.el) d.el.remove();
+  ink.drawing = null;
+}
+
 function onInkPointer(e, p) {
   if (!ink.tool || ink.tool === "text") return;
-  if (e.type === "pointerdown" && e.button !== 0) return;
-  e.preventDefault();
-  if (ink.tool === "eraser") { onEraserPointer(e, p); return; }
+  // Touch scrolls and zooms instead of drawing once a stylus has been used,
+  // and two fingers always do (palm rejection, #122).
+  if (e.pointerType === "touch" && onInkTouch(e, p)) return;
   if (e.type === "pointerdown") {
-    if (p.inkLayer.setPointerCapture && e.pointerId != null) {
-      try { p.inkLayer.setPointerCapture(e.pointerId); } catch (_) { /* not capturable */ }
+    ink.lastPointer = e.pointerType;
+    if (e.pointerType === "pen") {
+      ink.pen = true;
+      // A palm that landed before the pen is not a stroke.
+      if (ink.drawing && ink.drawing.pointerType === "touch") cancelInkStroke();
     }
+    if (ink.drawing || ink.erasing) return; // one stroke at a time
+    const erase = stylusErases(e);
+    if (e.button !== 0 && !erase) return;
+    e.preventDefault();
+    capturePointer(p, e);
+    if (ink.tool === "eraser" || erase) { onEraserPointer(e, p); return; }
     const tool = ink.tool;
-    const stroke = { tool, color: inkColor(tool)[1], width: inkWidth(tool), points: [inkPoint(e, p)] };
-    ink.drawing = { page: p.num, stroke, el: null, frame: 0 };
+    const stroke = { tool, color: inkColor(tool)[1], width: inkWidth(tool), points: [] };
+    if (tool === "pen" && e.pointerType === "pen") stroke.pressure = true;
+    stroke.points.push(inkPointOf(e, p, stroke));
+    ink.drawing = { page: p.num, stroke, el: null, frame: 0, pointerId: e.pointerId, pointerType: e.pointerType };
     renderLiveStroke(p);
     return;
   }
+  if (ink.erasing) {
+    if (ink.erasing.id === e.pointerId) { e.preventDefault(); onEraserPointer(e, p); }
+    return;
+  }
   const d = ink.drawing;
-  if (!d || d.page !== p.num) return;
+  if (!d || d.page !== p.num || d.pointerId !== e.pointerId) return;
+  e.preventDefault();
   if (e.type === "pointermove") {
     // Coalesced events keep a fast stroke's detail (#122) where supported.
     const events = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
@@ -2201,7 +2289,7 @@ function onInkPointer(e, p) {
     } else {
       for (const ev of events) {
         if (s.points.length >= INK_MAX_POINTS) break;
-        const pt = inkPoint(ev, p);
+        const pt = inkPointOf(ev, p, s);
         const prev = s.points[s.points.length - 1];
         if (pt[0] !== prev[0] || pt[1] !== prev[1]) s.points.push(pt);
       }
@@ -2220,7 +2308,66 @@ function onInkPointer(e, p) {
     if (d.el) d.el.remove();
     return;
   }
+  delete s.pressure; // a drawing flag; the points carry the pressure
   saveInkMark(p, s, d.el);
+}
+
+// ---- touch: scroll and pinch-zoom while marking up (#122) -----------------------
+// The ink layer has touch-action: none while a tool is on, or a stylus would
+// scroll the page instead of drawing; so touch gestures are done here. Returns
+// true when the event was a gesture, false when the touch should draw.
+function onInkTouch(e, p) {
+  const t = ink.touches;
+  const drawing = ink.drawing && ink.drawing.pointerId === e.pointerId;
+  if (e.type === "pointerdown") {
+    t.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!ink.pen && t.size === 1) return false; // one finger, no stylus yet: it draws
+    // A second finger turns a finger stroke into a gesture.
+    if (ink.drawing && ink.drawing.pointerType === "touch") cancelInkStroke();
+    capturePointer(p, e);
+    if (t.size === 2) ink.pinch = { dist: touchSpread(), ratio: 1 };
+    return true;
+  }
+  if (!t.has(e.pointerId)) return drawing ? false : true;
+  if (e.type === "pointermove") {
+    const before = touchCentre();
+    t.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (drawing) return false;
+    const after = touchCentre();
+    const sc = pagesScroller();
+    // Two fingers move half as far between them as the one that moved: scroll by
+    // the centre, which follows both.
+    sc.scrollLeft = (sc.scrollLeft || 0) - (after.x - before.x);
+    sc.scrollTop = (sc.scrollTop || 0) - (after.y - before.y);
+    if (ink.pinch && t.size >= 2 && ink.pinch.dist > 0) {
+      ink.pinch.ratio = touchSpread() / ink.pinch.dist;
+      $("#zoom-pct").textContent = Math.round(clampScale(state.scale * ink.pinch.ratio) * 100) + "%";
+    }
+    e.preventDefault();
+    return true;
+  }
+  // pointerup / pointercancel
+  t.delete(e.pointerId);
+  if (drawing) return false;
+  if (ink.pinch && t.size < 2) {
+    const { ratio } = ink.pinch;
+    ink.pinch = null;
+    // The zoom applies when the fingers lift: re-rendering every frame of a
+    // pinch would stutter.
+    if (Math.abs(ratio - 1) > 0.05) applyScale(state.scale * ratio); else updateZoomLabel();
+  }
+  return true;
+}
+
+function touchCentre() {
+  const pts = [...ink.touches.values()];
+  if (!pts.length) return { x: 0, y: 0 };
+  return { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: pts.reduce((a, q) => a + q.y, 0) / pts.length };
+}
+
+function touchSpread() {
+  const [a, b] = [...ink.touches.values()];
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
 }
 
 function renderLiveStroke(p) {
@@ -2308,12 +2455,9 @@ function inkMarkAt(pageNum, [x, y], aspect = 1) {
 function onEraserPointer(e, p) {
   if (e.type === "pointerdown") {
     ink.erased = new Set();
-    if (p.inkLayer.setPointerCapture && e.pointerId != null) {
-      try { p.inkLayer.setPointerCapture(e.pointerId); } catch (_) { /* not capturable */ }
-    }
-    ink.erasing = true;
+    ink.erasing = { id: e.pointerId };
   }
-  if (e.type === "pointerup" || e.type === "pointercancel") { ink.erasing = false; return; }
+  if (e.type === "pointerup" || e.type === "pointercancel") { ink.erasing = null; return; }
   if (!ink.erasing) return;
   const h = inkMarkAt(p.num, inkPoint(e, p), p.base.height / p.base.width);
   if (!h || ink.erased.has(h.id)) return;
@@ -2324,7 +2468,7 @@ function onEraserPointer(e, p) {
 async function eraseInkMark(h) {
   // A mark with a note asks first: the note goes with it.
   if (h.note && !confirm(`Delete this mark and its note?\n\n“${h.note}”`)) {
-    ink.erasing = false;
+    ink.erasing = null;
     return;
   }
   try {
@@ -2367,9 +2511,10 @@ function setInkTool(tool) {
   if (next && activeCapture) activeCapture.cancel(); // equation mode and markup don't mix
   ink.tool = next;
   if (next && next !== "eraser") ink.last = next;
-  if (ink.drawing && ink.drawing.el) ink.drawing.el.remove();
-  ink.drawing = null;
-  ink.erasing = false;
+  cancelInkStroke();
+  ink.erasing = null;
+  ink.touches.clear();
+  ink.pinch = null;
   const pages = $("#pages");
   pages.classList.toggle("ink-active", !!next);
   pages.dataset.inkTool = next || "";

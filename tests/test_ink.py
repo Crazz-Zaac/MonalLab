@@ -63,6 +63,26 @@ def test_a_straight_line_keeps_only_its_ends():
     assert ink.simplify(line) == [line[0], line[-1]]
 
 
+def test_a_straight_line_keeps_where_its_pressure_changes():
+    # Pressing harder in the middle of a straight stroke (#122): the swell stays.
+    line = [[0.1 + i * 0.001, 0.5, 0.2 + 0.6 * (1 - abs(i - 150) / 150)] for i in range(301)]
+    out = ink.simplify(line)
+    assert 3 <= len(out) < 40
+    assert [0.25, 0.5, 0.8] in [[round(v, 6) for v in p] for p in out], "the hardest point"
+    # Between kept points, pressure is within tolerance of the straight-line guess.
+    kept = [line.index(p) for p in out]
+    for a, b in zip(kept, kept[1:]):
+        for i in range(a, b + 1):
+            t = (i - a) / (b - a)
+            want = line[a][2] + t * (line[b][2] - line[a][2])
+            assert abs(line[i][2] - want) <= ink.PRESSURE_EPSILON + 1e-9
+
+
+def test_even_pressure_on_a_straight_line_keeps_only_its_ends():
+    line = [[0.1 + i * 0.001, 0.5, 0.5] for i in range(300)]
+    assert ink.simplify(line) == [line[0], line[-1]]
+
+
 def test_rounding_drops_points_that_become_the_same():
     [out] = ink.clean_strokes([_s([[0.10001, 0.2], [0.10002, 0.2]])])
     assert out["points"] == [[0.1, 0.2]]
