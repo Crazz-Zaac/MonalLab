@@ -309,3 +309,76 @@ def test_search_skips_an_ink_mark_without_a_note_and_indexes_one_with(tmp_path, 
     assert seen == ["a passage", "circled the ablation"]
     hits = index_mod.search_keyword(db, "ablation")
     assert [h[0] for h in hits] == ["p"]
+    assert hits[0][-1] == "h_0003", "a hit names its highlight"
+
+
+def test_an_ink_mark_is_found_by_its_tags_too(tmp_path, monkeypatch):
+    # #123: a mark tagged "baseline" with no note is still findable, by both kinds
+    # of search; a text highlight's tags stay out of its keyword text as before.
+    import monallab.storage.index as index_mod
+
+    strokes = ink.clean_strokes([copy.deepcopy(STROKE)])
+    tagged = Highlight(id="h_0002", text="", page=4, kind="ink", strokes=strokes,
+                       tags=["baseline", "ablation"])
+    both = Highlight(id="h_0003", text="", page=5, note="the weak result", kind="ink",
+                     strokes=strokes, tags=["baseline"])
+    assert embed_payload(tagged) == "tags: baseline, ablation"
+    assert embed_payload(both) == "the weak result\n\ntags: baseline"
+    assert index_mod.fts_text(tagged) == "baseline ablation"
+    text = Highlight(id="h_0001", text="a passage", page=1, tags=["baseline"])
+    assert index_mod.fts_text(text) == "a passage"
+
+    proj = Project(tmp_path)
+    proj.init()
+    save_sidecar(_paper_with(text, tagged, both), proj.open_access / "p.json")
+    monkeypatch.setattr(index_mod, "embed", lambda texts: [[0.0] * config.EMBED_DIM for _ in texts])
+    db = index_mod.connect(proj.index_db)
+    assert index_mod.rebuild(db, proj) == 3
+    assert sorted(h[-1] for h in index_mod.search_keyword(db, "baseline")) == ["h_0002", "h_0003"]
+    assert [h[-1] for h in index_mod.search_keyword(db, "ablation")] == ["h_0002"]
+
+
+def test_search_rows_carry_the_highlight_id(tmp_path, monkeypatch):
+    import monallab.storage.index as index_mod
+
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark(note="circled the ablation"))
+    monkeypatch.setattr(index_mod, "embed", lambda texts: [[0.0] * config.EMBED_DIM for _ in texts])
+    db = index_mod.connect(proj.index_db)
+    index_mod.rebuild(db, proj)
+    db.close()
+
+    rows = client.get("/api/search", params={"q": "ablation", "mode": "keyword"}).json()
+
+    got = [(r["id"], r["page"], r["note"]) for r in rows]
+    assert got == [("h_0002", 3, "circled the ablation")]
+
+
+def test_list_rows_carry_an_ink_marks_strokes_and_box(tmp_path):
+    # The Highlights page and Home draw a preview from these (#123).
+    proj, client = _client(tmp_path)
+    saved = client.post("/api/papers/p/highlights", json=_mark(note="see this")).json()
+
+    rows = {r["id"]: r for r in client.get("/api/highlights").json()}
+    recent = {r["id"]: r for r in client.get("/api/recent").json()["highlights"]}
+
+    for got in (rows, recent):
+        assert got["h_0002"]["kind"] == "ink"
+        assert got["h_0002"]["strokes"] == saved["strokes"]
+        assert got["h_0002"]["rects"] == saved["rects"]
+        assert "strokes" not in got["h_0001"], "text rows unchanged"
+        assert "rects" not in got["h_0001"]
+
+
+def test_semantic_hits_name_their_highlight_too(tmp_path, monkeypatch):
+    import monallab.storage.index as index_mod
+
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark(note="circled the ablation"))
+    zero = [0.0] * config.EMBED_DIM
+    monkeypatch.setattr(index_mod, "embed", lambda texts: [zero for _ in texts])
+    monkeypatch.setattr(index_mod, "embed_one", lambda _q: zero)
+    db = index_mod.connect(proj.index_db)
+    index_mod.rebuild(db, proj)
+
+    assert sorted(r[-1] for r in index_mod.search_semantic(db, "anything")) == ["h_0001", "h_0002"]

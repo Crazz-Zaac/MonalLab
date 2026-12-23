@@ -366,7 +366,7 @@ def cmd_search(args) -> None:
     mode = "keyword" if args.keyword else "semantic"
     print(f"\nTop {len(results)} {mode} matches for: {args.query!r}\n")
     for i, r in enumerate(results, 1):
-        paper_id, title, text, note, page, tags, tier, score = r
+        paper_id, title, text, note, page, tags, tier, score = r[:8]
         snippet = (text or note or "").strip().replace("\n", " ")
         if len(snippet) > 240:
             snippet = snippet[:237] + "..."

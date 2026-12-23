@@ -209,6 +209,14 @@ def _resolve(project: Project, paper_id: str) -> tuple[Path, str, Paper]:
     return sc, tier, paper
 
 
+def _ink_fields(h) -> dict[str, Any]:
+    """What a list row needs to draw an ink mark's preview (#123): its strokes
+    and its box. Text highlights carry neither, so their rows stay as they were."""
+    if h.kind != "ink":
+        return {}
+    return {"strokes": h.strokes, "rects": h.rects}
+
+
 def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
     return {
         "paper_id": paper.paper_id,
@@ -334,6 +342,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "page": h.page,
                     "color": h.color,
                     "created_at": h.created_at,
+                    **_ink_fields(h),
                 })
         paper_rows.sort(key=lambda r: (r[0], r[1]["n_highlights"]), reverse=True)
         hl_rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -370,6 +379,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "color": h.color,
                     "kind": h.kind,
                     "created_at": h.created_at,
+                    **_ink_fields(h),
                 })
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows
@@ -980,7 +990,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         return [
             {
                 "paper_id": r[0], "title": r[1], "text": r[2], "note": r[3],
-                "page": r[4], "tags": r[5], "tier": r[6], "score": r[7],
+                "page": r[4], "tags": r[5], "tier": r[6], "score": r[7], "id": r[8],
             }
             for r in rows
         ]

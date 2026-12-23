@@ -254,6 +254,7 @@ async function route() {
     hlsView.q = r.params.get("q") || "";
     hlsView.paper = r.params.get("paper") || null;
     hlsView.tag = r.params.get("tag") || null;
+    hlsView.kind = ["text", "ink"].includes(r.params.get("kind")) ? r.params.get("kind") : "all";
     $("#hls-q").value = hlsView.q;
     if (focusHighlightSearch) { focusHighlightSearch = false; $("#hls-q").focus(); }
   } else if (r.view === "papers") {
@@ -323,15 +324,18 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
     card.classList.add("selectable");
     card.append(pick);
   }
-  const text = el("p", "hlc-text clamped", cleanHighlightText(h.text || h.note));
+  const ink = isInkMark(h);
+  if (ink) card.classList.add("ink");
+  const text = el("p", "hlc-text clamped", (ink ? "✎ " : "") + hlShownText(h));
   card.append(text);
+  if (ink && !compact) card.append(inkPreview(h, h.paper_id));
   if (!compact && h.note && h.text) card.append(el("p", "hlc-note", h.note));
   const meta = el("div", "hlc-meta");
   if (showPaper) {
     const p = lib.byId.get(h.paper_id);
     meta.append(el("span", "hlc-paper", (p && p.title) || h.title || h.paper_id), el("span", null, "·"));
   }
-  meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
+  meta.append(el("span", null, ink ? inkMeta(h) : h.page ? "p." + h.page : "p.?"));
   for (const t of h.tags || []) {
     // Clickable: jump straight to "only highlights tagged X".
     const chip = el("button", "tag", t);
@@ -391,7 +395,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
     card.append(meta);
     const link = el("a", "stretched");
     link.href = paperHref(h);
-    link.setAttribute("aria-label", `Open ${cleanHighlightText(h.text || h.note).slice(0, 60)} at page ${h.page || "?"}`);
+    link.setAttribute("aria-label", `Open ${hlShownText(h).slice(0, 60)} at page ${h.page || "?"}`);
     card.append(link);
   }
   return card;
@@ -417,7 +421,7 @@ function texEscape(text) {
 // followed by \cite{key}. paper_id is the citation key (#59), the same key the
 // .bib export emits, so this pastes straight into a document that includes it.
 function latexCitation(h) {
-  const body = texEscape(cleanHighlightText(h.text || h.note).replace(/\n/g, " "));
+  const body = texEscape(hlQuoteText(h).replace(/\n/g, " "));
   const page = h.page ? `[p.~${h.page}]` : "";
   return `\`\`${body}'' \\cite${page}{${h.paper_id}}`;
 }
@@ -425,7 +429,7 @@ function latexCitation(h) {
 function quoteFor(h) {
   const p = lib.byId.get(h.paper_id) || {};
   const src = [byline(p), p.title || h.title, h.page ? "p. " + h.page : ""].filter(Boolean).join(", ");
-  return `> ${cleanHighlightText(h.text || h.note)}\n> — ${src}\n`;
+  return `> ${hlQuoteText(h)}\n> — ${src}\n`;
 }
 
 // ---- Literature matrix (#60) -------------------------------------------------
@@ -1062,7 +1066,7 @@ async function renderPaperDetail() {
   const hls = (full.highlights || []).slice()
     .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).slice(0, 3);
   for (const h of hls) {
-    const a = el("a", "pd-hl", cleanHighlightText(h.text || h.note || "").slice(0, 180));
+    const a = el("a", "pd-hl", ((isInkMark(h) ? "✎ " : "") + hlShownText(h)).slice(0, 180));
     a.href = paperHref(p) + `?page=${h.page || 1}&hl=${encodeURIComponent(h.id)}`;
     a.append(el("small", null, [h.page ? `p.${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(" · ")));
     hlSec.append(a);
@@ -1074,7 +1078,7 @@ async function renderPaperDetail() {
 // ---- Highlights ---------------------------------------------------------------
 
 const hlsView = {
-  q: "", mode: "semantic", group: "paper", color: "all", paper: null, tag: null,
+  q: "", mode: "semantic", group: "paper", color: "all", kind: "all", paper: null, tag: null,
   results: null, resultsKey: "", error: "",
   // Evidence view (#58): year range narrows client-side, and `selected` holds
   // highlight keys picked for "copy as cited quotes".
@@ -1102,14 +1106,18 @@ function inYearRange(h) {
 function citedQuote(h) {
   const p = lib.byId.get(h.paper_id) || {};
   const bits = [byline(p), p.title || h.title, h.page ? `p. ${h.page}` : ""].filter(Boolean);
-  const body = cleanHighlightText(h.text || h.note).replace(/\n/g, " ");
+  const body = hlQuoteText(h).replace(/\n/g, " ");
   let out = `> ${body}\n>\n> — ${bits.join(", ")} [@${h.paper_id}]`;
   if (h.note && h.text) out += `\n>\n> Note: ${h.note}`;
   return out + "\n";
 }
 const HL_ORDER = ["yellow", "green", "blue", "pink", "orange"];
 
-const hlKey = (h) => `${h.paper_id}|${h.page || ""}|${cleanHighlightText(h.text || h.note).slice(0, 80)}`;
+// A highlight's identity across re-renders and search results: its id (search
+// rows carry it since #123), else where it is and how it starts.
+const hlKey = (h) => (h.id
+  ? `${h.paper_id}|${h.id}`
+  : `${h.paper_id}|${h.page || ""}|${cleanHighlightText(h.text || h.note).slice(0, 80)}`);
 
 async function runHighlightSearch() {
   const key = hlsView.mode + ":" + hlsView.q;
@@ -1197,7 +1205,9 @@ async function renderHighlightsView() {
   const base = searching ? hlsView.results : all;
   // Narrowing is all client-side on the cached result set, so changing a filter
   // never re-queries the embedding model.
+  const kindOf = (h) => (isInkMark(h) ? "ink" : "text");
   const byColorTag = base.filter((h) => (hlsView.color === "all" || h.color === hlsView.color)
+    && (hlsView.kind === "all" || kindOf(h) === hlsView.kind)
     && (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
     && inYearRange(h));
   const shown = byColorTag.filter((h) => !hlsView.paper || h.paper_id === hlsView.paper);
@@ -1214,8 +1224,10 @@ async function renderHighlightsView() {
   colors.innerHTML = "";
   const pool = base.filter((h) => (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
     && (!hlsView.paper || h.paper_id === hlsView.paper) && inYearRange(h));
+  renderKindChips(pool.filter((h) => hlsView.color === "all" || h.color === hlsView.color), all, kindOf);
+  const colorPool = pool.filter((h) => hlsView.kind === "all" || kindOf(h) === hlsView.kind);
   for (const c of ["all", ...HL_ORDER]) {
-    const n = c === "all" ? pool.length : pool.filter((h) => h.color === c).length;
+    const n = c === "all" ? colorPool.length : colorPool.filter((h) => h.color === c).length;
     if (c !== "all" && !n && hlsView.color !== c) continue;
     const b = el("button", "chip");
     b.type = "button";
@@ -1318,11 +1330,31 @@ async function renderHighlightsView() {
   }
 }
 
+// Text / ink (#123). Shown once the library has an ink mark; the counts follow
+// the other filters, as the colour chips' do.
+function renderKindChips(pool, all, kindOf) {
+  const box = $("#hls-kinds");
+  box.innerHTML = "";
+  box.hidden = !all.some(isInkMark) && hlsView.kind === "all";
+  if (box.hidden) return;
+  for (const [k, label] of [["all", "All kinds"], ["text", "Text"], ["ink", "Ink"]]) {
+    const n = k === "all" ? pool.length : pool.filter((h) => kindOf(h) === k).length;
+    const b = el("button", "chip");
+    b.type = "button";
+    b.dataset.kind = k;
+    b.setAttribute("aria-pressed", String(hlsView.kind === k));
+    b.append(label + " ", el("span", "chip-n", String(n)));
+    b.addEventListener("click", () => { hlsView.kind = k; syncHlsHash(); renderHighlightsView(); });
+    box.append(b);
+  }
+}
+
 function syncHlsHash() {
   const p = new URLSearchParams();
   if (hlsView.q) p.set("q", hlsView.q);
   if (hlsView.paper) p.set("paper", hlsView.paper);
   if (hlsView.tag) p.set("tag", hlsView.tag);
+  if (hlsView.kind !== "all") p.set("kind", hlsView.kind);
   const qs = p.toString();
   history.replaceState(null, "", "#/highlights" + (qs ? "?" + qs : ""));
 }
@@ -1340,7 +1372,7 @@ function exportHighlightsMarkdown() {
     const p = lib.byId.get(pid) || {};
     md += `\n## ${p.title || pid}\n\n${byline(p)}${p.venue ? " · " + p.venue : ""}\n\n`;
     for (const h of items) {
-      md += `> ${cleanHighlightText(h.text || h.note)}\n\np. ${h.page || "?"}${(h.tags || []).length ? " · " + h.tags.map((t) => "#" + t).join(" ") : ""}\n`;
+      md += `> ${hlQuoteText(h)}\n\np. ${h.page || "?"}${(h.tags || []).length ? " · " + h.tags.map((t) => "#" + t).join(" ") : ""}\n`;
       if (h.note && h.text) md += `\nNote: ${h.note}\n`;
       md += "\n";
     }
@@ -1635,6 +1667,8 @@ function resetToolbar() {
 function teardownPdf() {
   if (state.io) { state.io.disconnect(); state.io = null; }
   clearThumbCache(); // these canvases were rasterised from the outgoing document
+  // Ink previews of this paper may still be rendering from the outgoing document.
+  if (state.paperId) forgetInkPages(state.paperId);
   resetEquations();  // text items and any open dialog belong to the outgoing PDF
   if (state.pdfDoc) { try { state.pdfDoc.destroy(); } catch (e) { /* ignore */ } }
   state.pdfDoc = null;
@@ -2577,6 +2611,161 @@ function toggleInkMenu(open) {
   if (show) renderInkMenu();
 }
 
+// ---- ink marks in lists (#123) --------------------------------------------------
+// The Highlights page, the reader's panel, Home and the paper drawer show ink
+// marks beside text highlights: what kind of mark it is, its note, and a small
+// picture of the page around it with the strokes drawn over.
+
+const INK_VERBS = {
+  pen: "drawn", highlighter: "highlighted", underline: "underlined",
+  box: "boxed", ellipse: "circled", arrow: "arrow",
+};
+const isInkMark = (h) => !!h && h.kind === "ink";
+const inkTool = (h) => (h.strokes && h.strokes[0] && h.strokes[0].tool) || "pen";
+const inkVerb = (h) => INK_VERBS[inkTool(h)] || "marked";
+// "p.4 · ink · circled"
+const inkMeta = (h) => `${h.page ? "p." + h.page : "p.?"} · ink · ${inkVerb(h)}`;
+
+// What a list shows as a highlight's text: the passage, or an ink mark's note
+// (else what kind of mark it is).
+function hlShownText(h) {
+  if (isInkMark(h)) return h.note || inkLabel(h);
+  return cleanHighlightText(h.text || h.note);
+}
+
+// The words a quote or an export uses: an ink mark has no passage, so its note
+// and where it is ("[figure mark, p.4]").
+function hlQuoteText(h) {
+  if (!isInkMark(h)) return cleanHighlightText(h.text || h.note);
+  const where = `[figure mark${h.page ? ", p." + h.page : ""}]`;
+  return h.note ? `${h.note} ${where}` : where;
+}
+
+// The part of the page a preview shows, as page fractions: the mark's box with
+// room around it, at least a fifth of the page wide so there is context.
+function inkCrop(h) {
+  let r = h.rects && h.rects[0];
+  if (!r) {
+    const pts = (h.strokes || []).flatMap((s) => s.points);
+    if (!pts.length) return { x: 0, y: 0, w: 1, h: 1 };
+    const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+    r = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+  const w = Math.min(1, Math.max(r.w * 1.5, 0.2));
+  const hh = Math.min(1, Math.max(r.h * 1.5, 0.12));
+  const clamp = (v, size) => Math.max(0, Math.min(1 - size, v));
+  return { x: clamp(r.x + r.w / 2 - w / 2, w), y: clamp(r.y + r.h / 2 - hh / 2, hh), w, h: hh };
+}
+
+const INK_PREVIEW_MAX = { w: 260, h: 150 }; // CSS px
+const INK_PAGE_WIDTH = 640; // pages are rendered this wide for previews
+const INK_PAGE_CACHE_MAX = 16;
+const INK_PDF_CACHE_MAX = 3;
+const inkPageCache = new Map(); // "paper|page" -> Promise<canvas | null>
+const inkPdfCache = new Map(); // paper -> Promise<pdf | null>, outside the reader
+
+function evictOldest(cache, max, free) {
+  while (cache.size > max) {
+    const oldest = cache.keys().next().value;
+    const task = cache.get(oldest);
+    cache.delete(oldest);
+    Promise.resolve(task).then((v) => { if (v) free(v); }, () => {});
+  }
+}
+
+// The paper's PDF: the reader's when it is open, else loaded for the previews
+// (a few at a time, freed oldest first). Null when there is no PDF.
+function inkPdf(paperId) {
+  if (state.pdfDoc && state.paperId === paperId) return Promise.resolve(state.pdfDoc);
+  const p = lib.byId.get(paperId);
+  if (p && p.has_pdf === false) return Promise.resolve(null);
+  let task = inkPdfCache.get(paperId);
+  if (!task) {
+    task = pdfjsLib.getDocument(`/api/papers/${encodeURIComponent(paperId)}/pdf`).promise.catch(() => null);
+    inkPdfCache.set(paperId, task);
+    evictOldest(inkPdfCache, INK_PDF_CACHE_MAX, (doc) => { if (doc !== state.pdfDoc && doc.destroy) doc.destroy(); });
+  }
+  return task;
+}
+
+function inkPageCanvas(paperId, pageNo) {
+  const key = `${paperId}|${pageNo}`;
+  let task = inkPageCache.get(key);
+  if (!task) {
+    task = inkPdf(paperId).then((doc) => (doc ? renderPageCanvas(pageNo, INK_PAGE_WIDTH, doc) : null))
+      .catch(() => null);
+    inkPageCache.set(key, task);
+    evictOldest(inkPageCache, INK_PAGE_CACHE_MAX, (c) => { c.width = 0; c.height = 0; });
+  }
+  return task;
+}
+
+// Drop the cached pages of a paper (its marks changed, or the reader moved on).
+function forgetInkPages(paperId) {
+  for (const key of [...inkPageCache.keys()]) if (key.startsWith(paperId + "|")) inkPageCache.delete(key);
+}
+
+// Previews are drawn when they scroll into view: a long list shouldn't load
+// every paper's PDF at once.
+let inkPreviewObserver = null;
+function whenVisible(node, fn) {
+  if (typeof IntersectionObserver === "undefined") { fn(); return; }
+  if (!inkPreviewObserver) {
+    inkPreviewObserver = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        inkPreviewObserver.unobserve(e.target);
+        const go = e.target.inkFill;
+        e.target.inkFill = null;
+        if (go) go();
+      }
+    }, { rootMargin: "200px" });
+  }
+  node.inkFill = fn;
+  inkPreviewObserver.observe(node);
+}
+
+// A small picture of an ink mark: the page around it, with its strokes on top.
+// Without the page (no PDF, or it failed) the strokes are drawn on blank paper.
+function inkPreview(h, paperId) {
+  const wrap = el("div", "ink-preview loading");
+  wrap.setAttribute("aria-hidden", "true");
+  whenVisible(wrap, () => {
+    inkPageCanvas(paperId, h.page).then((page) => drawInkPreview(wrap, h, page));
+  });
+  return wrap;
+}
+
+function drawInkPreview(wrap, h, page) {
+  wrap.classList.remove("loading");
+  wrap.innerHTML = "";
+  const c = inkCrop(h);
+  const aspect = page && page.width ? page.height / page.width : 792 / 612; // US Letter when unknown
+  const W = 1000, H = 1000 * aspect; // page units for the strokes
+  const cropAspect = (c.w * W) / (c.h * H);
+  const w = Math.round(Math.min(INK_PREVIEW_MAX.w, INK_PREVIEW_MAX.h * cropAspect));
+  const hgt = Math.round(w / cropAspect);
+  wrap.style.width = w + "px";
+  wrap.style.height = hgt + "px";
+  if (page) {
+    const dpr = window.devicePixelRatio || 1;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(hgt * dpr));
+    canvas.getContext("2d").drawImage(page,
+      c.x * page.width, c.y * page.height, c.w * page.width, c.h * page.height,
+      0, 0, canvas.width, canvas.height);
+    wrap.append(canvas);
+  } else {
+    wrap.classList.add("no-page");
+  }
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "ink-preview-strokes");
+  svg.setAttribute("viewBox", `${c.x * W} ${c.y * H} ${c.w * W} ${c.h * H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  for (const s of h.strokes || []) svg.append(inkStrokeEl(s, W, H));
+  wrap.append(svg);
+}
 
 // ---- Citation markers → hover cards (#56) ----------------------------------
 
@@ -4177,8 +4366,8 @@ function clearThumbCache() {
 
 // Render one page to its own canvas at `width` CSS px. Not the viewer's canvas:
 // that one is sized for reading and is evicted as you scroll.
-async function renderPageCanvas(pageNo, width) {
-  const page = await state.pdfDoc.getPage(pageNo);
+async function renderPageCanvas(pageNo, width, doc = state.pdfDoc) {
+  const page = await doc.getPage(pageNo);
   const base = page.getViewport({ scale: 1 });
   const vp = page.getViewport({ scale: Math.max(0.05, width / base.width) });
   const canvas = document.createElement("canvas");
@@ -5436,6 +5625,7 @@ function renderHighlights() {
     // An ink mark has no text: its note, or what kind of mark it is.
     const htext = el("div", "htext clamped", isInk ? `✎ ${inkLabel(h)}` : cleanHighlightText(h.text || h.note));
     card.append(htext);
+    if (isInk) card.append(inkPreview(h, state.paperId));
     // A note is the user's own words, so show it even when there's a passage.
     if (h.note) card.append(el("div", "hnote", h.note));
     if (h.tags && h.tags.length) {
@@ -5445,7 +5635,7 @@ function renderHighlights() {
     }
     if (h.latex) card.append(highlightEquation(h, state.paperId));
     const meta = el("div", "hmeta");
-    meta.append(el("span", null, h.page ? "p." + h.page : "p.?"));
+    meta.append(el("span", null, isInk ? inkMeta(h) : h.page ? "p." + h.page : "p.?"));
     const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
     edit.type = "button";
     edit.title = "Add or edit a note and tags (N)";
@@ -5479,7 +5669,8 @@ function renderHighlights() {
     meta.append(del);
     card.append(meta);
     if (!isInk) offerLatexFor(h, meta); // adds "∑ LaTeX" if there is maths under it
-    if (h.page) card.addEventListener("click", () => gotoPage(h.page));
+    // An ink mark has no passage to find on the page, so it is flashed.
+    if (h.page) card.addEventListener("click", () => (isInk ? flashHighlight(h.id) : gotoPage(h.page)));
     box.appendChild(card);
     addMoreToggle(card, htext); // after insertion so overflow can be measured
   }
