@@ -25,7 +25,9 @@ test("every element app.js reaches for exists in index.html", () => {
 test("every panel tab has a panel, and both are in PANEL_TABS", () => {
   const html = read("index.html");
   const js = read("app.js");
-  const tabs = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"/g)];
+  // The reader's panel tabs; Papers' Library / Suggested tabs are checked below.
+  const tabs = [...html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"/g)]
+    .filter(([, tab]) => !tab.startsWith("ptab-"));
 
   assert.ok(tabs.length >= 5, `expected the reader's tabs, found ${tabs.length}`);
   for (const [, tab, panel] of tabs) {
@@ -47,4 +49,16 @@ test("classes created by app.js are styled", () => {
   // bp-title predates this check; it is listed so the test stays meaningful
   // rather than being loosened.
   assert.deepEqual(unstyled, ["bp-title"]);
+});
+
+test("Papers' Library and Suggested tabs each control a panel, and the code knows both", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const tabs = [...html.matchAll(/role="tab" id="(ptab-[^"]+)" aria-controls="([^"]+)"[^>]*data-tab="([^"]+)"/gs)];
+  assert.deepEqual(tabs.map((t) => t[3]), ["library", "suggested"]);
+  for (const [, tab, panel, name] of tabs) {
+    assert.ok(html.includes(`id="${panel}" aria-labelledby="${tab}"`), `${tab} points at a missing panel`);
+    assert.ok(html.includes(`class="ptab-acts" data-tab="${name}"`), `${name} has no toolbar of its own`);
+  }
+  assert.ok(js.includes('const PAPER_TABS = ["library", "suggested"];'));
 });

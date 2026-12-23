@@ -486,7 +486,9 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 
 /* The checkbox sits in the card's top-right; the card already has padding. */
 .hlc { position: relative; }
-.hlc-pick { position: absolute; top: 8px; right: 8px; cursor: pointer; }
+.hlc-pick { position: absolute; top: 10px; right: 10px; margin: 0; width: 16px; height: 16px; cursor: pointer; }
+/* Keep the text clear of the checkbox in the top-right corner. */
+.hlc.selectable > .hlc-text, .hlc.selectable > .hlc-note { padding-right: 26px; }
 .hlc.picked { border-color: var(--accent-dim); background: var(--panel-2); }
 
 /* A saved highlight, briefly outlined after the evidence view jumps to it. */
@@ -1001,3 +1003,16 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 @media (hover: none) { .hl .hmeta button { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hl .hmeta button { transition: none; } }
 .hl .del.confirm { background: #a32d16; border-color: #a32d16; color: #fff; }
+
+/* --- Papers: Library / Suggested tabs --- */
+.ptabs { display: inline-flex; gap: 2px; align-self: center; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.ptabs [role="tab"] {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 0; border-radius: 7px;
+  background: none; color: var(--muted); font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.ptabs [role="tab"]:hover { color: var(--text); }
+.ptabs [role="tab"][aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.ptabs .chip-n:empty { display: none; }
+.ptab-acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.ptab-acts[hidden], .ppanel[hidden] { display: none; }
+.ppanel { display: flex; flex-direction: column; gap: 16px; }
