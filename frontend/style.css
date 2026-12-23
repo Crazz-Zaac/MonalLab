@@ -466,6 +466,9 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .swatch[data-color=blue]   { background: #78b4ff; }
 .swatch[data-color=pink]   { background: #ff8cbe; }
 .swatch[data-color=orange] { background: #ffaa5a; }
+/* Your own colour: a colour wheel. */
+.swatch-custom, .dot-custom { background: conic-gradient(#e74c3c, #f1c40f, #2ecc71, #1abc9c, #3498db, #9b59b6, #e74c3c); }
+.swatch[hidden] { display: none; }
 .empty { color: var(--muted); padding: 8px; }
 
 /* --- Evidence view: year filter, hit selection, flash-on-open (#58) --- */
@@ -1034,12 +1037,31 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
    right; while marking up, a pill of tools along the bottom centre instead. */
 .viewer { position: relative; }
 .ink-dock[hidden], .ink-bar[hidden], .ink-fab[hidden] { display: none; }
+.ink-fabs {
+  position: absolute; right: 22px; bottom: 22px; z-index: 35;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
+}
 .ink-fab {
-  position: absolute; right: 22px; bottom: 22px; z-index: 35; width: 52px; height: 52px; padding: 0;
+  position: relative; width: 52px; height: 52px; padding: 0;
   border: 0; border-radius: 50%; background: var(--accent); color: #3a2e05;
   display: grid; place-items: center; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
 }
 .ink-fab:hover { filter: brightness(0.95); }
+/* Annotate PDF is the quieter of the two; Highlight is in the highlight yellow. */
+.ink-fab:not(.ink-fab-hl) { width: 46px; height: 46px; margin-right: 3px; background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+/* Its name, beside it on hover or focus. */
+.ink-fab::after {
+  content: attr(data-label); position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%);
+  padding: 4px 10px; border-radius: 8px; white-space: nowrap; font-size: 12px; font-weight: 600;
+  background: var(--text); color: var(--panel); opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.ink-fab:hover::after, .ink-fab:focus-visible::after { opacity: 1; }
+.ink-fabs:has(.ink-fab[hidden]) { display: none; }
+/* Which tool the pill is: Highlight (saved) or Annotate (page only). */
+.ink-modes { display: flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--panel-2); flex: none; }
+.ink-modes button { height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font-size: 12px; font-weight: 600; }
+.ink-modes button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.ink-bar[data-mode="highlight"] .ink-modes button[aria-pressed="true"] { background: var(--accent); color: #3a2e05; }
 .ink-fab .ink-ic { width: 22px; height: 22px; }
 .ink-bar {
   position: absolute; left: 50%; bottom: 20px; z-index: 35; transform: translateX(-50%);

@@ -31,6 +31,16 @@ const HL_SOLID = {
   yellow: "#ffd54a", green: "#78dc78", blue: "#78b4ff",
   pink: "#ff8cbe", orange: "#ffaa5a",
 };
+// A highlight's colour is one of the names above, or "#rrggbb" you picked.
+const isHexColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+const hlSolid = (c) => (isHexColor(c) ? c.toLowerCase() : HL_SOLID[c] || HL_SOLID.yellow);
+// The Highlights page's colour filter: a name, or "custom" for any picked colour.
+const hlColorIs = (h, c) => (c === "custom" ? isHexColor(h.color) : h.color === c);
+function hlFill(c) {
+  if (!isHexColor(c)) return HL_COLORS[c] || HL_COLORS.yellow;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, 0.38)`;
+}
 
 const state = {
   paperId: null,
@@ -305,7 +315,7 @@ function paperHref(h) {
 
 function highlightCard(h, { showPaper = true, compact = false, score = null, selectable = false } = {}) {
   const card = el("article", "hlc" + (compact ? " compact" : ""));
-  card.style.borderLeftColor = HL_SOLID[h.color] || HL_SOLID.yellow;
+  card.style.borderLeftColor = hlSolid(h.color);
   if (selectable) {
     // Pick hits to copy as cited quotes. Keyed by hlKey so a selection survives
     // re-renders (filtering, grouping) without holding on to DOM nodes.
@@ -1206,7 +1216,7 @@ async function renderHighlightsView() {
   // Narrowing is all client-side on the cached result set, so changing a filter
   // never re-queries the embedding model.
   const kindOf = (h) => (isInkMark(h) ? "ink" : "text");
-  const byColorTag = base.filter((h) => (hlsView.color === "all" || h.color === hlsView.color)
+  const byColorTag = base.filter((h) => (hlsView.color === "all" || hlColorIs(h, hlsView.color))
     && (hlsView.kind === "all" || kindOf(h) === hlsView.kind)
     && (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
     && inYearRange(h));
@@ -1224,15 +1234,19 @@ async function renderHighlightsView() {
   colors.innerHTML = "";
   const pool = base.filter((h) => (!hlsView.tag || (h.tags || []).includes(hlsView.tag))
     && (!hlsView.paper || h.paper_id === hlsView.paper) && inYearRange(h));
-  renderKindChips(pool.filter((h) => hlsView.color === "all" || h.color === hlsView.color), all, kindOf);
+  renderKindChips(pool.filter((h) => hlsView.color === "all" || hlColorIs(h, hlsView.color)), all, kindOf);
   const colorPool = pool.filter((h) => hlsView.kind === "all" || kindOf(h) === hlsView.kind);
-  for (const c of ["all", ...HL_ORDER]) {
-    const n = c === "all" ? colorPool.length : colorPool.filter((h) => h.color === c).length;
+  for (const c of ["all", ...HL_ORDER, "custom"]) {
+    const n = c === "all" ? colorPool.length : colorPool.filter((h) => hlColorIs(h, c)).length;
     if (c !== "all" && !n && hlsView.color !== c) continue;
     const b = el("button", "chip");
     b.type = "button";
     b.setAttribute("aria-pressed", String(hlsView.color === c));
-    if (c !== "all") { const d = el("span", "dot"); d.style.background = HL_SOLID[c]; b.append(d); }
+    if (c !== "all") {
+      const d = el("span", c === "custom" ? "dot dot-custom" : "dot");
+      if (c !== "custom") d.style.background = HL_SOLID[c];
+      b.append(d);
+    }
     b.append((c === "all" ? "All colours" : c[0].toUpperCase() + c.slice(1)) + " ", el("span", "chip-n", String(n)));
     b.addEventListener("click", () => { hlsView.color = c; renderHighlightsView(); });
     colors.append(b);
@@ -2022,7 +2036,7 @@ function drawPageHighlights(p) {
       d.style.top = (r.y * 100) + "%";
       d.style.width = (r.w * 100) + "%";
       d.style.height = (r.h * 100) + "%";
-      d.style.background = HL_COLORS[h.color] || HL_COLORS.yellow;
+      d.style.background = hlFill(h.color);
       d.title = h.text || h.note || "";
       p.hlLayer.appendChild(d);
     }
@@ -2081,6 +2095,13 @@ const INK_TOOLS = [
   ["arrow", "Arrow", ""],
   ["eraser", "Eraser", "E"],
 ];
+// Two tools draw on the page. Highlight saves what you draw to Highlights, in
+// the highlight colours; Annotate PDF only marks the page (a mark stays out of
+// the lists), with all the shapes and pen colours.
+const INK_MODES = {
+  highlight: { label: "Highlight", tools: ["pen", "highlighter", "underline", "eraser"] },
+  annotate: { label: "Annotate PDF", tools: ["pen", "highlighter", "underline", "box", "ellipse", "arrow", "eraser"] },
+};
 // [id, stroke colour, the highlight colour name it files under]
 const INK_COLORS = [
   ["red", "#c0392b", "pink"],
@@ -2096,17 +2117,29 @@ const INK_WIDTH_RANGE = {
   line: [0.001, 0.008],
   highlighter: [0.005, 0.03],
 };
-const INK_PREFS_KEY = "monallab.ink.v1"; // colour and width, per browser
+const INK_PREFS_KEY = "monallab.ink.v2"; // colour and width per tool, per browser
+// The Highlight tool's colours are the highlight colours.
+const HL_INK_COLORS = () => HL_ORDER.map((n) => [n, HL_SOLID[n], n]);
+const inkPrefsFor = (line, highlighter) => ({
+  color: { line, highlighter },
+  custom: { line: "", highlighter: "" }, // the last picked colour, per family
+  size: { line: 3, highlighter: 4 },     // the width slider, 1..INK_SIZE_MAX
+  last: "pen",                           // what the tool's button turns on
+});
 const INK_MAX_POINTS = 5000; // the server's limit per mark (#120)
 const INK_SHAPES = new Set(["underline", "box", "ellipse", "arrow"]);
 
 const ink = {
   tool: null,        // null = text selection; otherwise a tool id
-  last: "pen",       // what M turns on
+  mode: "annotate",  // which tool: "highlight" or "annotate" (INK_MODES)
+  // Each tool keeps its own colours, widths and last tool; `color`, `custom`,
+  // `size` and `last` below are the current tool's (see setInkMode).
+  prefs: { annotate: inkPrefsFor("red", "yellow"), highlight: inkPrefsFor("orange", "yellow") },
+  last: "pen",
   // A preset's id, or "#rrggbb" picked with the colour picker.
-  color: { line: "red", highlighter: "yellow" },
-  custom: { line: "", highlighter: "" }, // the last picked colour, per family
-  size: { line: 3, highlighter: 4 },     // the width slider, 1..INK_SIZE_MAX
+  color: null,
+  custom: null,
+  size: null,
   drawing: null,     // the stroke being drawn: { page, tool, color, width, points, el }
   undo: [],          // ids of marks made in this session, newest last
   erasing: null,     // the eraser drag under way: { id } of its pointer
@@ -2117,6 +2150,30 @@ const ink = {
   lastPointer: "",   // pointerType of the last press on a page
 };
 
+ink.color = ink.prefs.annotate.color;
+ink.custom = ink.prefs.annotate.custom;
+ink.size = ink.prefs.annotate.size;
+
+// Switch between the Highlight and Annotate PDF tools (each with its settings).
+function setInkMode(mode) {
+  if (!INK_MODES[mode] || mode === ink.mode) return;
+  ink.prefs[ink.mode].last = ink.last;
+  ink.mode = mode;
+  const pr = ink.prefs[mode];
+  ink.color = pr.color;
+  ink.custom = pr.custom;
+  ink.size = pr.size;
+  ink.last = pr.last;
+  $("#ink-colors").dataset.built = ""; // its swatches differ per tool
+}
+
+// Open a tool with the drawing tool it had last.
+function startInk(mode) {
+  setInkMode(mode);
+  setInkTool(ink.last);
+}
+
+const inkPalette = () => (ink.mode === "highlight" ? HL_INK_COLORS() : INK_COLORS);
 const inkFamily = (tool) => (tool === "highlighter" ? "highlighter" : "line");
 const isInkHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 
@@ -2124,8 +2181,8 @@ const isInkHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 function nearestInkColor(hex) {
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [r, g, b] = rgb(hex);
-  let best = INK_COLORS[0], bestD = Infinity;
-  for (const c of INK_COLORS) {
+  let best = inkPalette()[0], bestD = Infinity;
+  for (const c of inkPalette()) {
     const [r2, g2, b2] = rgb(c[1]);
     const d = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
     if (d < bestD) { best = c; bestD = d; }
@@ -2133,11 +2190,17 @@ function nearestInkColor(hex) {
   return best;
 }
 
-// [id, stroke colour, highlight colour name]; a picked colour's id is "custom".
+// [id, stroke colour, highlight colour]; a picked colour's id is "custom".
+// A highlight keeps the colour you picked; a page mark files under the nearest
+// preset's name.
 function inkColor(tool) {
   const c = ink.color[inkFamily(tool)];
-  if (isInkHex(c)) return ["custom", c.toLowerCase(), nearestInkColor(c)[2]];
-  return INK_COLORS.find((x) => x[0] === c) || INK_COLORS[0];
+  if (isInkHex(c)) {
+    const hex = c.toLowerCase();
+    return ["custom", hex, ink.mode === "highlight" ? hex : nearestInkColor(c)[2]];
+  }
+  const pal = inkPalette();
+  return pal.find((x) => x[0] === c) || pal[0];
 }
 const inkColorName = (tool) => {
   const [id, hex] = inkColor(tool);
@@ -2153,20 +2216,29 @@ function inkWidth(tool) {
 // Colour and width are remembered in this browser (a convenience only).
 function loadInkPrefs() {
   try {
-    const v = JSON.parse(localStorage.getItem(INK_PREFS_KEY) || "null");
-    if (!v) return;
-    for (const f of ["line", "highlighter"]) {
-      const c = v.color && v.color[f];
-      if (isInkHex(c) || INK_COLORS.some((x) => x[0] === c)) ink.color[f] = c;
-      if (v.custom && isInkHex(v.custom[f])) ink.custom[f] = v.custom[f];
-      const n = v.size && Number(v.size[f]);
-      if (n >= 1 && n <= INK_SIZE_MAX) ink.size[f] = Math.round(n);
+    const all = JSON.parse(localStorage.getItem(INK_PREFS_KEY) || "null");
+    if (!all) return;
+    for (const mode of Object.keys(INK_MODES)) {
+      const v = all[mode];
+      const pr = ink.prefs[mode];
+      if (!v) continue;
+      const names = (mode === "highlight" ? HL_INK_COLORS() : INK_COLORS).map((x) => x[0]);
+      for (const f of ["line", "highlighter"]) {
+        const c = v.color && v.color[f];
+        if (isInkHex(c) || names.includes(c)) pr.color[f] = c;
+        if (v.custom && isInkHex(v.custom[f])) pr.custom[f] = v.custom[f];
+        const n = v.size && Number(v.size[f]);
+        if (n >= 1 && n <= INK_SIZE_MAX) pr.size[f] = Math.round(n);
+      }
+      if (INK_MODES[mode].tools.includes(v.last) && v.last !== "eraser") pr.last = v.last;
     }
+    ink.last = ink.prefs[ink.mode].last;
   } catch (e) { /* no storage here */ }
 }
 function saveInkPrefs() {
   try {
-    localStorage.setItem(INK_PREFS_KEY, JSON.stringify({ color: ink.color, custom: ink.custom, size: ink.size }));
+    ink.prefs[ink.mode].last = ink.last;
+    localStorage.setItem(INK_PREFS_KEY, JSON.stringify(ink.prefs));
   } catch (e) { /* no storage here */ }
 }
 
@@ -2472,12 +2544,13 @@ function renderLiveStroke(p) {
 
 async function saveInkMark(p, stroke, liveEl) {
   const color = inkColor(stroke.tool)[2];
+  const toList = ink.mode === "highlight";
   try {
     const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // Kept on the page; it joins Highlights only if you add it (click it).
-      body: JSON.stringify({ kind: "ink", page: p.num, note: "", color, tags: [], strokes: [stroke], listed: false }),
+      // The Highlight tool saves to Highlights; Annotate PDF only marks the page.
+      body: JSON.stringify({ kind: "ink", page: p.num, note: "", color, tags: [], strokes: [stroke], listed: toList }),
     });
     ink.undo.push(out.id);
     // The server's copy (simplified, rounded, with its box) replaces the drawn one.
@@ -2487,7 +2560,9 @@ async function saveInkMark(p, stroke, liveEl) {
     });
     drawPageInk(p);
     renderHighlights();
-    setStatus(`${inkLabel({ strokes: [stroke] })} saved on the page — click it to add it to Highlights · Ctrl+Z to undo`);
+    setStatus(toList
+      ? `${inkLabel({ strokes: [stroke] })} saved to Highlights · Ctrl+Z to undo`
+      : `${inkLabel({ strokes: [stroke] })} saved on the page (not in Highlights) · Ctrl+Z to undo`);
     refreshCurrentPaperMeta().catch(() => {});
   } catch (e) {
     if (liveEl) liveEl.remove();
@@ -2528,10 +2603,11 @@ function inkSegments(stroke) {
 
 // The ink mark under a point on page `pageNum`, or null. Distances are in page
 // widths, so the reach is the same at every zoom.
-function inkMarkAt(pageNum, [x, y], aspect = 1) {
+function inkMarkAt(pageNum, [x, y], aspect = 1, only = null) {
   let best = null;
   let bestD = Infinity;
   for (const h of inkMarks(pageNum)) {
+    if (only && !only(h)) continue;
     for (const s of h.strokes) {
       const reach = Math.max(s.width / 2, 0.006);
       for (const [a, b] of inkSegments(s)) {
@@ -2551,8 +2627,23 @@ function onEraserPointer(e, p) {
   }
   if (e.type === "pointerup" || e.type === "pointercancel") { ink.erasing = null; return; }
   if (!ink.erasing) return;
-  const h = inkMarkAt(p.num, inkPoint(e, p), p.base.height / p.base.width);
-  if (!h || ink.erased.has(h.id)) return;
+  // Each tool's eraser takes only its own marks: annotating can't wipe a
+  // highlight by accident, and the other way round.
+  const mine = (x) => (ink.mode === "highlight") === hlListed(x);
+  const pt = inkPoint(e, p);
+  const aspect = p.base.height / p.base.width;
+  const h = inkMarkAt(p.num, pt, aspect, mine);
+  if (!h) {
+    const other = inkMarkAt(p.num, pt, aspect);
+    if (other && !ink.erased.has(other.id)) {
+      ink.erased.add(other.id); // say it once per drag
+      setStatus(ink.mode === "highlight"
+        ? "that mark is a page annotation — erase it with Annotate PDF"
+        : "that mark is a highlight — erase it with the Highlight tool");
+    }
+    return;
+  }
+  if (ink.erased.has(h.id)) return;
   ink.erased.add(h.id);
   eraseInkMark(h);
 }
@@ -2599,7 +2690,8 @@ async function undoInk() {
 // ---- the tool menu ------------------------------------------------------------
 
 function setInkTool(tool) {
-  const next = !tool || tool === "text" ? null : tool;
+  let next = !tool || tool === "text" ? null : tool;
+  if (next && !INK_MODES[ink.mode].tools.includes(next)) next = "pen"; // not in this tool
   if (next && activeCapture) activeCapture.cancel(); // equation mode and markup don't mix
   ink.tool = next;
   if (next) closeInkPop();
@@ -2612,9 +2704,15 @@ function setInkTool(tool) {
   pages.classList.toggle("ink-active", !!next);
   pages.dataset.inkTool = next || "";
   $("#ink-btn-label").textContent = next ? (INK_TOOLS.find((t) => t[0] === next) || [, "Markup"])[1] : "Markup";
-  // Marking up shows the pill; otherwise the round ✎ button.
+  // Drawing shows the pill; otherwise the two round buttons.
   $("#ink-bar").hidden = !next;
+  $("#ink-bar").dataset.mode = ink.mode;
+  pages.dataset.inkMode = next ? ink.mode : "";
   $("#ink-fab").hidden = !!next;
+  $("#ink-fab-hl").hidden = !!next;
+  for (const b of document.querySelectorAll("#ink-modes [data-mode]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === ink.mode));
+  }
   if (!next) toggleInkMenu(false);
   renderInkMenu();
 }
@@ -2629,8 +2727,9 @@ function renderInkMenu() {
   // The tools, as icons in the pill. "Text" is the pill's Done button.
   const tools = $("#ink-tools");
   tools.innerHTML = "";
+  const allowed = INK_MODES[ink.mode].tools;
   for (const [id, label, key] of INK_TOOLS) {
-    if (id === "text") continue;
+    if (!allowed.includes(id)) continue;
     const b = el("button", "ink-tool");
     b.type = "button";
     b.dataset.tool = id;
@@ -2649,6 +2748,7 @@ function renderInkMenu() {
   syncInkMenu();
 }
 
+const inkFab = (mode) => $(mode === "highlight" ? "#ink-fab-hl" : "#ink-fab");
 const inkMenuTool = () => (ink.tool && ink.tool !== "eraser" ? ink.tool : ink.last);
 
 // Pick a colour for the current tool's family; a stopped tool starts again.
@@ -2665,10 +2765,10 @@ function pickInkColor(c) {
 // the system colour picker is open would cut it off from its input.
 function buildInkMenu() {
   const colors = $("#ink-colors");
-  if (colors.dataset.built === "1") return;
-  colors.dataset.built = "1";
+  if (colors.dataset.built === ink.mode) return;
+  colors.dataset.built = ink.mode;
   colors.innerHTML = "";
-  for (const [id, hex] of INK_COLORS) {
+  for (const [id, hex] of inkPalette()) {
     const b = el("button", "ink-color");
     b.type = "button";
     b.dataset.color = id;
@@ -2710,6 +2810,8 @@ function buildInkMenu() {
   colors.append(custom, input);
 
   const range = $("#ink-size");
+  if (range.dataset.wired) return;
+  range.dataset.wired = "1";
   range.max = String(INK_SIZE_MAX);
   range.addEventListener("input", () => {
     ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value)) || 1));
@@ -3529,9 +3631,48 @@ function onSelectionChange() {
 }
 
 function setHlColor(color) {
-  if (color && HL_COLORS[color]) state.hlColor = color;
+  if (color && (HL_COLORS[color] || isHexColor(color))) state.hlColor = isHexColor(color) ? color.toLowerCase() : color;
   document.querySelectorAll("#swatches .swatch").forEach((b) => {
-    b.classList.toggle("active", b.dataset.color === state.hlColor);
+    b.classList.toggle("active", !!b.dataset.color && b.dataset.color === state.hlColor);
+  });
+}
+
+// Your own highlight colour: a swatch of it once picked (a click highlights in
+// it, like the others), and the colour wheel to pick a new one.
+const HL_MINE_KEY = "monallab.hl-color.v1";
+function showHlMine(hex) {
+  const mine = $("#hl-mine");
+  if (!isHexColor(hex)) { mine.hidden = true; return; }
+  mine.hidden = false;
+  mine.dataset.color = hex.toLowerCase();
+  mine.style.background = hex;
+  mine.setAttribute("aria-label", `Your colour ${hex.toLowerCase()}`);
+  mine.setAttribute("title", `Your colour ${hex.toLowerCase()}`);
+}
+function wireHlMine() {
+  let saved = "";
+  try { saved = localStorage.getItem(HL_MINE_KEY) || ""; } catch (e) { /* no storage */ }
+  showHlMine(saved);
+  const input = $("#hl-color-input");
+  let kept = null; // the selection, kept while the system picker has focus
+  $("#hl-custom").addEventListener("click", () => {
+    const sel = window.getSelection && window.getSelection();
+    kept = sel && sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    input.value = $("#hl-mine").dataset.color || "#ffd54a";
+    if (typeof input.showPicker === "function") {
+      try { input.showPicker(); return; } catch (e) { /* fall back to click */ }
+    }
+    input.click();
+  });
+  input.addEventListener("change", () => {
+    const hex = input.value.toLowerCase();
+    if (!isHexColor(hex)) return;
+    try { localStorage.setItem(HL_MINE_KEY, hex); } catch (e) { /* no storage */ }
+    showHlMine(hex);
+    const sel = window.getSelection && window.getSelection();
+    if (kept && sel && sel.removeAllRanges) { sel.removeAllRanges(); sel.addRange(kept); }
+    kept = null;
+    makeHighlight(hex);
   });
 }
 
@@ -5870,7 +6011,7 @@ function renderHighlights() {
     const card = el("div", "hl");
     card.tabIndex = 0; // focusable, so "n" knows which highlight you mean
     card.dataset.hid = h.id;
-    if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
+    card.style.borderLeftColor = hlSolid(h.color);
     const isInk = h.kind === "ink";
     if (isInk) card.classList.add("ink");
     // An ink mark has no text: its note, or what kind of mark it is.
@@ -6315,12 +6456,16 @@ $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
 $("#eq-mode").addEventListener("click", startEquationCapture);
 $("#ink-btn").addEventListener("click", () => toggleInkMenu());
-$("#ink-fab").addEventListener("click", () => {
-  setInkTool(ink.last);
+for (const [btn, mode] of [["#ink-fab", "annotate"], ["#ink-fab-hl", "highlight"]]) $(btn).addEventListener("click", () => {
+  startInk(mode);
   const on = document.querySelector("#ink-tools [aria-pressed='true']");
   if (on) on.focus();
 });
-$("#ink-done").addEventListener("click", () => { setInkTool(null); $("#ink-fab").focus(); });
+$("#ink-done").addEventListener("click", () => { const m = ink.mode; setInkTool(null); inkFab(m).focus(); });
+// The pill says which tool is on, and switches between them.
+for (const b of document.querySelectorAll("#ink-modes [data-mode]")) {
+  b.addEventListener("click", () => startInk(b.dataset.mode));
+}
 $("#ink-undo").addEventListener("click", () => { if (ink.undo.length) undoInk(); else setStatus("nothing to undo"); });
 loadInkPrefs();
 renderInkMenu();
@@ -6340,9 +6485,11 @@ document.addEventListener("click", (e) => {
 });
 $("#make-highlight-note").addEventListener("click", () => makeHighlight(null, true));
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
+  if (b.classList.contains("swatch-custom")) return; // the colour wheel, below
   // mousedown would clear the selection before we read it; click keeps it.
   b.addEventListener("click", () => makeHighlight(b.dataset.color));
 });
+wireHlMine();
 setHlColor(state.hlColor); // mark the default swatch active
 $("#reindex").addEventListener("click", reindex); // also in Ctrl K
 
@@ -6538,7 +6685,7 @@ document.addEventListener("keydown", (e) => {
   if (cmdk.open) return; // the palette handles its own keys
   // Markup (#121): Esc closes its menu, then goes back to text selection.
   if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
-  if (e.key === "Escape" && ink.tool) { setInkTool(null); $("#ink-fab").focus(); return; }
+  if (e.key === "Escape" && ink.tool) { const m = ink.mode; setInkTool(null); inkFab(m).focus(); return; }
   if (e.key === "Escape" && closeInkPop()) return; // a mark's menu
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
@@ -6559,8 +6706,10 @@ document.addEventListener("keydown", (e) => {
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      // M turns markup on (with the last tool) or off.
-      if (k === "m") { setInkTool(ink.tool ? null : ink.last); e.preventDefault(); return; }
+      // M opens Annotate PDF and H the Highlight tool (each with its last
+      // drawing tool); M closes either.
+      if (k === "m") { if (ink.tool) setInkTool(null); else startInk("annotate"); e.preventDefault(); return; }
+      if (k === "h" && !ink.tool) { startInk("highlight"); e.preventDefault(); return; }
       // While marking up, P / H / E pick the pen, highlighter and eraser; the
       // rest of the time they keep their jobs (panel, Equation).
       const pick = ink.tool && { p: "pen", h: "highlighter", e: "eraser" }[k];

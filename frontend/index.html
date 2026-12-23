@@ -378,13 +378,23 @@
             </div>
           </div>
           <div id="pages" class="pages" tabindex="0"></div>
-          <!-- Freehand markup (#121), floating over the pages: a round ✎ button
-               (M) opens a pill of tools along the bottom, close to where you
-               draw; Done or Esc goes back to text selection. -->
+          <!-- Drawing on the page (#121), floating over the pages: Highlight (H)
+               saves what you draw to Highlights; Annotate PDF (M) only marks the
+               page. Either opens a pill of tools along the bottom, close to where
+               you draw; Done or Esc goes back to text selection. -->
           <div class="ink-dock" id="ink-dock" hidden>
-            <button id="ink-fab" class="ink-fab" type="button" aria-label="Mark up the page (M)"
-                    title="Mark up the page: pen, highlighter, shapes, eraser (M)"><span class="ink-ic" data-tool="pen" aria-hidden="true"></span></button>
-            <div id="ink-bar" class="ink-bar" role="toolbar" aria-label="Markup tools" hidden>
+            <div class="ink-fabs">
+              <button id="ink-fab-hl" class="ink-fab ink-fab-hl" type="button" data-label="Highlight" aria-label="Highlight (H)"
+                      title="Highlight: pen, highlighter, underline — saved to Highlights (H)"><span class="ink-ic" data-tool="highlighter" aria-hidden="true"></span></button>
+              <button id="ink-fab" class="ink-fab" type="button" data-label="Annotate PDF" aria-label="Annotate PDF (M)"
+                      title="Annotate PDF: pen, shapes, arrows — on the page only, not in Highlights (M)"><span class="ink-ic" data-tool="pen" aria-hidden="true"></span></button>
+            </div>
+            <div id="ink-bar" class="ink-bar" role="toolbar" aria-label="Drawing tools" hidden>
+              <div class="ink-modes" id="ink-modes" role="group" aria-label="Saved to">
+                <button type="button" data-mode="highlight" aria-pressed="false" title="Saved to Highlights (H)">Highlight</button>
+                <button type="button" data-mode="annotate" aria-pressed="false" title="On the page only (M)">Annotate</button>
+              </div>
+              <span class="ink-sep" aria-hidden="true"></span>
               <div class="ink-row" role="group" aria-label="Tool" id="ink-tools"></div>
               <span class="ink-sep" aria-hidden="true"></span>
               <span class="ink-wrap">
@@ -397,7 +407,7 @@
                     <input id="ink-size" class="ink-size" type="range" min="1" max="10" step="1" value="3">
                     <span class="ink-size-preview" aria-hidden="true"><span class="ink-size-line"></span></span>
                   </div>
-                  <p class="ink-hint">Marks stay on the page; click one later to add it to Highlights. P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
+                  <p class="ink-hint">Highlight saves to Highlights; Annotate stays on the page. Click a mark later to move it. P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
                 </div>
               </span>
               <span class="ink-sep" aria-hidden="true"></span>
@@ -492,6 +502,9 @@
       <button type="button" class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
       <button type="button" class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
       <button type="button" class="swatch" data-color="orange" title="Orange" aria-label="Orange"></button>
+      <button type="button" class="swatch" id="hl-mine" hidden title="Your colour" aria-label="Your colour"></button>
+      <button type="button" class="swatch swatch-custom" id="hl-custom" title="Pick your own highlight colour" aria-label="Pick your own highlight colour"></button>
+      <input type="color" id="hl-color-input" class="ink-color-input" tabindex="-1" aria-hidden="true">
     </span>
   </div>
 
