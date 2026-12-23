@@ -6595,6 +6595,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Go to the Matrix", run: go("#/matrix") },
     { label: "Open Vision (images)", run: () => { location.href = "vision/#images"; } },
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
+    { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },
     { label: "Import a .bib or CSL-JSON file…", run: () => $("#papers-importbib").click() },
     { label: "Check arXiv for newer versions", run: () => $("#papers-checkarxiv").click() },
     { label: "Rebuild the search index", hint: "Reindex", run: reindex },
@@ -7067,6 +7068,391 @@ $("#papers-exportbib").addEventListener("click", () => {
   // The endpoint sets Content-Disposition, so a plain navigation downloads it.
   window.location.href = "/api/export/bib";
 });
+// ---- Add a paper (#143) ------------------------------------------------------
+// One dialog for three ways in: search OpenAlex (a title, author, DOI, arXiv id,
+// OpenAlex id, or a Google Scholar link with the title in it), paste BibTeX
+// (Google Scholar's Cite → BibTeX; the import of #59), or bring the PDF itself.
+// A search result is added through /api/citations/add with its OpenAlex id,
+// which also fetches its open-access PDF (#113). An uploaded PDF is read on the
+// server without the network; it is looked up on OpenAlex only for an open
+// paper, or when you ask.
+
+const addp = { open: false, back: null, upload: null };
+
+function openAddPaper() {
+  if (addp.open) return;
+  addp.open = true;
+  addp.back = document.activeElement;
+  $("#addp").hidden = false;
+  $("#addp-q").focus();
+}
+
+function closeAddPaper(restoreFocus = true) {
+  if (!addp.open) return;
+  addp.open = false;
+  $("#addp").hidden = true;
+  addp.upload = null;
+  renderAddPdf();
+  $("#addp-results").innerHTML = "";
+  if (restoreFocus && addp.back && addp.back.focus) addp.back.focus();
+  addp.back = null;
+}
+
+const looksLikeBib = (t) => /^\s*(@\w|\[\s*\{|\{\s*")/.test(t);
+const shortAuthors = (a) => (!a || !a.length ? "" : a.length > 2 ? `${a[0]} et al.` : a.join(", "));
+
+function addpMessage(text, error = false) {
+  const box = $("#addp-results");
+  box.innerHTML = "";
+  box.append(el("p", error ? "addp-msg error" : "addp-msg", text));
+}
+
+async function addpSubmit() {
+  const q = $("#addp-q").value.trim();
+  if (!q) return;
+  if (looksLikeBib(q)) { await addpImportBib(q); return; }
+  addpMessage("Searching OpenAlex…");
+  try {
+    renderAddResults(await api(`/api/add/find?q=${encodeURIComponent(q)}`));
+  } catch (e) {
+    addpMessage(looksLikeOldServer(e) ? `Adding papers needs a newer server: ${STALE_SERVER}` : e.message, true);
+  }
+}
+
+async function addpImportBib(text) {
+  addpMessage("Importing…");
+  try {
+    const out = await api("/api/import/bib", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const bits = [`${out.created} added`];
+    if (out.updated) bits.push(`${out.updated} updated`);
+    addpMessage(`Imported: ${bits.join(", ")}. Their PDFs can be fetched with “Get missing PDFs”.`);
+    $("#addp-q").value = "";
+    await refreshLibrary();
+    renderPapers();
+    setStatus(`${bits.join(", ")} — run Reindex to search them`);
+  } catch (e) {
+    addpMessage("import failed: " + e.message, true);
+  }
+}
+
+function renderAddResults(out) {
+  const box = $("#addp-results");
+  box.innerHTML = "";
+  if (out.via === "scholar") box.append(el("p", "addp-msg", "Searching by the title in the Google Scholar link."));
+  if (!out.results.length) {
+    box.append(el("p", "addp-msg", out.kind === "text"
+      ? "Nothing found on OpenAlex. Try the exact title, or its DOI."
+      : "OpenAlex doesn't know that id. Try the title instead."));
+    return;
+  }
+  for (const rec of out.results) box.append(addResultRow(rec));
+}
+
+function addResultRow(rec) {
+  const row = el("div", "addp-row");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", rec.title);
+  const main = el("div", "addp-main");
+  main.append(el("div", "addp-title", rec.title || "(untitled)"));
+  main.append(el("div", "addp-meta", [shortAuthors(rec.authors), rec.year, rec.venue].filter(Boolean).join(" · ")));
+  const badges = el("div", "addp-badges");
+  badges.append(el("span", rec.has_free_pdf ? "addp-badge free" : "addp-badge",
+    rec.has_free_pdf ? "Free PDF" : "No free PDF"));
+  if (rec.cited_by_count) badges.append(el("span", "addp-badge", `cited ${rec.cited_by_count}`));
+  main.append(badges);
+  const btn = el("button", null, rec.in_library ? "Open" : "Add");
+  btn.type = "button";
+  btn.title = rec.in_library ? "It's in your library: open it" : "Add it to your library, with its PDF if there's a free one";
+  btn.addEventListener("click", () => (rec.in_library ? addpOpen(rec.in_library) : addFromOpenAlex(rec, btn)));
+  row.append(main, btn);
+  return row;
+}
+
+function addpOpen(pid) {
+  closeAddPaper(false);
+  location.hash = `#/paper/${encodeURIComponent(pid)}`;
+}
+
+async function addFromOpenAlex(rec, btn) {
+  btn.disabled = true;
+  btn.textContent = "Adding…";
+  try {
+    const out = await api("/api/citations/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ openalex_id: rec.openalex_id }),
+    });
+    rec.in_library = out.paper_id;
+    btn.textContent = "Open";
+    btn.disabled = false;
+    btn.title = "It's in your library: open it";
+    setStatus(`added “${out.title || rec.title}” — ${out.has_pdf ? "with its PDF" : "no free PDF; you can upload one"}`);
+    await refreshLibrary();
+    renderPapers();
+  } catch (e) {
+    btn.textContent = "Add";
+    btn.disabled = false;
+    setStatus("add failed: " + e.message, "error");
+  }
+}
+
+// --- an uploaded PDF ---
+
+async function uploadAddPdf(file) {
+  if (!file) return;
+  if (!(file.type === "application/pdf" || /\.pdf$/i.test(file.name || ""))) {
+    addp.upload = null;
+    renderAddPdf("That isn't a PDF.");
+    return;
+  }
+  openAddPaper();
+  $("#addp-results").innerHTML = ""; // one thing at a time: the PDF's form
+  addp.upload = { name: file.name || "PDF", reading: true };
+  renderAddPdf();
+  try {
+    const out = await api("/api/add/pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file });
+    const f = out.found || {};
+    addp.upload = {
+      name: file.name || "PDF", token: out.token, found: f,
+      tier: $("#addp-private").checked ? "private" : "open_access",
+      candidates: null, looked: false, looking: false, note: "", attach: "",
+      form: { title: f.title || "", authors: "", year: "", venue: "", doi: f.doi || "" },
+    };
+    renderAddPdf();
+    lookupUpload();
+  } catch (e) {
+    addp.upload = null;
+    renderAddPdf(looksLikeOldServer(e) ? `Uploading needs a newer server: ${STALE_SERVER}` : "upload failed: " + e.message);
+  }
+}
+
+// What to look the upload up by: its DOI (an arXiv id comes as its DOI), else its title.
+const uploadQuery = (u) => u.found.doi || u.found.title || "";
+
+async function lookupUpload(force = false) {
+  const u = addp.upload;
+  if (!u || !u.token || u.looking) return;
+  if (u.tier !== "open_access" && !force) { renderAddPdf(); return; } // private: only when asked
+  const q = uploadQuery(u);
+  if (!q) { u.looked = true; u.note = "Nothing in the file to look it up by: fill in its details."; renderAddPdf(); return; }
+  u.looking = true;
+  renderAddPdf();
+  try {
+    const out = await api(`/api/add/find?q=${encodeURIComponent(q)}`);
+    u.candidates = out.results.slice(0, 3);
+    u.note = u.candidates.length ? "" : "OpenAlex has no match: fill in its details.";
+    if (u.candidates.length && (out.kind === "doi" || u.candidates.length === 1)) chooseCandidate(u, 0);
+  } catch (e) {
+    u.candidates = [];
+    u.note = e.message;
+  }
+  u.looking = false;
+  u.looked = true;
+  renderAddPdf();
+}
+
+function chooseCandidate(u, i) {
+  u.choice = i;
+  const rec = u.candidates[i];
+  if (!rec) return;
+  u.form = {
+    title: rec.title || u.form.title, authors: (rec.authors || []).join("; "),
+    year: rec.year ? String(rec.year) : "", venue: rec.venue || "", doi: rec.doi || u.form.doi,
+  };
+  // The paper is already in the library without a PDF: attach this one to it.
+  const mine = rec.in_library && lib.byId.get(rec.in_library);
+  if (mine && !mine.has_pdf) u.attach = rec.in_library;
+  u.note = mine && mine.has_pdf ? "This paper is already in your library, with a PDF." : "";
+}
+
+function renderAddPdf(message = "") {
+  const box = $("#addp-pdf");
+  box.innerHTML = "";
+  const u = addp.upload;
+  box.hidden = !u && !message;
+  if (!u) {
+    if (message) box.append(el("p", "addp-msg error", message));
+    return;
+  }
+  box.append(el("div", "addp-pdf-head", u.reading ? `Reading ${u.name}…` : u.name));
+  if (u.reading) return;
+
+  const f = u.found;
+  const bits = [];
+  if (f.doi) bits.push(`DOI ${f.doi}`);
+  if (f.title) bits.push(`title “${f.title}”`);
+  box.append(el("div", "addp-found", bits.length ? `Read from the file: ${bits.join(" · ")}` : "Nothing identifying in the file."));
+
+  const tiers = el("fieldset", "addp-tiers");
+  tiers.append(el("legend", "visually-hidden", "Where it goes"));
+  for (const [val, label, hint] of [
+    ["open_access", "Open access", "its details are looked up online"],
+    ["private", "Private", "stays on this computer"],
+  ]) {
+    const lab = el("label");
+    const r = el("input");
+    r.type = "radio";
+    r.name = "addp-tier";
+    r.value = val;
+    r.checked = u.tier === val;
+    r.addEventListener("change", () => { u.tier = val; if (val === "open_access" && !u.looked) lookupUpload(); else renderAddPdf(); });
+    lab.append(r, el("span", null, label), el("span", "muted", `— ${hint}`));
+    tiers.append(lab);
+  }
+  box.append(tiers);
+
+  if (u.looking) box.append(el("p", "addp-msg", "Looking it up on OpenAlex…"));
+  else if (u.candidates && u.candidates.length) {
+    const cands = el("div", "addp-cands");
+    cands.setAttribute("role", "radiogroup");
+    cands.setAttribute("aria-label", "Which paper is it?");
+    u.candidates.forEach((rec, i) => {
+      const lab = el("label");
+      const r = el("input");
+      r.type = "radio";
+      r.name = "addp-cand";
+      r.checked = u.choice === i;
+      r.addEventListener("change", () => { chooseCandidate(u, i); renderAddPdf(); });
+      lab.append(r, el("span", null, [rec.title, shortAuthors(rec.authors), rec.year].filter(Boolean).join(" · ")));
+      cands.append(lab);
+    });
+    box.append(cands);
+  } else if (u.tier === "private" && !u.looked && uploadQuery(u)) {
+    const look = el("button", null, "Look it up on OpenAlex");
+    look.type = "button";
+    look.title = "Sends only its DOI or title, never the file";
+    look.addEventListener("click", () => lookupUpload(true));
+    box.append(look);
+  }
+  if (u.note) box.append(el("p", "addp-msg", u.note));
+
+  const fields = el("div", "addp-fields");
+  const field = (key, label, wide, type = "text") => {
+    const lab = el("label", wide ? "wide" : null, label);
+    const input = el("input");
+    input.type = type;
+    input.dataset.field = key;
+    input.value = u.form[key] || "";
+    input.addEventListener("input", () => { u.form[key] = input.value; });
+    lab.append(input);
+    fields.append(lab);
+  };
+  field("title", "Title", true);
+  field("authors", "Authors (separated by ;)", true);
+  field("year", "Year", false, "number");
+  field("venue", "Venue", false);
+  field("doi", "DOI", true);
+  const orphans = lib.papers.filter((p) => !p.has_pdf);
+  if (orphans.length) {
+    const lab = el("label", "wide", "Or attach it to a paper that has no PDF");
+    const sel = el("select");
+    sel.dataset.field = "attach";
+    const none = el("option", null, "— no, add it as a new paper —");
+    none.value = "";
+    sel.append(none);
+    for (const p of orphans) {
+      const o = el("option", null, p.title || p.paper_id);
+      o.value = p.paper_id;
+      o.selected = u.attach === p.paper_id;
+      sel.append(o);
+    }
+    sel.value = u.attach || "";
+    sel.addEventListener("change", () => { u.attach = sel.value; renderAddPdf(); });
+    lab.append(sel);
+    fields.append(lab);
+  }
+  box.append(fields);
+
+  const acts = el("div", "addp-acts");
+  const go = el("button", "primary", u.attach ? "Attach PDF" : "Add paper");
+  go.type = "button";
+  go.id = "addp-pdf-go";
+  go.addEventListener("click", () => commitUpload());
+  const cancel = el("button", null, "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => { addp.upload = null; renderAddPdf(); });
+  acts.append(go, cancel);
+  box.append(acts);
+  if (message) box.append(el("p", "addp-msg", message));
+}
+
+async function commitUpload(attachTo) {
+  const u = addp.upload;
+  if (!u || !u.token) return;
+  const attach = attachTo || u.attach;
+  const body = attach ? { attach_to: attach } : {
+    tier: u.tier,
+    title: u.form.title.trim(),
+    authors: u.form.authors.split(/;|\n/).map((a) => a.trim()).filter(Boolean),
+    year: parseInt(u.form.year, 10) || null,
+    venue: u.form.venue.trim(),
+    doi: u.form.doi.trim(),
+  };
+  if (!attach && !body.title) { renderAddPdf("Give it a title."); return; }
+  try {
+    const out = await api(`/api/add/pdf/${encodeURIComponent(u.token)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (out.exists) {
+      const p = lib.byId.get(out.exists);
+      const name = (p && p.title) || out.exists;
+      renderAddPdf(`“${name}” is already in your library${out.has_pdf ? ", with a PDF." : ", without a PDF."}`);
+      const acts = $("#addp-pdf .addp-acts");
+      const b = el("button", null, out.has_pdf ? "Open it" : "Attach this PDF to it");
+      b.type = "button";
+      b.addEventListener("click", () => (out.has_pdf ? addpOpen(out.exists) : commitUpload(out.exists)));
+      acts.append(b);
+      return;
+    }
+    addp.upload = null;
+    renderAddPdf();
+    await refreshLibrary();
+    renderPapers();
+    setStatus(out.attached ? `PDF attached to “${out.title || out.paper_id}”` : `added “${out.title}” — run Reindex to search it`);
+    closeAddPaper();
+  } catch (e) {
+    renderAddPdf((e.status === 409 ? "" : "could not add it: ") + e.message);
+  }
+}
+
+$("#papers-add").addEventListener("click", openAddPaper);
+$("#addp-close").addEventListener("click", () => closeAddPaper());
+$("#addp").addEventListener("click", (e) => { if (e.target === $("#addp")) closeAddPaper(); });
+$("#addp").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeAddPaper(); }
+});
+$("#addp-form").addEventListener("submit", (e) => { e.preventDefault(); addpSubmit(); });
+// Enter searches; Shift+Enter (or a paste) keeps the newlines BibTeX needs.
+$("#addp-q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !looksLikeBib($("#addp-q").value)) { e.preventDefault(); addpSubmit(); }
+});
+$("#addp-file").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  uploadAddPdf(file);
+});
+// A PDF dropped on the dialog's drop zone, or anywhere on the Papers page.
+for (const [zone, cls] of [["#addp-drop", "over"], ["#view-papers", "pdf-over"]]) {
+  const z = $(zone);
+  const hasFile = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+  z.addEventListener("dragover", (e) => { if (hasFile(e)) { e.preventDefault(); z.classList.add(cls); } });
+  z.addEventListener("dragleave", () => z.classList.remove(cls));
+  z.addEventListener("drop", (e) => {
+    z.classList.remove(cls);
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    uploadAddPdf(file);
+  });
+}
+
 $("#papers-importbib").addEventListener("change", async (e) => {
   const file = e.target.files && e.target.files[0];
   e.target.value = ""; // let the same file be picked again after a fix

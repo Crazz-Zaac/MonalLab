@@ -175,6 +175,8 @@
                 <option value="status">Reading status</option>
               </select>
             </label>
+            <button type="button" id="papers-add" class="primary"
+                    title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">＋ Add paper</button>
             <button type="button" id="papers-fetchpdfs" hidden
                     title="Download the PDFs your papers are missing, from arXiv or their open-access copy">Get missing PDFs</button>
             <button type="button" id="papers-checkarxiv"
@@ -475,6 +477,33 @@
         <button id="panel-rail" class="rail" type="button" aria-controls="reader-panel"
                 aria-expanded="false" title="Show the paper panel (P)"><b aria-hidden="true">«</b><span>Paper panel</span></button>
       </section>
+    </div>
+  </div>
+
+  <!-- Add a paper (#143): find it on OpenAlex, paste BibTeX (Google Scholar's
+       Cite → BibTeX), or bring its PDF. -->
+  <div id="addp" class="cmdk addp" hidden>
+    <div class="cmdk-box addp-box" role="dialog" aria-modal="true" aria-labelledby="addp-title">
+      <div class="addp-head">
+        <h2 id="addp-title">Add a paper</h2>
+        <button type="button" id="addp-close" class="addp-x" aria-label="Close">×</button>
+      </div>
+      <form id="addp-form" class="addp-search">
+        <label for="addp-q" class="visually-hidden">Title, author, DOI, arXiv id, Google Scholar link, or BibTeX</label>
+        <textarea id="addp-q" rows="1" autocomplete="off" spellcheck="false"
+                  placeholder="Title, author, DOI, arXiv id or Google Scholar link — or paste BibTeX"></textarea>
+        <button type="submit" id="addp-go" class="primary">Search</button>
+      </form>
+      <p class="addp-hint muted">Searches OpenAlex. From Google Scholar: <b>Cite → BibTeX</b>, then paste it here.</p>
+      <div id="addp-results" class="addp-results" aria-live="polite"></div>
+      <div id="addp-drop" class="addp-drop">
+        <span>Have the PDF? Drop it here, or</span>
+        <label class="fbtn">choose a PDF…<input type="file" id="addp-file" accept=".pdf,application/pdf" /></label>
+        <label class="addp-private" title="Kept in literature/private/; looked up on OpenAlex only if you ask">
+          <input type="checkbox" id="addp-private" /> keep it private
+        </label>
+      </div>
+      <div id="addp-pdf" class="addp-pdf" hidden></div>
     </div>
   </div>
 

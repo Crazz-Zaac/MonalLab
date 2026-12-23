@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -185,6 +185,19 @@ class MatrixColumnsIn(BaseModel):
 
 class MatrixCellIn(BaseModel):
     value: str = ""
+
+
+class AddPdfIn(BaseModel):
+    """Confirm an uploaded PDF (#143): as a new paper, or attached to one."""
+
+    tier: str = config.TIER_OPEN
+    title: str = ""
+    authors: list[str] = []
+    year: int | None = None
+    venue: str = ""
+    doi: str = ""
+    # An existing paper without a PDF to attach this one to, instead.
+    attach_to: str = ""
 
 
 class CitationQuery(BaseModel):
@@ -803,6 +816,82 @@ def create_app(project: Project | None = None) -> FastAPI:
         save_sidecar(paper, sc_dest)
         return {"paper_id": pid, "title": paper.title, "pdf": pdf_note,
                 "has_pdf": pdf_dest.exists()}
+
+    # --- adding a paper from the app (#143) -----------------------------------
+
+    @app.get("/api/add/find")
+    def add_find(q: str = "") -> dict[str, Any]:
+        """Look up a title, author, DOI, arXiv id, OpenAlex id or Scholar link."""
+        from ..ingest import addpaper, openalex
+
+        try:
+            return addpaper.find(proj, q)
+        except addpaper.AddError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        except openalex.OpenAlexError as e:
+            raise HTTPException(status_code=503, detail=f"could not reach OpenAlex ({e})") from None
+
+    @app.post("/api/add/pdf")
+    async def add_pdf_upload(request: Request) -> dict[str, Any]:
+        """Keep an uploaded PDF (the request body) until it is confirmed, and say
+        what it is: its DOI, arXiv id and title, read from the file alone."""
+        from ..ingest import addpaper
+
+        size = int(request.headers.get("content-length") or 0)
+        if size > addpaper.MAX_PDF_BYTES:
+            raise HTTPException(status_code=413, detail="the file is over 200 MB")
+        try:
+            token = addpaper.stage(proj, await request.body())
+        except addpaper.AddError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        found = addpaper.identify(addpaper.staged(proj, token))
+        return {"token": token, "found": found}
+
+    @app.post("/api/add/pdf/{token}")
+    def add_pdf_confirm(token: str, body: AddPdfIn) -> dict[str, Any]:
+        """Add the uploaded PDF as a new paper, or attach it to one without a PDF.
+        A paper already in the library is reported (``exists``), not overwritten."""
+        from ..ingest import addpaper, openalex
+
+        try:
+            upload = addpaper.staged(proj, token)
+        except addpaper.AddError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from None
+
+        if body.attach_to:
+            sc, _tier, paper = _resolve(proj, body.attach_to)
+            pdf = sc.with_suffix(".pdf")
+            if pdf.exists():
+                raise HTTPException(status_code=409, detail=f"{paper.paper_id} already has a PDF")
+            upload.replace(pdf)
+            paper.source_pdf = pdf.name
+            save_sidecar(paper, sc)
+            return {"paper_id": paper.paper_id, "title": paper.title, "attached": True}
+
+        title = " ".join(body.title.split())
+        if not title:
+            raise HTTPException(status_code=400, detail="give the paper a title")
+        if body.tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
+            raise HTTPException(status_code=400, detail=f"unknown tier: {body.tier}")
+        authors = [" ".join(a.split()) for a in body.authors if a.strip()]
+        pid = openalex.citation_key(title, authors, body.year)
+        known = _paper_map(proj).get(pid)
+        if known is not None:
+            return {"exists": pid, "has_pdf": known[0].with_suffix(".pdf").exists()}
+        dest = proj.private if body.tier == config.TIER_PRIVATE else proj.open_access
+        dest.mkdir(parents=True, exist_ok=True)
+        paper = Paper(paper_id=pid, title=title, authors=authors, year=body.year,
+                      venue=body.venue.strip(), doi=body.doi.strip(), access_tier=body.tier)
+        from ..ingest import arxiv
+
+        aid, version = arxiv.extract_id(paper)
+        if aid:
+            paper.arxiv_id, paper.arxiv_version = aid, version
+        pdf = dest / f"{pid}.pdf"
+        upload.replace(pdf)
+        paper.source_pdf = pdf.name
+        save_sidecar(paper, dest / f"{pid}.json")
+        return {"paper_id": pid, "title": title, "tier": body.tier}
 
     @app.post("/api/papers/{paper_id}/highlights")
     def add_highlight(paper_id: str, body: HighlightIn) -> dict[str, Any]:
