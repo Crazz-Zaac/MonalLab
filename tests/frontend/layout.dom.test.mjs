@@ -93,7 +93,7 @@ test("L toggles the menu anywhere; P toggles the panel in the reader only", asyn
 test("typing an l or a p in a field toggles nothing", async () => {
   const h = await app();
   h.run('currentView = "reader"');
-  const input = h.$("#gq");
+  const input = h.$("#hls-q");
 
   for (const k of ["l", "p"]) {
     h.document.dispatchEvent({ type: "keydown", key: k, target: input, preventDefault() {} });
