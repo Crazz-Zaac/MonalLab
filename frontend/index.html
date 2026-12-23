@@ -104,12 +104,8 @@
 
     <div class="main">
       <header class="topbar">
-        <form class="gsearch" id="gsearch" role="search">
-          <label for="gq" class="visually-hidden">Search your highlights</label>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="gq" type="search" placeholder="Search your highlights…" autocomplete="off" />
-          <kbd title="Focus search">/</kbd>
-        </form>
+        <!-- No global search box: highlights are searched on the Highlights page,
+             which has the Semantic / Keyword switch. "/" opens it from anywhere. -->
         <span class="spacer"></span>
         <span id="status" class="status" role="status"></span>
         <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
@@ -219,7 +215,7 @@
             </div>
             <div class="filters">
               <label for="hls-q" class="visually-hidden">Search highlights</label>
-              <input id="hls-q" type="search" class="filter-input" placeholder="Search your highlights…" autocomplete="off" />
+              <input id="hls-q" type="search" class="filter-input" placeholder="Search your highlights…" autocomplete="off" title="Press / from any page to search here" />
               <div class="searchmode" role="radiogroup" aria-label="Search mode">
                 <label><input type="radio" name="hmode" value="semantic" checked /> Semantic</label>
                 <label><input type="radio" name="hmode" value="keyword" /> Keyword</label>

@@ -246,6 +246,7 @@ async function route() {
     hlsView.paper = r.params.get("paper") || null;
     hlsView.tag = r.params.get("tag") || null;
     $("#hls-q").value = hlsView.q;
+    if (focusHighlightSearch) { focusHighlightSearch = false; $("#hls-q").focus(); }
   } else if (r.view === "papers") {
     readPapersRoute(r.params);
   } else if (r.view === "matrix") {
@@ -4697,14 +4698,15 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
 setHlColor(state.hlColor); // mark the default swatch active
 $("#reindex").addEventListener("click", reindex);
 
-// Top-bar search: goes to the Highlights page with the query.
-$("#gsearch").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const q = $("#gq").value.trim();
-  $("#gq").value = ""; // the query moves to the Highlights page's own box
-  $("#gq").blur();
-  location.hash = "#/highlights" + (q ? "?q=" + encodeURIComponent(q) : "");
-});
+// "/" from any page: open Highlights and put the cursor in its search box.
+// The box can only take focus once the view is shown, so a jump from another
+// page asks route() to focus it after showView().
+let focusHighlightSearch = false;
+function openHighlightSearch() {
+  if (currentView === "highlights") { $("#hls-q").focus(); return; }
+  focusHighlightSearch = true;
+  location.hash = "#/highlights";
+}
 
 // Papers page controls.
 $("#papers-q").addEventListener("input", (e) => { papersView.q = e.target.value; renderPapers(); });
@@ -4877,7 +4879,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
   // "/" jumps to search from anywhere, like most research tools.
-  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { $("#gq").focus(); e.preventDefault(); return; }
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { openHighlightSearch(); e.preventDefault(); return; }
   // "l" collapses the menu (any view), "p" the reader's panel (#82); the same
   // letters Vision uses for its list.
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
