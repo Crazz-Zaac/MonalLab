@@ -108,7 +108,7 @@ async function refreshLibrary() {
   const total = lib.papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
   $("#nav-papers").textContent = lib.papers.length || "";
   $("#nav-highlights").textContent = total || "";
-  syncContinueLink(); // its paper may be new, renamed or gone
+  syncResumeLink(); // its paper may be new, renamed or gone
   if (currentView && currentView !== "reader") renderCurrentView();
 }
 
@@ -171,14 +171,14 @@ function lastReadPaper() {
 
 // The menu's way back to the paper you were reading. Hidden while you are in
 // it (Papers is marked instead) and when there is nothing to go back to.
-function syncContinueLink() {
+function syncResumeLink() {
   const a = $("#nav-reader");
   const id = lib.byId.has(state.paperId) ? state.paperId : lastReadPaper();
   a.hidden = !id || currentView === "reader";
   if (!id) return;
   const title = lib.byId.get(id).title || id;
   a.href = "#/paper/" + encodeURIComponent(id);
-  a.title = "Continue reading: " + title;
+  a.title = "Resume reading: " + title;
   $("#nav-reader-title").textContent = title;
 }
 
@@ -222,7 +222,7 @@ function showView(view) {
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   });
-  syncContinueLink();
+  syncResumeLink();
   applyNavLayout();
   if (view !== "reader") {
     $("#floating").hidden = true;
@@ -643,13 +643,13 @@ async function renderHome() {
   tile(notStarted, "Not started", "no highlights, never opened", "#/papers?show=nohl");
   tile(missing, "Missing PDF", "metadata only", "#/papers?show=nopdf");
 
-  // Continue reading: where you stopped, most recent first.
+  // Resume reading: where you stopped, most recent first.
   const cont = $("#home-continue");
   cont.innerHTML = "";
   const recent = Object.entries(mem)
     .filter(([id]) => lib.byId.has(id))
     .sort((a, b) => b[1].t - a[1].t)
-    .slice(0, 5); // "up to 5 Continue reading papers" (#62)
+    .slice(0, 5); // "up to 5 Resume reading papers" (#62)
   if (!recent.length) {
     cont.append(el("p", "muted", papers.length
       ? "Open a paper and it shows up here, with the page you reached."
@@ -4979,7 +4979,7 @@ function cmdkActions(q, actionsOnly) {
   }
   const last = lastReadPaper();
   const lastP = last && lib.byId.get(last);
-  if (lastP) acts.push({ label: `Continue reading: ${lastP.title || last}`, run: go(paperHref(lastP)) });
+  if (lastP) acts.push({ label: `Resume reading: ${lastP.title || last}`, run: go(paperHref(lastP)) });
   acts.push(
     { label: "Go to Home", run: go("#/home") },
     { label: "Go to Papers", run: go("#/papers") },

@@ -1,6 +1,6 @@
 /**
  * The Papers view and its place in the menu, driven through the real
- * index.html: an open paper belongs to Papers, "Continue" leads back to it,
+ * index.html: an open paper belongs to Papers, "Resume" leads back to it,
  * filters combine, headers sort, and a row's actions sit behind "⋯".
  */
 import { strict as assert } from "node:assert";
@@ -42,7 +42,7 @@ test("an open paper marks Papers in the menu; the reader has no entry of its own
   assert.equal(papers.getAttribute("aria-current"), null);
 });
 
-test("Continue leads to the last paper read; hidden when there is none or it is open", async () => {
+test("Resume leads to the last paper read; hidden when there is none or it is open", async () => {
   const h = await app();
   const link = h.$("#nav-reader");
   assert.equal(link.hidden, true, "nothing read yet");
@@ -52,6 +52,8 @@ test("Continue leads to the last paper read; hidden when there is none or it is 
   assert.equal(link.hidden, false);
   assert.equal(link.href, "#/paper/b");
   assert.equal(h.$("#nav-reader-title").textContent, "Beta");
+  assert.equal(link.textContent.replace(/\s+/g, " ").trim(), "Resume: Beta");
+  assert.equal(link.title, "Resume reading: Beta");
 
   h.lex("showView")("reader");
   assert.equal(link.hidden, true, "already reading");
