@@ -289,6 +289,8 @@ def test_add_citation_creates_a_paper(tmp_path, monkeypatch):
          "year": 2017, "venue": "ICLR", "doi": "10.1/k", "abstract": "",
          "is_oa": True, "pdf_url": "", "oa_url": ""}
     ])
+    # No free copy: adding then looks the DOI up for one (#113); none here.
+    monkeypatch.setattr("monallab.ingest.openalex.work_by_doi", lambda doi: None)
 
     r = client.post("/api/citations/add", json={
         "query": "T. Kipf and M. Welling. Semi-supervised classification. ICLR, 2017."})

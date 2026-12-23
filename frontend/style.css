@@ -1181,3 +1181,10 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .ink-preview-strokes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ink-preview-strokes .highlighter { stroke-opacity: 0.38; mix-blend-mode: multiply; }
 .hl.ink .htext { color: var(--muted); } /* "✎ Pen mark": what it is, not a passage */
+
+/* "Download the PDF" on the reader's no-PDF screen (#113). */
+.empty-act {
+  margin-top: 10px; min-height: 34px; padding: 0 16px; border: 0; border-radius: 8px;
+  background: var(--accent); color: #3a2e05; font-weight: 600;
+}
+.pd-acts > a:not([class]) { align-self: center; font-size: 13px; }
