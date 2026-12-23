@@ -177,6 +177,27 @@ def test_what_is_not_a_pdf_is_refused(proj):
     assert r.status_code == 400
 
 
+def test_an_upload_over_the_limit_is_refused_without_reading_it_all(proj, monkeypatch):
+    from monallab.ingest import addpaper
+
+    monkeypatch.setattr(addpaper, "MAX_PDF_BYTES", 4096)
+    body = b"%PDF-1.4\n" + b"x" * 10_000
+    client = _client(proj)
+    # Announced too big: refused up front.
+    r = client.post("/api/add/pdf", content=body)
+    assert r.status_code == 413
+    # Sent in chunks, with no Content-Length: the server stops reading once past
+    # the limit (413), rather than reading it all before the size check (400).
+    def chunks():
+        for i in range(0, len(body), 1024):
+            yield body[i:i + 1024]
+
+    r = client.post("/api/add/pdf", content=chunks())
+    assert r.status_code == 413, r.text
+    uploads = proj.root / ".monal" / "uploads"
+    assert not (uploads.exists() and list(uploads.glob("*.pdf"))), "nothing kept"
+
+
 def test_confirming_adds_the_paper_with_its_pdf_in_the_tier_you_chose(proj):
     c = _client(proj)
     token = c.post("/api/add/pdf", content=_paper_pdf()).json()["token"]

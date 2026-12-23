@@ -837,11 +837,22 @@ def create_app(project: Project | None = None) -> FastAPI:
         what it is: its DOI, arXiv id and title, read from the file alone."""
         from ..ingest import addpaper
 
-        size = int(request.headers.get("content-length") or 0)
-        if size > addpaper.MAX_PDF_BYTES:
-            raise HTTPException(status_code=413, detail="the file is over 200 MB")
+        limit = addpaper.MAX_PDF_BYTES
+        too_big = f"the file is over {limit // (1024 * 1024)} MB"
         try:
-            token = addpaper.stage(proj, await request.body())
+            if int(request.headers.get("content-length") or 0) > limit:
+                raise HTTPException(status_code=413, detail=too_big)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="bad Content-Length") from None
+        # Read at most the limit, whatever the header says: a chunked upload has
+        # no Content-Length, and would otherwise be read into memory whole.
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > limit:
+                raise HTTPException(status_code=413, detail=too_big)
+        try:
+            token = addpaper.stage(proj, bytes(data))
         except addpaper.AddError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
         found = addpaper.identify(addpaper.staged(proj, token))
