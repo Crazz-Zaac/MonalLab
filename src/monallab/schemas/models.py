@@ -46,6 +46,15 @@ class Highlight:
     # a text highlight's JSON is exactly what it was before they existed.
     kind: str = "text"
     strokes: list[dict[str, Any]] = field(default_factory=list)
+    # Whether the mark shows in the highlight lists. A new ink mark is page
+    # markup only (False) until you add it to Highlights or give it a note; a
+    # text highlight is always listed. Written only when False, so every
+    # sidecar from before this field loads and saves byte-identically.
+    listed: bool = True
+
+    @property
+    def in_lists(self) -> bool:
+        return self.kind != "ink" or self.listed
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -53,6 +62,8 @@ class Highlight:
             del d["kind"]
             if not self.strokes:
                 del d["strokes"]
+        if self.listed or self.kind != "ink":
+            del d["listed"]
         return d
 
     @classmethod
@@ -70,6 +81,7 @@ class Highlight:
             created_at=d.get("created_at") or _now_iso(),
             kind=d.get("kind") or "text",
             strokes=list(d.get("strokes", [])),
+            listed=d.get("listed", True) is not False,
         )
 
 

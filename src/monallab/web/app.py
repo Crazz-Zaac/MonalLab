@@ -68,6 +68,9 @@ class HighlightIn(BaseModel):
     # they arrive as plain JSON and a bad mark gets a precise 400.
     kind: str = "text"
     strokes: list[Any] = []
+    # An ink mark sent with listed=false stays on the page and out of the
+    # highlight lists until added to them. Ignored for text highlights.
+    listed: bool = True
 
 
 class HighlightPatch(BaseModel):
@@ -80,6 +83,8 @@ class HighlightPatch(BaseModel):
     # Redraw an ink mark (#120). `kind` may be sent, but can't change.
     kind: str | None = None
     strokes: list[Any] | None = None
+    # Add an ink mark to the highlight lists, or take it off (page only).
+    listed: bool | None = None
 
 
 HIGHLIGHT_KINDS = {"text", "ink"}
@@ -214,7 +219,7 @@ def _ink_fields(h) -> dict[str, Any]:
     and its box. Text highlights carry neither, so their rows stay as they were."""
     if h.kind != "ink":
         return {}
-    return {"strokes": h.strokes, "rects": h.rects}
+    return {"strokes": h.strokes, "rects": h.rects, "listed": h.listed}
 
 
 def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
@@ -229,7 +234,8 @@ def _paper_summary(paper: Paper, tier: str, has_pdf: bool) -> dict[str, Any]:
         "status": paper.status,
         "arxiv_id": paper.arxiv_id,
         "arxiv_version": paper.arxiv_version,
-        "n_highlights": len(paper.highlights),
+        # Page-only ink marks are markup, not highlights, so they aren't counted.
+        "n_highlights": sum(1 for h in paper.highlights if h.in_lists),
         "has_pdf": has_pdf,
     }
 
@@ -329,10 +335,11 @@ def create_app(project: Project | None = None) -> FastAPI:
             except Exception:
                 continue
             has_pdf = sc.with_suffix(".pdf").exists()
-            latest = max((h.created_at for h in paper.highlights), default="")
+            listed = [h for h in paper.highlights if h.in_lists]
+            latest = max((h.created_at for h in listed), default="")
             summary = _paper_summary(paper, tier, has_pdf)
             paper_rows.append((latest, summary))
-            for h in paper.highlights:
+            for h in listed:
                 hl_rows.append({
                     "paper_id": paper.paper_id,
                     "title": paper.title,
@@ -365,6 +372,8 @@ def create_app(project: Project | None = None) -> FastAPI:
             except Exception:
                 continue
             for h in paper.highlights:
+                if not h.in_lists:
+                    continue  # a page-only ink mark
                 rows.append({
                     "paper_id": paper.paper_id,
                     "title": paper.title,
@@ -762,11 +771,13 @@ def create_app(project: Project | None = None) -> FastAPI:
                 rects=[box],
                 kind="ink",
                 strokes=strokes,
+                # A note makes it worth listing; otherwise as the client asks.
+                listed=body.listed or bool(body.note.strip()),
             )
             paper.highlights.append(h)
             save_sidecar(paper, sc)
             return {"id": h.id, "n_highlights": len(paper.highlights),
-                    "rects": h.rects, "strokes": h.strokes}
+                    "rects": h.rects, "strokes": h.strokes, "listed": h.listed}
         if body.strokes:
             raise HTTPException(status_code=400,
                                 detail="strokes belong to an ink mark (kind \"ink\")")
@@ -814,8 +825,15 @@ def create_app(project: Project | None = None) -> FastAPI:
                 raise HTTPException(status_code=400, detail="only an ink mark has strokes")
             h.strokes, box = _ink(body.strokes)
             h.rects = [box]
+        if body.listed is not None:
+            if h.kind != "ink":
+                raise HTTPException(status_code=400,
+                                    detail="only an ink mark can be kept off the lists")
+            h.listed = body.listed
         if body.note is not None:
             h.note = body.note
+            if h.kind == "ink" and h.note.strip():
+                h.listed = True  # a mark you wrote a note on is a highlight
         if body.tags is not None:
             h.tags = normalize_tags(body.tags)
         if body.latex is not None:
@@ -831,7 +849,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         out = {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex,
                "latex_source": h.latex_source}
         if h.kind == "ink":
-            out.update(kind="ink", strokes=h.strokes, rects=h.rects)
+            out.update(kind="ink", strokes=h.strokes, rects=h.rects, listed=h.listed)
         return out
 
     @app.get("/api/latex/status")

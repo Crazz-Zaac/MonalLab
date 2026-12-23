@@ -392,8 +392,12 @@
                         aria-controls="ink-menu" title="Colour and width"><span class="ink-dot" id="ink-dot" aria-hidden="true"></span><span id="ink-btn-label" class="visually-hidden">Markup</span></button>
                 <div id="ink-menu" class="ink-menu" role="group" aria-label="Colour and width" hidden>
                   <div class="ink-row" role="group" aria-label="Colour" id="ink-colors"></div>
-                  <div class="ink-row" role="group" aria-label="Width" id="ink-widths"></div>
-                  <p class="ink-hint">P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
+                  <div class="ink-row ink-widths" role="group" aria-label="Width" id="ink-widths">
+                    <label class="ink-size-label" for="ink-size">Width</label>
+                    <input id="ink-size" class="ink-size" type="range" min="1" max="10" step="1" value="3">
+                    <span class="ink-size-preview" aria-hidden="true"><span class="ink-size-line"></span></span>
+                  </div>
+                  <p class="ink-hint">Marks stay on the page; click one later to add it to Highlights. P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
                 </div>
               </span>
               <span class="ink-sep" aria-hidden="true"></span>

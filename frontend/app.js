@@ -121,7 +121,7 @@ async function ensureHighlights() {
     // every paper; assemble the list from those so the page never goes blank.
     const withHl = lib.papers.filter((p) => p.n_highlights);
     const full = await Promise.all(withHl.map((p) => api(`/api/papers/${encodeURIComponent(p.paper_id)}`)));
-    lib.highlights = full.flatMap((p) => (p.highlights || []).map((h) => ({
+    lib.highlights = full.flatMap((p) => (p.highlights || []).filter(hlListed).map((h) => ({
       ...h, paper_id: p.paper_id, title: p.title, authors: p.authors, year: p.year, tier: p.tier,
     }))).sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
     setStatus("restart `monal serve` to finish the update");
@@ -1063,7 +1063,7 @@ async function renderPaperDetail() {
     if (papersView.detail !== p.paper_id) return; // another row was picked meanwhile
     loading.remove();
   }
-  const hls = (full.highlights || []).slice()
+  const hls = (full.highlights || []).filter(hlListed)
     .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")).slice(0, 3);
   for (const h of hls) {
     const a = el("a", "pd-hl", ((isInkMark(h) ? "✎ " : "") + hlShownText(h)).slice(0, 180));
@@ -1411,7 +1411,7 @@ function renderPaperInfo() {
   row("arXiv", arxivControls(p));
   row("Library", p.tier === "private" ? "Private" : "Open access");
   row("PDF", p.has_pdf ? "On disk" : "Missing");
-  row("Highlights", String((p.highlights || []).length));
+  row("Highlights", String((p.highlights || []).filter(hlListed).length));
   const c = state.cites;
   row("References", c && c.byKey.size ? `${c.byKey.size} parsed (${c.style === "numeric" ? "numbered" : "author–year"})` : "None parsed");
   row("Paper ID", p.paper_id);
@@ -1674,6 +1674,7 @@ function teardownPdf() {
   state.pdfDoc = null;
   state.pages = [];
   if (ink.tool) setInkTool(null); // a new paper starts in text selection
+  closeInkPop();
   syncInkDock();
 }
 
@@ -2088,20 +2089,24 @@ const INK_COLORS = [
   ["blue", "#2c5fb8", "blue"],
   ["yellow", "#f4c430", "yellow"],
 ];
-// Widths as fractions of the page width: thin, medium, thick.
-const INK_WIDTHS = {
-  line: [0.0015, 0.0025, 0.004],
-  highlighter: [0.008, 0.012, 0.018],
+// The width slider runs 1..10; each family maps it onto its own range of
+// widths, as fractions of the page width.
+const INK_SIZE_MAX = 10;
+const INK_WIDTH_RANGE = {
+  line: [0.001, 0.008],
+  highlighter: [0.005, 0.03],
 };
-const INK_WIDTH_LABELS = ["Thin", "Medium", "Thick"];
+const INK_PREFS_KEY = "monallab.ink.v1"; // colour and width, per browser
 const INK_MAX_POINTS = 5000; // the server's limit per mark (#120)
 const INK_SHAPES = new Set(["underline", "box", "ellipse", "arrow"]);
 
 const ink = {
   tool: null,        // null = text selection; otherwise a tool id
   last: "pen",       // what M turns on
+  // A preset's id, or "#rrggbb" picked with the colour picker.
   color: { line: "red", highlighter: "yellow" },
-  width: 1,          // index into INK_WIDTHS[...]
+  custom: { line: "", highlighter: "" }, // the last picked colour, per family
+  size: { line: 3, highlighter: 4 },     // the width slider, 1..INK_SIZE_MAX
   drawing: null,     // the stroke being drawn: { page, tool, color, width, points, el }
   undo: [],          // ids of marks made in this session, newest last
   erasing: null,     // the eraser drag under way: { id } of its pointer
@@ -2113,8 +2118,57 @@ const ink = {
 };
 
 const inkFamily = (tool) => (tool === "highlighter" ? "highlighter" : "line");
-const inkColor = (tool) => INK_COLORS.find((c) => c[0] === ink.color[inkFamily(tool)]) || INK_COLORS[0];
-const inkWidth = (tool) => INK_WIDTHS[inkFamily(tool)][ink.width];
+const isInkHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+
+// The preset nearest a picked colour: a custom mark files under its colour name.
+function nearestInkColor(hex) {
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [r, g, b] = rgb(hex);
+  let best = INK_COLORS[0], bestD = Infinity;
+  for (const c of INK_COLORS) {
+    const [r2, g2, b2] = rgb(c[1]);
+    const d = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
+    if (d < bestD) { best = c; bestD = d; }
+  }
+  return best;
+}
+
+// [id, stroke colour, highlight colour name]; a picked colour's id is "custom".
+function inkColor(tool) {
+  const c = ink.color[inkFamily(tool)];
+  if (isInkHex(c)) return ["custom", c.toLowerCase(), nearestInkColor(c)[2]];
+  return INK_COLORS.find((x) => x[0] === c) || INK_COLORS[0];
+}
+const inkColorName = (tool) => {
+  const [id, hex] = inkColor(tool);
+  return id === "custom" ? `custom colour ${hex}` : id[0].toUpperCase() + id.slice(1);
+};
+function inkWidth(tool) {
+  const f = inkFamily(tool);
+  const [lo, hi] = INK_WIDTH_RANGE[f];
+  const t = (ink.size[f] - 1) / (INK_SIZE_MAX - 1);
+  return Math.round((lo + (hi - lo) * t) * 1e5) / 1e5;
+}
+
+// Colour and width are remembered in this browser (a convenience only).
+function loadInkPrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem(INK_PREFS_KEY) || "null");
+    if (!v) return;
+    for (const f of ["line", "highlighter"]) {
+      const c = v.color && v.color[f];
+      if (isInkHex(c) || INK_COLORS.some((x) => x[0] === c)) ink.color[f] = c;
+      if (v.custom && isInkHex(v.custom[f])) ink.custom[f] = v.custom[f];
+      const n = v.size && Number(v.size[f]);
+      if (n >= 1 && n <= INK_SIZE_MAX) ink.size[f] = Math.round(n);
+    }
+  } catch (e) { /* no storage here */ }
+}
+function saveInkPrefs() {
+  try {
+    localStorage.setItem(INK_PREFS_KEY, JSON.stringify({ color: ink.color, custom: ink.custom, size: ink.size }));
+  } catch (e) { /* no storage here */ }
+}
 
 // The points that draw a stroke, in page units (scale 1). Shapes keep only the
 // points that define them, so they are expanded here.
@@ -2422,17 +2476,18 @@ async function saveInkMark(p, stroke, liveEl) {
     const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "ink", page: p.num, note: "", color, tags: [], strokes: [stroke] }),
+      // Kept on the page; it joins Highlights only if you add it (click it).
+      body: JSON.stringify({ kind: "ink", page: p.num, note: "", color, tags: [], strokes: [stroke], listed: false }),
     });
     ink.undo.push(out.id);
     // The server's copy (simplified, rounded, with its box) replaces the drawn one.
     state.paper.highlights.push({
       id: out.id, kind: "ink", text: "", note: "", tags: [], page: p.num, color,
-      strokes: out.strokes, rects: out.rects,
+      strokes: out.strokes, rects: out.rects, listed: out.listed !== false,
     });
     drawPageInk(p);
     renderHighlights();
-    setStatus(`${inkLabel({ strokes: [stroke] })} saved — Ctrl+Z to undo`);
+    setStatus(`${inkLabel({ strokes: [stroke] })} saved on the page — click it to add it to Highlights · Ctrl+Z to undo`);
     refreshCurrentPaperMeta().catch(() => {});
   } catch (e) {
     if (liveEl) liveEl.remove();
@@ -2547,6 +2602,7 @@ function setInkTool(tool) {
   const next = !tool || tool === "text" ? null : tool;
   if (next && activeCapture) activeCapture.cancel(); // equation mode and markup don't mix
   ink.tool = next;
+  if (next) closeInkPop();
   if (next && next !== "eraser") ink.last = next;
   cancelInkStroke();
   ink.erasing = null;
@@ -2588,17 +2644,29 @@ function renderInkMenu() {
     b.addEventListener("click", () => setInkTool(id));
     tools.append(b);
   }
-  const tool = ink.tool && ink.tool !== "eraser" ? ink.tool : ink.last;
-  // The colour dot shows the colour the next stroke will have.
-  const [cname, chex] = inkColor(tool);
-  const dot = $("#ink-dot");
-  if (dot) {
-    dot.style.background = chex;
-    dot.style.boxShadow = `0 0 0 2px var(--panel), 0 0 0 3.5px ${chex}`;
-  }
-  $("#ink-btn").setAttribute("aria-label",
-    `Colour and width: ${cname[0].toUpperCase() + cname.slice(1)}, ${INK_WIDTH_LABELS[ink.width].toLowerCase()}`);
+  // The colour dot, the swatches and the slider show what the next stroke gets.
+  buildInkMenu();
+  syncInkMenu();
+}
+
+const inkMenuTool = () => (ink.tool && ink.tool !== "eraser" ? ink.tool : ink.last);
+
+// Pick a colour for the current tool's family; a stopped tool starts again.
+function pickInkColor(c) {
+  const tool = inkMenuTool();
+  const f = inkFamily(tool);
+  ink.color[f] = c;
+  if (isInkHex(c)) ink.custom[f] = c.toLowerCase();
+  saveInkPrefs();
+  if (!ink.tool || ink.tool === "eraser") setInkTool(tool); else renderInkMenu();
+}
+
+// The swatches, the picker and the slider are made once: rebuilding them while
+// the system colour picker is open would cut it off from its input.
+function buildInkMenu() {
   const colors = $("#ink-colors");
+  if (colors.dataset.built === "1") return;
+  colors.dataset.built = "1";
   colors.innerHTML = "";
   for (const [id, hex] of INK_COLORS) {
     const b = el("button", "ink-color");
@@ -2606,23 +2674,77 @@ function renderInkMenu() {
     b.dataset.color = id;
     b.style.background = hex;
     b.setAttribute("aria-label", id[0].toUpperCase() + id.slice(1));
-    b.setAttribute("aria-pressed", String(inkColor(tool)[0] === id));
-    b.addEventListener("click", () => {
-      ink.color[inkFamily(tool)] = id;
-      if (!ink.tool || ink.tool === "eraser") setInkTool(tool); else renderInkMenu();
-    });
+    b.addEventListener("click", () => pickInkColor(id));
     colors.append(b);
   }
-  const widths = $("#ink-widths");
-  widths.innerHTML = "";
-  INK_WIDTH_LABELS.forEach((label, i) => {
-    const b = el("button", "ink-width", label);
-    b.type = "button";
-    b.dataset.width = String(i);
-    b.setAttribute("aria-pressed", String(ink.width === i));
-    b.addEventListener("click", () => { ink.width = i; renderInkMenu(); });
-    widths.append(b);
+  // Any colour: a colour-wheel swatch over the system picker.
+  const custom = el("button", "ink-color ink-custom");
+  custom.type = "button";
+  custom.dataset.color = "custom";
+  custom.setAttribute("aria-label", "Pick any colour");
+  custom.setAttribute("title", "Pick any colour");
+  const wheel = el("span", "ink-custom-dot");
+  wheel.setAttribute("aria-hidden", "true");
+  custom.append(wheel);
+  const input = el("input", "ink-color-input");
+  input.type = "color";
+  input.id = "ink-color-input";
+  input.tabIndex = -1;
+  input.setAttribute("aria-hidden", "true");
+  custom.addEventListener("click", () => {
+    const f = inkFamily(inkMenuTool());
+    input.value = ink.custom[f] || inkColor(inkMenuTool())[1];
+    if (typeof input.showPicker === "function") {
+      try { input.showPicker(); return; } catch (e) { /* fall back to click */ }
+    }
+    input.click();
   });
+  // While dragging in the picker: follow it; on close, start the tool again.
+  input.addEventListener("input", () => {
+    const f = inkFamily(inkMenuTool());
+    ink.color[f] = input.value.toLowerCase();
+    ink.custom[f] = ink.color[f];
+    syncInkMenu(inkMenuTool());
+  });
+  input.addEventListener("change", () => pickInkColor(input.value));
+  colors.append(custom, input);
+
+  const range = $("#ink-size");
+  range.max = String(INK_SIZE_MAX);
+  range.addEventListener("input", () => {
+    ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value)) || 1));
+    saveInkPrefs();
+    syncInkMenu(inkMenuTool());
+  });
+}
+
+// Bring the swatches, slider, preview and the pill's colour dot up to date.
+function syncInkMenu(tool = inkMenuTool()) {
+  const [cid, chex] = inkColor(tool);
+  const f = inkFamily(tool);
+  const dot = $("#ink-dot");
+  if (dot) {
+    dot.style.background = chex;
+    dot.style.boxShadow = `0 0 0 2px var(--panel), 0 0 0 3.5px ${chex}`;
+  }
+  $("#ink-btn").setAttribute("aria-label", `Colour and width: ${inkColorName(tool)}, width ${ink.size[f]} of ${INK_SIZE_MAX}`);
+  for (const b of document.querySelectorAll("#ink-colors .ink-color")) b.setAttribute("aria-pressed", String(b.dataset.color === cid));
+  const wheel = $("#ink-colors .ink-custom-dot");
+  if (wheel) wheel.style.background = ink.custom[f] || "";
+  const custom = $("#ink-colors .ink-custom");
+  if (custom) custom.classList.toggle("has-color", !!ink.custom[f]);
+  const range = $("#ink-size");
+  if (range) {
+    range.value = String(ink.size[f]);
+    range.setAttribute("aria-valuetext", `${ink.size[f]} of ${INK_SIZE_MAX}`);
+  }
+  const line = $("#ink-widths .ink-size-line");
+  if (line) {
+    // About as thick as the stroke on a page at 100%.
+    line.style.height = Math.max(1, Math.round(inkWidth(tool) * 700)) + "px";
+    line.style.background = chex;
+    line.style.opacity = f === "highlighter" ? "0.45" : "1";
+  }
 }
 
 // The button's aria-expanded is the menu's state of record.
@@ -2638,6 +2760,99 @@ function toggleInkMenu(open) {
   if (show) renderInkMenu();
 }
 
+// ---- a mark's menu ---------------------------------------------------------------
+// A new ink mark is page markup only. In text selection, clicking it opens a
+// small menu under it: add it to Highlights (or take it off), or delete it.
+
+let inkPop = null; // { h, pop, sel }
+
+function closeInkPop() {
+  if (!inkPop) return false;
+  inkPop.pop.remove();
+  inkPop.sel.remove();
+  inkPop = null;
+  return true;
+}
+
+function openInkPop(h, p) {
+  closeInkPop();
+  const r = (h.rects && h.rects[0]) || { x: 0, y: 0, w: 0, h: 0 };
+  const pct = (v) => (v * 100).toFixed(3) + "%";
+  const sel = el("div", "ink-sel");
+  sel.style.left = pct(r.x);
+  sel.style.top = pct(r.y);
+  sel.style.width = pct(r.w);
+  sel.style.height = pct(r.h);
+  const pop = el("div", "ink-pop");
+  pop.setAttribute("role", "group");
+  pop.setAttribute("aria-label", `${inkLabel(h)} on page ${p.num}`);
+  pop.style.left = pct(Math.min(r.x, 0.7));
+  // Under the mark, or above it near the foot of the page.
+  if (r.y + r.h > 0.85) { pop.style.top = pct(r.y); pop.classList.add("above"); }
+  else pop.style.top = pct(r.y + r.h);
+  pop.append(el("span", "ink-pop-label", inkLabel(h)));
+  const listed = hlListed(h);
+  const main = el("button", "ink-pop-main", listed ? "Remove from Highlights" : "＋ Add to Highlights");
+  main.type = "button";
+  main.title = listed ? "It stays on the page" : "List it with your highlights, where you can add a note and tags";
+  main.addEventListener("click", (e) => { e.stopPropagation(); setInkListed(h, !listed); });
+  const del = el("button", "ink-pop-del", "Delete");
+  del.type = "button";
+  del.title = "Delete this mark (Ctrl Z right after drawing undoes it too)";
+  del.addEventListener("click", (e) => { e.stopPropagation(); closeInkPop(); eraseInkMark(h); });
+  pop.append(main, del);
+  pop.addEventListener("click", (e) => e.stopPropagation());
+  p.div.append(sel, pop);
+  inkPop = { h, pop, sel };
+  main.focus();
+}
+
+async function setInkListed(h, listed) {
+  try {
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listed }),
+    });
+    h.listed = out.listed !== false;
+    closeInkPop();
+    renderHighlights();
+    setStatus(h.listed ? `${inkLabel(h)} added to Highlights` : `${inkLabel(h)} kept on the page only`);
+    refreshCurrentPaperMeta().catch(() => {});
+  } catch (err) {
+    setStatus("could not update the mark: " + err.message, "error");
+  }
+}
+
+// The ink mark under a pointer in text selection (none while drawing, while
+// picking an equation, or while text is selected).
+function inkMarkUnder(e) {
+  if (ink.tool || activeCapture) return null;
+  const pageEl = e.target && e.target.closest ? e.target.closest(".page") : null;
+  if (!pageEl) return null;
+  const p = state.pages[Number(pageEl.dataset.page) - 1];
+  if (!p || !p.inkLayer || !p.base) return null;
+  const h = inkMarkAt(p.num, inkPoint(e, p), p.base.height / p.base.width);
+  return h ? { h, p } : null;
+}
+
+function onPagesClickForInk(e) {
+  const selText = window.getSelection ? String(window.getSelection() || "").trim() : "";
+  const hit = selText ? null : inkMarkUnder(e);
+  if (hit) { openInkPop(hit.h, hit.p); return; }
+  closeInkPop();
+}
+
+let inkHoverFrame = 0;
+function onPagesHoverForInk(e) {
+  if (e.pointerType && e.pointerType !== "mouse") return;
+  if (inkHoverFrame) return;
+  inkHoverFrame = requestAnimationFrame(() => {
+    inkHoverFrame = 0;
+    $("#pages").classList.toggle("over-ink", !!inkMarkUnder(e));
+  });
+}
+
 // ---- ink marks in lists (#123) --------------------------------------------------
 // The Highlights page, the reader's panel, Home and the paper drawer show ink
 // marks beside text highlights: what kind of mark it is, its note, and a small
@@ -2648,6 +2863,9 @@ const INK_VERBS = {
   box: "boxed", ellipse: "circled", arrow: "arrow",
 };
 const isInkMark = (h) => !!h && h.kind === "ink";
+// Whether a highlight shows in the lists: an ink mark only once it is added
+// (a page-only mark is markup); a text highlight always.
+const hlListed = (h) => !!h && !(h.kind === "ink" && h.listed === false);
 const inkTool = (h) => (h.strokes && h.strokes[0] && h.strokes[0].tool) || "pen";
 const inkVerb = (h) => INK_VERBS[inkTool(h)] || "marked";
 // "p.4 · ink · circled"
@@ -5416,7 +5634,7 @@ function renderOutline() {
   // Bucket each highlight into exactly one section. Two sections often start
   // on the same page (Abstract and §1), and a range test would then count the
   // same highlight twice, so the per-section counts wouldn't sum to the total.
-  const hls = (state.paper && state.paper.highlights) || [];
+  const hls = ((state.paper && state.paper.highlights) || []).filter(hlListed);
   const counts = new Array(sections.length).fill(0);
   for (const h of hls) {
     if (!h.page) continue;
@@ -5636,10 +5854,16 @@ function toggleHighlightEditor(card, h, paperId, onSaved) {
 function renderHighlights() {
   const box = $("#highlights");
   box.innerHTML = "";
-  const hls = (state.paper && state.paper.highlights) || [];
+  const all = (state.paper && state.paper.highlights) || [];
+  const hls = all.filter(hlListed);
   $("#hl-count").textContent = hls.length ? String(hls.length) : "";
+  // Ink marks kept on the page only: say they are there, and how to add one.
+  const pageOnly = all.length - hls.length;
+  const pageOnlyNote = () => el("p", "hl-pageonly",
+    `${pageOnly} ink mark${pageOnly === 1 ? "" : "s"} on the page only — click one on the page to add it here.`);
   if (!hls.length) {
     box.appendChild(el("div", "empty", "Select text in the PDF and click “+ Highlight”."));
+    if (pageOnly) box.appendChild(pageOnlyNote());
     return;
   }
   for (const h of hls) {
@@ -5671,6 +5895,14 @@ function renderHighlights() {
       toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
     });
     meta.append(edit);
+    if (isInk) {
+      // Off the lists, back to page markup only (it stays on the page).
+      const off = el("button", "hl-edit-btn hl-pageonly-btn", "page only");
+      off.type = "button";
+      off.title = "Take this mark off Highlights; it stays on the page";
+      off.addEventListener("click", (ev) => { ev.stopPropagation(); setInkListed(h, false); });
+      meta.append(off);
+    }
     // Two steps: the first click arms it ("Delete?"), the second deletes, so a
     // stray click on a card that only shows its buttons on hover loses nothing.
     const del = el("button", "del", "delete");
@@ -5701,6 +5933,7 @@ function renderHighlights() {
     box.appendChild(card);
     addMoreToggle(card, htext); // after insertion so overflow can be measured
   }
+  if (pageOnly) box.appendChild(pageOnlyNote());
 }
 
 // Show a "more"/"less" toggle only when the (clamped) text actually overflows.
@@ -6089,7 +6322,12 @@ $("#ink-fab").addEventListener("click", () => {
 });
 $("#ink-done").addEventListener("click", () => { setInkTool(null); $("#ink-fab").focus(); });
 $("#ink-undo").addEventListener("click", () => { if (ink.undo.length) undoInk(); else setStatus("nothing to undo"); });
+loadInkPrefs();
 renderInkMenu();
+// In text selection, a click on an ink mark opens its menu (add it to
+// Highlights, take it off, delete it); the pointer shows which marks you can.
+$("#pages").addEventListener("click", onPagesClickForInk);
+$("#pages").addEventListener("pointermove", onPagesHoverForInk);
 // The menu closes on a click elsewhere; the chosen tool stays on.
 // Ask the event's path, not target.closest(): a click on a tool, colour or
 // width re-renders the menu, so by now its button is out of the document.
@@ -6301,6 +6539,7 @@ document.addEventListener("keydown", (e) => {
   // Markup (#121): Esc closes its menu, then goes back to text selection.
   if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
   if (e.key === "Escape" && ink.tool) { setInkTool(null); $("#ink-fab").focus(); return; }
+  if (e.key === "Escape" && closeInkPop()) return; // a mark's menu
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.

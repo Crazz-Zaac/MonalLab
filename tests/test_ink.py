@@ -280,6 +280,51 @@ def test_listings_say_which_highlights_are_ink(tmp_path):
     assert "kind" not in paper["highlights"][0]
 
 
+def test_a_page_only_mark_is_kept_but_left_out_of_the_lists(tmp_path):
+    proj, client = _client(tmp_path)
+    r = client.post("/api/papers/p/highlights", json=_mark(listed=False))
+    assert r.status_code == 200 and r.json()["listed"] is False
+    sc = proj.open_access / "p.json"
+    assert load_sidecar(sc).highlights[1].listed is False
+    assert '"listed": false' in sc.read_text()
+    # The reader still gets it (it draws it on the page) ...
+    shown = client.get("/api/papers/p").json()["highlights"]
+    assert [h["id"] for h in shown] == ["h_0001", "h_0002"]
+    # ... but the lists and counts don't.
+    assert [h["id"] for h in client.get("/api/highlights").json()] == ["h_0001"]
+    assert [h["id"] for h in client.get("/api/recent").json()["highlights"]] == ["h_0001"]
+    assert client.get("/api/papers").json()[0]["n_highlights"] == 1
+
+
+def test_adding_a_mark_to_highlights_and_taking_it_off_again(tmp_path):
+    proj, client = _client(tmp_path)
+    client.post("/api/papers/p/highlights", json=_mark(listed=False))
+    r = client.patch("/api/papers/p/highlights/h_0002", json={"listed": True})
+    assert r.status_code == 200 and r.json()["listed"] is True
+    assert sorted(h["id"] for h in client.get("/api/highlights").json()) == ["h_0001", "h_0002"]
+    # Listed is the default, so the sidecar no longer mentions it.
+    assert '"listed"' not in (proj.open_access / "p.json").read_text()
+    client.patch("/api/papers/p/highlights/h_0002", json={"listed": False})
+    assert [h["id"] for h in client.get("/api/highlights").json()] == ["h_0001"]
+    r = client.patch("/api/papers/p/highlights/h_0001", json={"listed": False})
+    assert r.status_code == 400 and "only an ink mark" in r.json()["detail"]
+
+
+def test_a_note_puts_a_mark_on_the_lists(tmp_path):
+    _proj, client = _client(tmp_path)
+    assert client.post("/api/papers/p/highlights",
+                       json=_mark(listed=False, note="key result")).json()["listed"] is True
+    client.post("/api/papers/p/highlights", json=_mark(listed=False))
+    assert client.patch("/api/papers/p/highlights/h_0003",
+                        json={"note": "why this works"}).json()["listed"] is True
+
+
+def test_a_mark_saved_before_listed_existed_stays_listed():
+    h = Highlight.from_dict({"id": "h_1", "text": "", "kind": "ink", "page": 1, "strokes": []})
+    assert h.listed and h.in_lists and "listed" not in h.to_dict()
+    assert Highlight(id="h_2", text="t", listed=False).in_lists  # text is always listed
+
+
 # --- search --------------------------------------------------------------------
 
 

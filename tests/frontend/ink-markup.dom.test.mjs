@@ -46,17 +46,20 @@ test("over a paper there is a round ✎ button; it opens the pill with the last 
 test("the colour dot opens colours and widths, and names the current ones", async () => {
   const { h } = await reader();
   h.$("#ink-fab").click();
-  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Red, medium");
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Red, width 3 of 10");
   assert.equal(h.$("#ink-btn").getAttribute("aria-expanded"), "false");
 
   h.$("#ink-btn").click();
 
   assert.equal(h.$("#ink-btn").getAttribute("aria-expanded"), "true");
   assert.equal(shut(h, "#ink-menu"), false);
-  assert.equal(h.$$("#ink-colors .ink-color").length, 5);
-  assert.equal(h.$$("#ink-widths .ink-width").length, 3);
+  // Five presets and the colour wheel; a slider for the width.
+  assert.deepEqual([...h.$$("#ink-colors .ink-color")].map((b) => b.dataset.color),
+    ["red", "orange", "green", "blue", "yellow", "custom"]);
+  assert.equal(h.$("#ink-colors .ink-custom").getAttribute("aria-label"), "Pick any colour");
+  assert.equal(h.$("#ink-size").value, "3");
   h.$('#ink-colors [data-color="blue"]').click();
-  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Blue, medium");
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Blue, width 3 of 10");
   assert.equal(h.$("#ink-dot").style.background, "#2c5fb8");
 });
 
@@ -137,9 +140,99 @@ test("a colour applies to its family: pens and shapes share one, the highlighter
   h.$('#ink-tools [data-tool="arrow"]').click();
 
   assert.equal(pressed(h, '#ink-colors [data-color="blue"]'), "true", "the arrow is in the pen's family");
-  h.$('#ink-widths [data-width="2"]').click();
-  assert.equal(pressed(h, '#ink-widths [data-width="2"]'), "true");
-  assert.equal(pressed(h, '#ink-widths [data-width="1"]'), "false");
+  // The width is kept per family too.
+  h.$("#ink-size").value = "8";
+  h.$("#ink-size").dispatchEvent({ type: "input" });
+  assert.equal(h.run("inkWidth('arrow')"), 0.00644);
+  h.$('#ink-tools [data-tool="highlighter"]').click();
+  assert.equal(h.$("#ink-size").value, "4", "the highlighter keeps its own width");
+});
+
+test("the colour wheel picks any colour; the mark files under the nearest preset", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab").click();
+  const input = h.$("#ink-color-input");
+  assert.equal(input.type, "color");
+  input.value = "#7a3db8";
+  input.dispatchEvent({ type: "input" }); // dragging in the picker
+  assert.equal(pressed(h, '#ink-colors [data-color="custom"]'), "true");
+  assert.equal(pressed(h, '#ink-colors [data-color="red"]'), "false");
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: custom colour #7a3db8, width 3 of 10");
+  assert.equal(h.$("#ink-dot").style.background, "#7a3db8");
+  input.dispatchEvent({ type: "change" });
+
+  await drawOn(h, 1, [[0.1, 0.5], [0.3, 0.6]]);
+
+  const body = posts(asked)[0].body;
+  assert.equal(body.strokes[0].color, "#7a3db8");
+  assert.equal(body.color, "blue", "nearest preset for the card's colour bar");
+  // A preset again; the wheel keeps the colour picked last.
+  h.$('#ink-colors [data-color="green"]').click();
+  assert.equal(pressed(h, '#ink-colors [data-color="custom"]'), "false");
+  assert.equal(h.$("#ink-colors .ink-custom-dot").style.background, "#7a3db8");
+});
+
+// --- a mark's menu: page only, or in Highlights ------------------------------------
+
+const clickAt = (h, page, [fx, fy]) => {
+  const r = layer(h, page).rect;
+  layer(h, page).dispatchEvent({ type: "click", clientX: r.left + fx * r.width, clientY: r.top + fy * r.height,
+    button: 0, bubbles: true, preventDefault() {}, stopPropagation() { this.stopped = true; } });
+};
+
+test("clicking a page-only mark offers to add it to Highlights; then it has a card", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab").click();
+  await drawOn(h, 1, [[0.2, 0.3], [0.5, 0.3]]);
+  const id = marks(h, 1)[0];
+  h.$("#ink-done").click();
+
+  // The fake server boxes every mark at (0, 0, 0.1, 0.1): click inside it, on the line.
+  h.run(`state.paper.highlights.find((x) => x.id === "${id}").strokes[0].points = [[0.02, 0.05], [0.08, 0.05]]`);
+  clickAt(h, 1, [0.05, 0.05]);
+
+  assert.ok(h.$('.page[data-page="1"] .ink-pop'), "the mark's menu opens on its page");
+  assert.ok(h.$('.page[data-page="1"] .ink-sel'), "and outlines the mark");
+  assert.equal(h.$(".ink-pop-main").textContent, "＋ Add to Highlights");
+  h.$(".ink-pop-main").click();
+  await h.settle(10);
+
+  const patch = asked.find((a) => a.method === "PATCH");
+  assert.deepEqual(plain(patch.body), { listed: true });
+  assert.equal(h.$(".ink-pop"), null, "the menu closes");
+  assert.ok(h.$(`#highlights .hl.ink[data-hid="${id}"]`), "its card is in the panel now");
+  assert.match(h.$("#status").textContent, /added to Highlights/);
+
+  // From its card, back to the page only.
+  h.$(`#highlights .hl.ink[data-hid="${id}"] .hl-pageonly-btn`).click();
+  await h.settle(10);
+  assert.equal(h.$(`#highlights .hl.ink[data-hid="${id}"]`), null);
+  assert.equal(marks(h, 1).length, 1, "still on the page");
+});
+
+test("a listed mark's menu offers to take it off, and to delete it; Esc and a click elsewhere close it", async () => {
+  const { h, asked } = await reader();
+  clickAt(h, 2, [0.6, 0.5]); // on the circle's stroke
+  assert.equal(h.$(".ink-pop-main").textContent, "Remove from Highlights");
+  key(h, "Escape");
+  assert.equal(h.$(".ink-pop"), null);
+
+  clickAt(h, 2, [0.6, 0.5]);
+  clickAt(h, 2, [0.1, 0.9]); // nowhere near a mark
+  assert.equal(h.$(".ink-pop"), null);
+
+  clickAt(h, 2, [0.6, 0.5]);
+  h.$(".ink-pop-del").click();
+  await h.settle(10);
+  assert.deepEqual(deletes(asked), ["h_ink1"]);
+  assert.equal(marks(h, 2).length, 0);
+});
+
+test("while marking up, a click on a mark draws instead of opening its menu", async () => {
+  const { h } = await reader();
+  h.$("#ink-fab").click();
+  clickAt(h, 2, [0.6, 0.5]);
+  assert.equal(h.$(".ink-pop"), null);
 });
 
 // --- keys -----------------------------------------------------------------------
@@ -244,25 +337,27 @@ test("a pen stroke is saved as an ink mark on its page, in page fractions", asyn
   assert.equal(sent[0].url, "/api/papers/kipf2017/highlights");
   assert.deepEqual(sent[0].body, {
     kind: "ink", page: 3, note: "", color: "pink", tags: [],
-    strokes: [{ tool: "pen", color: "#c0392b", width: 0.0025,
+    strokes: [{ tool: "pen", color: "#c0392b", width: 0.00256,
       points: [[0.1, 0.2], [0.15, 0.25], [0.2, 0.3]] }],
-  }, "a repeated point is dropped");
+    listed: false,
+  }, "a repeated point is dropped; the mark is kept on the page only");
   assert.equal(marks(h, 3).length, 1);
   assert.equal(state.paper.highlights.filter((x) => x.kind === "ink").length, 2);
-  assert.match(h.$("#status").textContent, /Pen mark saved/);
-  assert.ok(h.$(`#highlights .hl.ink[data-hid="${marks(h, 3)[0]}"]`), "its card in the panel");
+  assert.match(h.$("#status").textContent, /Pen mark saved on the page — click it to add it to Highlights/);
+  assert.equal(h.$(`#highlights .hl.ink[data-hid="${marks(h, 3)[0]}"]`), null, "no card in the panel");
+  assert.match(h.$("#highlights .hl-pageonly").textContent, /1 ink mark on the page only/);
 });
 
 test("the highlighter files under its colour and width", async () => {
   const { h, asked } = await reader();
   h.run('setInkTool("highlighter")');
-  h.run("ink.width = 2");
+  h.run("ink.size.highlighter = 10");
 
   await drawOn(h, 1, [[0.1, 0.5], [0.4, 0.5]]);
 
   const s = posts(asked)[0].body;
   assert.equal(s.color, "yellow");
-  assert.deepEqual(plain(s.strokes[0]), { tool: "highlighter", color: "#f4c430", width: 0.018,
+  assert.deepEqual(plain(s.strokes[0]), { tool: "highlighter", color: "#f4c430", width: 0.03,
     points: [[0.1, 0.5], [0.4, 0.5]] });
 });
 
