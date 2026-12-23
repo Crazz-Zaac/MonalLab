@@ -1684,7 +1684,7 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
       sizePage(div, base);
       pagesEl.appendChild(div);
       const entry = {
-        num, div, base, rendered: false, rendering: false, hlLayer: null, citeLayer: null,
+        num, div, base, rendered: false, rendering: false, hlLayer: null, citeLayer: null, inkLayer: null,
       };
       state.pages.push(entry);
       state.io.observe(div);
@@ -1792,6 +1792,7 @@ function freePage(p) {
   p.div.innerHTML = "";
   p.hlLayer = null;
   p.citeLayer = null;
+  p.inkLayer = null;
   p.rendered = false;
 }
 
@@ -1832,9 +1833,14 @@ async function renderPage(p) {
     const citeLayer = el("div", "cite-layer");
     p.citeLayer = citeLayer;
 
+    // Ink marks (#121) sit above the text: visible over it, but pointer-
+    // transparent until a markup tool is on (then above the citation markers).
+    const inkLayer = makeInkLayer(p);
+
     p.div.appendChild(canvas);
     p.div.appendChild(hlLayer);
     p.div.appendChild(textLayer);
+    p.div.appendChild(inkLayer);
     p.div.appendChild(citeLayer);
 
     await page.render({
@@ -1852,6 +1858,7 @@ async function renderPage(p) {
       textContentSource: textContent, container: textLayer, viewport, textDivs: [],
     });
     drawPageHighlights(p);
+    drawPageInk(p);
     try {
       await textTask.promise;
     } catch (e) {
@@ -1924,6 +1931,7 @@ function applyScale(newScale, keepFit) {
     p.rendering = false;
     p.hlLayer = null;
     p.citeLayer = null;
+    p.inkLayer = null;
   }
   hideCiteCard(); // its marker is gone; the card would dangle
   updateZoomLabel();
@@ -1969,6 +1977,7 @@ function drawPageHighlights(p) {
   const hls = (state.paper && state.paper.highlights) || [];
   for (const h of hls) {
     if (h.page !== p.num || !Array.isArray(h.rects)) continue;
+    if (h.kind === "ink") continue; // drawn by drawPageInk; its rects is only a box
     for (const r of h.rects) {
       const d = el("div", "hl-rect");
       d.style.left = (r.x * 100) + "%";
@@ -2012,8 +2021,417 @@ async function flashHighlight(hid, tries = 24) {
 }
 
 function redrawAllHighlights() {
-  for (const p of state.pages) if (p.rendered) drawPageHighlights(p);
+  for (const p of state.pages) if (p.rendered) { drawPageHighlights(p); drawPageInk(p); }
 }
+
+// ---- Freehand markup (#121) ---------------------------------------------------
+// Ink marks are highlights of kind "ink" (#120): vector strokes in page
+// fractions. Each rendered page gets an SVG ink layer whose viewBox is the
+// page's own size at scale 1, so marks stay sharp and aligned at every zoom
+// without redrawing. The layer only takes the pointer while a markup tool is
+// on; otherwise text selection and citation cards work as before.
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const INK_TOOLS = [
+  // [id, label, key while marking up]
+  ["text", "Text", ""],
+  ["pen", "Pen", "P"],
+  ["highlighter", "Highlighter", "H"],
+  ["underline", "Underline", ""],
+  ["box", "Box", ""],
+  ["ellipse", "Ellipse", ""],
+  ["arrow", "Arrow", ""],
+  ["eraser", "Eraser", "E"],
+];
+// [id, stroke colour, the highlight colour name it files under]
+const INK_COLORS = [
+  ["red", "#c0392b", "pink"],
+  ["orange", "#d35400", "orange"],
+  ["green", "#1e8449", "green"],
+  ["blue", "#2c5fb8", "blue"],
+  ["yellow", "#f4c430", "yellow"],
+];
+// Widths as fractions of the page width: thin, medium, thick.
+const INK_WIDTHS = {
+  line: [0.0015, 0.0025, 0.004],
+  highlighter: [0.008, 0.012, 0.018],
+};
+const INK_WIDTH_LABELS = ["Thin", "Medium", "Thick"];
+const INK_MAX_POINTS = 5000; // the server's limit per mark (#120)
+const INK_SHAPES = new Set(["underline", "box", "ellipse", "arrow"]);
+
+const ink = {
+  tool: null,        // null = text selection; otherwise a tool id
+  last: "pen",       // what M turns on
+  color: { line: "red", highlighter: "yellow" },
+  width: 1,          // index into INK_WIDTHS[...]
+  drawing: null,     // the stroke being drawn: { page, tool, color, width, points, el }
+  undo: [],          // ids of marks made in this session, newest last
+  erased: new Set(), // marks being erased by the current eraser drag
+};
+
+const inkFamily = (tool) => (tool === "highlighter" ? "highlighter" : "line");
+const inkColor = (tool) => INK_COLORS.find((c) => c[0] === ink.color[inkFamily(tool)]) || INK_COLORS[0];
+const inkWidth = (tool) => INK_WIDTHS[inkFamily(tool)][ink.width];
+
+// The points that draw a stroke, in page units (scale 1). Shapes keep only the
+// points that define them, so they are expanded here.
+function inkShapePath(stroke, W, H) {
+  const pts = stroke.points.map(([x, y]) => [x * W, y * H]);
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  const f = (n) => Math.round(n * 100) / 100;
+  if (stroke.tool === "box") {
+    const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]);
+    const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+    return `M${f(x0)} ${f(y0)}H${f(x1)}V${f(y1)}H${f(x0)}Z`;
+  }
+  if (stroke.tool === "ellipse") {
+    const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+    const rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2;
+    return `M${f(cx - rx)} ${f(cy)}A${f(rx)} ${f(ry)} 0 1 0 ${f(cx + rx)} ${f(cy)}A${f(rx)} ${f(ry)} 0 1 0 ${f(cx - rx)} ${f(cy)}Z`;
+  }
+  if (stroke.tool === "arrow") {
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const head = Math.max(stroke.width * W * 5, 6);
+    const h1 = [b[0] - head * Math.cos(ang - 0.45), b[1] - head * Math.sin(ang - 0.45)];
+    const h2 = [b[0] - head * Math.cos(ang + 0.45), b[1] - head * Math.sin(ang + 0.45)];
+    return `M${f(a[0])} ${f(a[1])}L${f(b[0])} ${f(b[1])}M${f(h1[0])} ${f(h1[1])}L${f(b[0])} ${f(b[1])}L${f(h2[0])} ${f(h2[1])}`;
+  }
+  if (stroke.tool === "underline") return `M${f(a[0])} ${f(a[1])}L${f(b[0])} ${f(b[1])}`;
+  // pen and highlighter: the polyline through every point; a single point is a dot.
+  if (pts.length === 1) return `M${f(a[0])} ${f(a[1])}l0.01 0`;
+  return "M" + pts.map(([x, y]) => `${f(x)} ${f(y)}`).join("L");
+}
+
+function inkStrokeEl(stroke, W, H) {
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", inkShapePath(stroke, W, H));
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", stroke.color);
+  path.setAttribute("stroke-width", String(Math.max(stroke.width * W, 0.5)));
+  path.setAttribute("stroke-linecap", stroke.tool === "highlighter" ? "butt" : "round");
+  path.setAttribute("stroke-linejoin", "round");
+  path.setAttribute("class", "ink-stroke " + stroke.tool);
+  return path;
+}
+
+function inkMarks(pageNum) {
+  return ((state.paper && state.paper.highlights) || [])
+    .filter((h) => h.kind === "ink" && h.page === pageNum && Array.isArray(h.strokes));
+}
+
+// Draw every ink mark on page `p` (called when the page renders, and after a change).
+function drawPageInk(p) {
+  if (!p || !p.inkLayer) return;
+  const svg = p.inkLayer;
+  const { width: W, height: H } = p.base;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  for (const h of inkMarks(p.num)) {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", "ink-mark");
+    g.dataset.hid = h.id;
+    // The same hover hint as a text highlight: its note, if it has one.
+    const title = document.createElementNS(SVG_NS, "title");
+    title.textContent = h.note || inkLabel(h);
+    g.append(title);
+    for (const s of h.strokes) g.append(inkStrokeEl(s, W, H));
+    svg.append(g);
+  }
+  if (ink.drawing && ink.drawing.page === p.num && ink.drawing.el) svg.append(ink.drawing.el);
+}
+
+function redrawAllInk() {
+  for (const p of state.pages) if (p.rendered) drawPageInk(p);
+}
+
+function inkLabel(h) {
+  const tool = (h.strokes && h.strokes[0] && h.strokes[0].tool) || "pen";
+  const name = (INK_TOOLS.find((t) => t[0] === tool) || [, "Ink"])[1];
+  return `${name} mark`;
+}
+
+function makeInkLayer(p) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "ink-layer");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.dataset.page = String(p.num);
+  for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+    svg.addEventListener(type, (e) => onInkPointer(e, p));
+  }
+  p.inkLayer = svg;
+  return svg;
+}
+
+// Pointer position as page fractions, clamped to the page.
+function inkPoint(e, p) {
+  const r = p.inkLayer.getBoundingClientRect();
+  const x = r.width ? (e.clientX - r.left) / r.width : 0;
+  const y = r.height ? (e.clientY - r.top) / r.height : 0;
+  const c = (v) => Math.round(Math.max(0, Math.min(1, v)) * 1e5) / 1e5;
+  return [c(x), c(y)];
+}
+
+function onInkPointer(e, p) {
+  if (!ink.tool || ink.tool === "text") return;
+  if (e.type === "pointerdown" && e.button !== 0) return;
+  e.preventDefault();
+  if (ink.tool === "eraser") { onEraserPointer(e, p); return; }
+  if (e.type === "pointerdown") {
+    if (p.inkLayer.setPointerCapture && e.pointerId != null) {
+      try { p.inkLayer.setPointerCapture(e.pointerId); } catch (_) { /* not capturable */ }
+    }
+    const tool = ink.tool;
+    const stroke = { tool, color: inkColor(tool)[1], width: inkWidth(tool), points: [inkPoint(e, p)] };
+    ink.drawing = { page: p.num, stroke, el: null, frame: 0 };
+    renderLiveStroke(p);
+    return;
+  }
+  const d = ink.drawing;
+  if (!d || d.page !== p.num) return;
+  if (e.type === "pointermove") {
+    // Coalesced events keep a fast stroke's detail (#122) where supported.
+    const events = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+    const s = d.stroke;
+    if (INK_SHAPES.has(s.tool)) {
+      let end = inkPoint(events[events.length - 1], p);
+      if (s.tool === "underline") end = [end[0], s.points[0][1]]; // a level line
+      s.points = [s.points[0], end];
+    } else {
+      for (const ev of events) {
+        if (s.points.length >= INK_MAX_POINTS) break;
+        const pt = inkPoint(ev, p);
+        const prev = s.points[s.points.length - 1];
+        if (pt[0] !== prev[0] || pt[1] !== prev[1]) s.points.push(pt);
+      }
+    }
+    if (!d.frame) d.frame = requestAnimationFrame(() => { d.frame = 0; renderLiveStroke(p); });
+    return;
+  }
+  // pointerup / pointercancel
+  ink.drawing = null;
+  if (d.frame) cancelAnimationFrame(d.frame);
+  if (e.type === "pointercancel") { if (d.el) d.el.remove(); return; }
+  const s = d.stroke;
+  const [a, b] = [s.points[0], s.points[s.points.length - 1]];
+  // A shape needs some size; a click with a shape tool draws nothing.
+  if (INK_SHAPES.has(s.tool) && Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.004) {
+    if (d.el) d.el.remove();
+    return;
+  }
+  saveInkMark(p, s, d.el);
+}
+
+function renderLiveStroke(p) {
+  const d = ink.drawing;
+  if (!d || !p.inkLayer) return;
+  const el = inkStrokeEl(d.stroke, p.base.width, p.base.height);
+  el.classList.add("live");
+  if (d.el && d.el.parentNode) d.el.replaceWith(el); else p.inkLayer.append(el);
+  d.el = el;
+}
+
+async function saveInkMark(p, stroke, liveEl) {
+  const color = inkColor(stroke.tool)[2];
+  try {
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "ink", page: p.num, note: "", color, tags: [], strokes: [stroke] }),
+    });
+    ink.undo.push(out.id);
+    // The server's copy (simplified, rounded, with its box) replaces the drawn one.
+    state.paper.highlights.push({
+      id: out.id, kind: "ink", text: "", note: "", tags: [], page: p.num, color,
+      strokes: out.strokes, rects: out.rects,
+    });
+    drawPageInk(p);
+    renderHighlights();
+    setStatus(`${inkLabel({ strokes: [stroke] })} saved — Ctrl+Z to undo`);
+    refreshCurrentPaperMeta().catch(() => {});
+  } catch (e) {
+    if (liveEl) liveEl.remove();
+    setStatus("could not save the mark: " + e.message, "error");
+  }
+}
+
+// ---- eraser ------------------------------------------------------------------
+
+function inkSegDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2)) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// The lines a stroke is drawn with, as page fractions, for hit-testing.
+function inkSegments(stroke) {
+  const pts = stroke.points;
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  if (stroke.tool === "box") {
+    const c = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]], [a[0], a[1]]];
+    return c.slice(1).map((q, i) => [c[i], q]);
+  }
+  if (stroke.tool === "ellipse") {
+    const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+    const rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2;
+    const ring = Array.from({ length: 33 }, (_, i) => {
+      const t = (i / 32) * 2 * Math.PI;
+      return [cx + rx * Math.cos(t), cy + ry * Math.sin(t)];
+    });
+    return ring.slice(1).map((q, i) => [ring[i], q]);
+  }
+  if (pts.length === 1) return [[a, a]];
+  if (INK_SHAPES.has(stroke.tool)) return [[a, b]];
+  return pts.slice(1).map((q, i) => [pts[i], q]);
+}
+
+// The ink mark under a point on page `pageNum`, or null. Distances are in page
+// widths, so the reach is the same at every zoom.
+function inkMarkAt(pageNum, [x, y], aspect = 1) {
+  let best = null;
+  let bestD = Infinity;
+  for (const h of inkMarks(pageNum)) {
+    for (const s of h.strokes) {
+      const reach = Math.max(s.width / 2, 0.006);
+      for (const [a, b] of inkSegments(s)) {
+        // y is a fraction of the height: scale it so distances are isotropic.
+        const d = inkSegDist(x, y * aspect, a[0], a[1] * aspect, b[0], b[1] * aspect);
+        if (d <= reach && d < bestD) { best = h; bestD = d; }
+      }
+    }
+  }
+  return best;
+}
+
+function onEraserPointer(e, p) {
+  if (e.type === "pointerdown") {
+    ink.erased = new Set();
+    if (p.inkLayer.setPointerCapture && e.pointerId != null) {
+      try { p.inkLayer.setPointerCapture(e.pointerId); } catch (_) { /* not capturable */ }
+    }
+    ink.erasing = true;
+  }
+  if (e.type === "pointerup" || e.type === "pointercancel") { ink.erasing = false; return; }
+  if (!ink.erasing) return;
+  const h = inkMarkAt(p.num, inkPoint(e, p), p.base.height / p.base.width);
+  if (!h || ink.erased.has(h.id)) return;
+  ink.erased.add(h.id);
+  eraseInkMark(h);
+}
+
+async function eraseInkMark(h) {
+  // A mark with a note asks first: the note goes with it.
+  if (h.note && !confirm(`Delete this mark and its note?\n\n“${h.note}”`)) {
+    ink.erasing = false;
+    return;
+  }
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`, { method: "DELETE" });
+    state.paper.highlights = state.paper.highlights.filter((x) => x.id !== h.id);
+    redrawAllInk();
+    renderHighlights();
+    setStatus(`${inkLabel(h)} erased`);
+    refreshCurrentPaperMeta().catch(() => {});
+  } catch (err) {
+    setStatus("could not erase: " + err.message, "error");
+  }
+}
+
+// Ctrl+Z: remove the last mark made in this session that still exists.
+async function undoInk() {
+  const have = new Set(((state.paper && state.paper.highlights) || []).map((h) => h.id));
+  while (ink.undo.length && !have.has(ink.undo[ink.undo.length - 1])) ink.undo.pop();
+  const id = ink.undo.pop();
+  if (!id) { setStatus("nothing to undo"); return false; }
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(id)}`, { method: "DELETE" });
+    state.paper.highlights = state.paper.highlights.filter((x) => x.id !== id);
+    redrawAllInk();
+    renderHighlights();
+    setStatus("mark undone");
+    refreshCurrentPaperMeta().catch(() => {});
+    return true;
+  } catch (e) {
+    ink.undo.push(id);
+    setStatus("could not undo: " + e.message, "error");
+    return false;
+  }
+}
+
+// ---- the tool menu ------------------------------------------------------------
+
+function setInkTool(tool) {
+  const next = !tool || tool === "text" ? null : tool;
+  if (next && activeCapture) activeCapture.cancel(); // equation mode and markup don't mix
+  ink.tool = next;
+  if (next && next !== "eraser") ink.last = next;
+  if (ink.drawing && ink.drawing.el) ink.drawing.el.remove();
+  ink.drawing = null;
+  ink.erasing = false;
+  const pages = $("#pages");
+  pages.classList.toggle("ink-active", !!next);
+  pages.dataset.inkTool = next || "";
+  const btn = $("#ink-btn");
+  btn.setAttribute("aria-pressed", String(!!next));
+  $("#ink-btn-label").textContent = next ? (INK_TOOLS.find((t) => t[0] === next) || [, "Markup"])[1] : "Markup";
+  renderInkMenu();
+}
+
+function renderInkMenu() {
+  const tools = $("#ink-tools");
+  tools.innerHTML = "";
+  for (const [id, label, key] of INK_TOOLS) {
+    const b = el("button", "ink-tool", label);
+    b.type = "button";
+    b.dataset.tool = id;
+    b.setAttribute("aria-pressed", String((ink.tool || "text") === id));
+    b.title = label + (key ? ` (${key})` : "");
+    b.addEventListener("click", () => setInkTool(id));
+    tools.append(b);
+  }
+  const tool = ink.tool && ink.tool !== "eraser" ? ink.tool : ink.last;
+  const colors = $("#ink-colors");
+  colors.innerHTML = "";
+  for (const [id, hex] of INK_COLORS) {
+    const b = el("button", "ink-color");
+    b.type = "button";
+    b.dataset.color = id;
+    b.style.background = hex;
+    b.setAttribute("aria-label", id[0].toUpperCase() + id.slice(1));
+    b.setAttribute("aria-pressed", String(inkColor(tool)[0] === id));
+    b.addEventListener("click", () => {
+      ink.color[inkFamily(tool)] = id;
+      if (!ink.tool || ink.tool === "eraser") setInkTool(tool); else renderInkMenu();
+    });
+    colors.append(b);
+  }
+  const widths = $("#ink-widths");
+  widths.innerHTML = "";
+  INK_WIDTH_LABELS.forEach((label, i) => {
+    const b = el("button", "ink-width", label);
+    b.type = "button";
+    b.dataset.width = String(i);
+    b.setAttribute("aria-pressed", String(ink.width === i));
+    b.addEventListener("click", () => { ink.width = i; renderInkMenu(); });
+    widths.append(b);
+  });
+}
+
+// The button's aria-expanded is the menu's state of record.
+function inkMenuOpen() {
+  return $("#ink-btn").getAttribute("aria-expanded") === "true";
+}
+
+function toggleInkMenu(open) {
+  const menu = $("#ink-menu");
+  const show = open == null ? !inkMenuOpen() : open;
+  menu.hidden = !show;
+  $("#ink-btn").setAttribute("aria-expanded", String(show));
+  if (show) renderInkMenu();
+}
+
 
 // ---- Citation markers → hover cards (#56) ----------------------------------
 
@@ -4398,6 +4816,7 @@ async function saveEquation(d, latex) {
 // The toolbar's equation mode: detected equations on the visible pages are
 // outlined and can be picked with one click; or drag a box around any region.
 async function startEquationCapture() {
+  if (ink.tool) setInkTool(null); // markup and equation mode don't mix
   // The toolbar button (and "e") toggle: pressing it again turns the mode off.
   if (eqView.capturing) {
     if (activeCapture) activeCapture.cancel();
@@ -4867,7 +5286,10 @@ function renderHighlights() {
     card.tabIndex = 0; // focusable, so "n" knows which highlight you mean
     card.dataset.hid = h.id;
     if (HL_SOLID[h.color]) card.style.borderLeftColor = HL_SOLID[h.color];
-    const htext = el("div", "htext clamped", cleanHighlightText(h.text || h.note));
+    const isInk = h.kind === "ink";
+    if (isInk) card.classList.add("ink");
+    // An ink mark has no text: its note, or what kind of mark it is.
+    const htext = el("div", "htext clamped", isInk ? `✎ ${inkLabel(h)}` : cleanHighlightText(h.text || h.note));
     card.append(htext);
     // A note is the user's own words, so show it even when there's a passage.
     if (h.note) card.append(el("div", "hnote", h.note));
@@ -4911,7 +5333,7 @@ function renderHighlights() {
     });
     meta.append(del);
     card.append(meta);
-    offerLatexFor(h, meta); // adds "∑ LaTeX" if there is maths under it
+    if (!isInk) offerLatexFor(h, meta); // adds "∑ LaTeX" if there is maths under it
     if (h.page) card.addEventListener("click", () => gotoPage(h.page));
     box.appendChild(card);
     addMoreToggle(card, htext); // after insertion so overflow can be measured
@@ -5296,6 +5718,17 @@ syncLayoutControls();
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
 $("#eq-mode").addEventListener("click", startEquationCapture);
+$("#ink-btn").addEventListener("click", () => toggleInkMenu());
+// The menu closes on a click elsewhere; the chosen tool stays on.
+// Ask the event's path, not target.closest(): a click on a tool, colour or
+// width re-renders the menu, so by now its button is out of the document.
+document.addEventListener("click", (e) => {
+  if (!inkMenuOpen()) return;
+  const path = e.composedPath ? e.composedPath() : [];
+  if (path.some((n) => n.classList && n.classList.contains("ink-wrap"))) return;
+  if (e.target.closest && e.target.closest(".ink-wrap")) return;
+  toggleInkMenu(false);
+});
 $("#make-highlight-note").addEventListener("click", () => makeHighlight(null, true));
 document.querySelectorAll("#swatches .swatch").forEach((b) => {
   // mousedown would clear the selection before we read it; click keeps it.
@@ -5494,6 +5927,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (cmdk.open) return; // the palette handles its own keys
+  // Markup (#121): Esc closes its menu, then goes back to text selection.
+  if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
+  if (e.key === "Escape" && ink.tool) { setInkTool(null); return; }
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.
@@ -5505,6 +5941,22 @@ document.addEventListener("keydown", (e) => {
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
   // "/" jumps to search from anywhere, like most research tools.
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { openHighlightSearch(); e.preventDefault(); return; }
+  if (currentView === "reader" && state.pdfDoc) {
+    // Ctrl+Z undoes the last mark made in this session.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "z" || e.key === "Z")) {
+      if (ink.undo.length) { undoInk(); e.preventDefault(); }
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      // M turns markup on (with the last tool) or off.
+      if (k === "m") { setInkTool(ink.tool ? null : ink.last); e.preventDefault(); return; }
+      // While marking up, P / H / E pick the pen, highlighter and eraser; the
+      // rest of the time they keep their jobs (panel, Equation).
+      const pick = ink.tool && { p: "pen", h: "highlighter", e: "eraser" }[k];
+      if (pick) { setInkTool(pick); e.preventDefault(); return; }
+    }
+  }
   // "l" collapses the menu (any view), "p" the reader's panel (#82); the same
   // letters Vision uses for its list.
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
