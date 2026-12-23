@@ -5200,12 +5200,13 @@ async function addFigureByHand(kind) {
   if (input) { input.focus(); if (input.select) input.select(); }
 }
 
-// The page's text inside a region of it (page fractions), in reading order.
-function textInRegion(pageNo, r) {
+// The page's text inside a region of it (page fractions), as lines in reading
+// order: [{ y, text }], y being the line's middle as a fraction of the page.
+function linesInRegion(pageNo, r) {
   const p = state.pages[pageNo - 1];
-  if (!p || !p.div || !p.div.getBoundingClientRect) return "";
+  if (!p || !p.div || !p.div.getBoundingClientRect) return [];
   const box = p.div.getBoundingClientRect();
-  if (!box.width || !box.height) return "";
+  if (!box.width || !box.height) return [];
   const parts = [];
   for (const span of p.div.querySelectorAll(".textLayer span")) {
     const b = span.getBoundingClientRect();
@@ -5214,22 +5215,41 @@ function textInRegion(pageNo, r) {
     if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) parts.push([cy, cx, span.textContent || ""]);
   }
   parts.sort((a, b) => (Math.abs(a[0] - b[0]) < 0.004 ? a[1] - b[1] : a[0] - b[0]));
-  return parts.map((x) => x[2]).join(" ").replace(/\s+/g, " ").trim();
+  const lines = [];
+  for (const [y, , text] of parts) {
+    const last = lines[lines.length - 1];
+    if (last && Math.abs(last.y - y) < 0.004) last.text += " " + text;
+    else lines.push({ y, text });
+  }
+  for (const l of lines) l.text = l.text.replace(/\s+/g, " ").trim();
+  return lines.filter((l) => l.text);
 }
 
-// "Fig. 2 Summary…" in or just around the box → { label, caption }; otherwise
-// the next free number of that kind and an empty caption.
-const FIG_LABEL_RE = /\b(fig(?:ure)?\.?|table)\s*(S?\d{1,3})\s*[:.|\u2013-]?\s*/i;
+// A caption's label starts its line: "Fig. 2 Summary…", "Table 1: …", or is
+// the whole line ("Figure 1"). As in ingest/figures.py, without punctuation
+// the caption must start with a capital, so "Table 2 shows…" in the body is not
+// a label; nor is a mention mid-line ("… (see Figure 1)."). Case is spelled out:
+// the capital test can't be case-insensitive.
+const FIG_LABEL_RE = /^((?:[Ff]ig(?:ure)?|FIG(?:URE)?)\.?|[Tt]able|TABLE)\s*(S?\d{1,3})(?:\s*[:.|\u2013-]\s*|\s+(?=[A-Z(])|(?=[A-Z][a-z]{2})|\s*$)/;
+// The caption runs on from the label while lines follow at line spacing; a
+// bigger gap (about two lines at body size) is the paragraph after the figure.
+const CAPTION_GAP = 0.025;
+
+// The label and caption in or just around the box → { label, caption };
+// otherwise the next free number of that kind and an empty caption.
 function guessFigureLabel(pageNo, rect, kind) {
   // Figure captions sit under the artwork, table captions over the table.
   const pad = 0.18;
   const area = kind === "table"
     ? { x: rect.x, w: rect.w, y: Math.max(0, rect.y - pad), h: rect.h + pad }
     : { x: rect.x, w: rect.w, y: rect.y, h: Math.min(1 - rect.y, rect.h + pad) };
-  const text = textInRegion(pageNo, area);
-  const m = FIG_LABEL_RE.exec(text);
-  if (m && _kindOf(m[1]) === kind) {
-    const caption = text.slice(m.index + m[0].length).slice(0, 400).trim();
+  const lines = linesInRegion(pageNo, area);
+  for (let i = 0; i < lines.length; i++) {
+    const m = FIG_LABEL_RE.exec(lines[i].text);
+    if (!m || _kindOf(m[1]) !== kind) continue;
+    const words = [lines[i].text.slice(m[0].length)];
+    for (let j = i + 1; j < lines.length && lines[j].y - lines[j - 1].y <= CAPTION_GAP; j++) words.push(lines[j].text);
+    const caption = words.join(" ").replace(/\s+/g, " ").trim().slice(0, 400);
     return { label: `${kind === "table" ? "Table" : "Figure"} ${m[2].toUpperCase()}`, caption };
   }
   const used = allFigures().filter((f) => f.kind === kind)
