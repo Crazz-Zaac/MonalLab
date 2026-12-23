@@ -46,6 +46,15 @@ class Highlight:
     # a text highlight's JSON is exactly what it was before they existed.
     kind: str = "text"
     strokes: list[dict[str, Any]] = field(default_factory=list)
+    # Whether the mark shows in the highlight lists. A new ink mark is page
+    # markup only (False) until you add it to Highlights or give it a note; a
+    # text highlight is always listed. Written only when False, so every
+    # sidecar from before this field loads and saves byte-identically.
+    listed: bool = True
+
+    @property
+    def in_lists(self) -> bool:
+        return self.kind != "ink" or self.listed
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -53,6 +62,8 @@ class Highlight:
             del d["kind"]
             if not self.strokes:
                 del d["strokes"]
+        if self.listed or self.kind != "ink":
+            del d["listed"]
         return d
 
     @classmethod
@@ -70,6 +81,7 @@ class Highlight:
             created_at=d.get("created_at") or _now_iso(),
             kind=d.get("kind") or "text",
             strokes=list(d.get("strokes", [])),
+            listed=d.get("listed", True) is not False,
         )
 
 
@@ -93,7 +105,14 @@ class Paper:
     highlights: list[Highlight] = field(default_factory=list)
 
     def next_highlight_id(self) -> str:
-        return f"h_{len(self.highlights) + 1:04d}"
+        """One past the highest id in use: after a delete, the count would hand
+        out an id that is still taken (erasing ink marks makes that common)."""
+        top = 0
+        for h in self.highlights:
+            head, _, num = h.id.rpartition("_")
+            if head == "h" and num.isdigit():
+                top = max(top, int(num))
+        return f"h_{max(top, len(self.highlights)) + 1:04d}"
 
     def to_dict(self) -> dict[str, Any]:
         return {

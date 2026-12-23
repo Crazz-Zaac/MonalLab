@@ -1,7 +1,7 @@
 /**
  * Shared setup for the reader's ink tests (#121, #122): a reader with three
  * rendered pages and their ink layers, a fake server that keeps the paper
- * (POST adds a highlight, DELETE removes it, GET returns it), and helpers to
+ * (POST adds a highlight, PATCH edits it, DELETE removes it, GET returns it), and helpers to
  * press keys and drive pointers over a page.
  */
 import { load, withRenderedPages } from "./harness.mjs";
@@ -31,7 +31,15 @@ export function serve(h, paper) {
       const id = `h_new${++n}`;
       const strokes = body.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [x, y]) }));
       paper.highlights.push({ ...body, id, text: "", rects: [{ x: 0, y: 0, w: 0.1, h: 0.1 }], strokes });
-      out = { id, n_highlights: paper.highlights.length, rects: [{ x: 0, y: 0, w: 0.1, h: 0.1 }], strokes };
+      // As the real server: a page-only mark unless it was sent with a note.
+      const listed = body.listed !== false || !!(body.note || "").trim();
+      paper.highlights[paper.highlights.length - 1].listed = listed;
+      out = { id, n_highlights: paper.highlights.length, rects: [{ x: 0, y: 0, w: 0.1, h: 0.1 }], strokes, listed };
+    } else if (method === "PATCH") {
+      const id = decodeURIComponent(url.split("/").pop());
+      const hl = paper.highlights.find((x) => x.id === id);
+      Object.assign(hl, body);
+      out = JSON.parse(JSON.stringify({ ...hl, listed: hl.listed !== false }));
     } else if (method === "DELETE") {
       const id = decodeURIComponent(url.split("/").pop());
       paper.highlights = paper.highlights.filter((x) => x.id !== id);

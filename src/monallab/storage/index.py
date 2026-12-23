@@ -103,6 +103,8 @@ def rebuild(db: sqlite3.Connection, project) -> int:
         paper = load_sidecar(sidecar)
         paper.access_tier = tier  # folder is the source of truth for tier
         for h in paper.highlights:
+            if not h.in_lists:
+                continue  # page-only ink markup isn't a highlight to search for
             payload = embed_payload(h)
             if not payload:
                 continue
