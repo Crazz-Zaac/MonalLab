@@ -16,44 +16,84 @@ import {
   plain, CIRCLE, reader, key, tool, pressed, layer, marks, posts, deletes, ptr, drawOn,
 } from "./ink-fixture.mjs";
 
-// --- the button and its menu ------------------------------------------------
+// --- the floating button, the pill and its colour menu --------------------------
 
-test("the Markup button opens a menu of tools, colours and widths; Text is on", async () => {
+// The test DOM keeps a `hidden` attribute from the page apart from the property.
+const shut = (h, sel) => h.$(sel).hidden === true || (h.$(sel).hidden === undefined && h.$(sel).hasAttribute("hidden"));
+
+test("over a paper there is a round ✎ button; it opens the pill with the last tool on", async () => {
   const { h } = await reader();
+  assert.equal(shut(h, "#ink-dock"), false, "shown once a PDF is open");
+  assert.equal(shut(h, "#ink-fab"), false);
+  assert.equal(shut(h, "#ink-bar"), true);
+  assert.equal(h.$("#ink-fab").getAttribute("aria-label"), "Mark up the page (M)");
+
+  h.$("#ink-fab").click();
+
+  assert.equal(tool(h), "pen");
+  assert.equal(shut(h, "#ink-fab"), true);
+  assert.equal(shut(h, "#ink-bar"), false);
+  assert.equal(h.$("#ink-bar").getAttribute("role"), "toolbar");
+  // Seven tools as icons, named for screen readers; "Text" is the Done button.
+  const tools = [...h.$$("#ink-tools .ink-tool")].map((b) => b.dataset.tool);
+  assert.deepEqual(tools, ["pen", "highlighter", "underline", "box", "ellipse", "arrow", "eraser"]);
+  assert.equal(h.$('#ink-tools [data-tool="pen"]').getAttribute("aria-label"), "Pen");
+  assert.equal(h.$('#ink-tools [data-tool="pen"]').title, "Pen (P)");
+  assert.equal(pressed(h, '#ink-tools [data-tool="pen"]'), "true");
+  assert.equal(h.$(".pages").classList.contains("ink-active"), true);
+});
+
+test("the colour dot opens colours and widths, and names the current ones", async () => {
+  const { h } = await reader();
+  h.$("#ink-fab").click();
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Red, medium");
   assert.equal(h.$("#ink-btn").getAttribute("aria-expanded"), "false");
 
   h.$("#ink-btn").click();
 
   assert.equal(h.$("#ink-btn").getAttribute("aria-expanded"), "true");
-  assert.equal(h.$("#ink-menu").hidden, false);
-  const tools = [...h.$$("#ink-tools .ink-tool")].map((b) => b.dataset.tool);
-  assert.deepEqual(tools, ["text", "pen", "highlighter", "underline", "box", "ellipse", "arrow", "eraser"]);
-  assert.equal(pressed(h, '#ink-tools [data-tool="text"]'), "true");
+  assert.equal(shut(h, "#ink-menu"), false);
   assert.equal(h.$$("#ink-colors .ink-color").length, 5);
   assert.equal(h.$$("#ink-widths .ink-width").length, 3);
-  assert.equal(h.$('#ink-tools [data-tool="pen"]').title, "Pen (P)");
+  h.$('#ink-colors [data-color="blue"]').click();
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Blue, medium");
+  assert.equal(h.$("#ink-dot").style.background, "#2c5fb8");
 });
 
-test("picking a tool turns markup on: the button says so and the pages take the pointer", async () => {
+test("picking a tool in the pill switches to it; Done goes back to text selection", async () => {
   const { h } = await reader();
-  h.$("#ink-btn").click();
+  h.$("#ink-fab").click();
 
   h.$('#ink-tools [data-tool="box"]').click();
 
   assert.equal(tool(h), "box");
-  assert.equal(pressed(h, "#ink-btn"), "true");
   assert.equal(h.$("#ink-btn-label").textContent, "Box");
-  assert.equal(h.$("#pages").classList.contains("ink-active"), true);
   assert.equal(h.$("#pages").dataset.inkTool, "box");
   assert.equal(pressed(h, '#ink-tools [data-tool="box"]'), "true");
-  assert.equal(pressed(h, '#ink-tools [data-tool="text"]'), "false");
+  assert.equal(pressed(h, '#ink-tools [data-tool="pen"]'), "false");
 
-  h.$('#ink-tools [data-tool="text"]').click();
+  h.$("#ink-btn").click(); // an open colour menu closes with the pill
+  h.$("#ink-done").click();
 
   assert.equal(tool(h), null);
-  assert.equal(pressed(h, "#ink-btn"), "false");
   assert.equal(h.$("#ink-btn-label").textContent, "Markup");
   assert.equal(h.$("#pages").classList.contains("ink-active"), false);
+  assert.equal(shut(h, "#ink-bar"), true);
+  assert.equal(shut(h, "#ink-menu"), true);
+  assert.equal(shut(h, "#ink-fab"), false);
+  assert.equal(h.document.activeElement && h.document.activeElement.id, "ink-fab", "focus back on ✎");
+});
+
+test("the pill's undo takes back the last mark", async () => {
+  const { h, asked } = await reader();
+  h.$("#ink-fab").click();
+  await drawOn(h, 1, [[0.2, 0.2], [0.3, 0.3], [0.4, 0.25]]);
+  assert.equal(posts(asked).length, 1);
+  const before = marks(h, 1).length;
+  h.$("#ink-undo").click();
+  await h.settle(10);
+  assert.equal(deletes(asked).length, 1);
+  assert.equal(marks(h, 1).length, before - 1);
 });
 
 test("a click outside closes the menu; the tool stays on", async () => {

@@ -375,23 +375,33 @@
               <span class="sep"></span>
               <button id="eq-mode" type="button" aria-pressed="false"
                       title="Equation as LaTeX: pick a detected equation or drag a box (E)">∑ Equation</button>
-              <!-- Freehand markup (#121). The button shows the current tool; the
-                   menu picks a tool, a colour and a width. Text selection stays
-                   the default, and Esc returns to it. -->
-              <span class="ink-wrap">
-                <button id="ink-btn" type="button" aria-pressed="false" aria-haspopup="true"
-                        aria-expanded="false" aria-controls="ink-menu"
-                        title="Mark up the page: pen, highlighter, shapes, eraser (M)"><span aria-hidden="true">✎</span> <span id="ink-btn-label">Markup</span></button>
-                <div id="ink-menu" class="ink-menu" role="group" aria-label="Markup tools" hidden>
-                  <div class="ink-row" role="group" aria-label="Tool" id="ink-tools"></div>
-                  <div class="ink-row" role="group" aria-label="Colour" id="ink-colors"></div>
-                  <div class="ink-row" role="group" aria-label="Width" id="ink-widths"></div>
-                  <p class="ink-hint">P pen · H highlighter · E eraser while marking up · Esc text · Ctrl+Z undo</p>
-                </div>
-              </span>
             </div>
           </div>
           <div id="pages" class="pages" tabindex="0"></div>
+          <!-- Freehand markup (#121), floating over the pages: a round ✎ button
+               (M) opens a pill of tools along the bottom, close to where you
+               draw; Done or Esc goes back to text selection. -->
+          <div class="ink-dock" id="ink-dock" hidden>
+            <button id="ink-fab" class="ink-fab" type="button" aria-label="Mark up the page (M)"
+                    title="Mark up the page: pen, highlighter, shapes, eraser (M)"><span class="ink-ic" data-tool="pen" aria-hidden="true"></span></button>
+            <div id="ink-bar" class="ink-bar" role="toolbar" aria-label="Markup tools" hidden>
+              <div class="ink-row" role="group" aria-label="Tool" id="ink-tools"></div>
+              <span class="ink-sep" aria-hidden="true"></span>
+              <span class="ink-wrap">
+                <button id="ink-btn" type="button" aria-haspopup="true" aria-expanded="false"
+                        aria-controls="ink-menu" title="Colour and width"><span class="ink-dot" id="ink-dot" aria-hidden="true"></span><span id="ink-btn-label" class="visually-hidden">Markup</span></button>
+                <div id="ink-menu" class="ink-menu" role="group" aria-label="Colour and width" hidden>
+                  <div class="ink-row" role="group" aria-label="Colour" id="ink-colors"></div>
+                  <div class="ink-row" role="group" aria-label="Width" id="ink-widths"></div>
+                  <p class="ink-hint">P pen · H highlighter · E eraser · Ctrl+Z undo · Esc done</p>
+                </div>
+              </span>
+              <span class="ink-sep" aria-hidden="true"></span>
+              <button id="ink-undo" class="ink-icon-btn" type="button" aria-label="Undo the last mark (Ctrl Z)"
+                      title="Undo the last mark (Ctrl Z)"><span class="ink-ic" data-tool="undo" aria-hidden="true"></span></button>
+              <button id="ink-done" class="ink-done" type="button" title="Back to selecting text (Esc)">Done</button>
+            </div>
+          </div>
         </main>
 
         <aside class="panel" id="reader-panel" aria-label="This paper">
