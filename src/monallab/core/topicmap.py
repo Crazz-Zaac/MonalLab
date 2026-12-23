@@ -39,7 +39,7 @@ from ..schemas import load_sidecar
 
 LAYOUT_FILE = "topicmap.json"
 VECTORS_FILE = "paper_vectors.json"
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 4  # 3: stemmed TF-IDF and labels; 4: tighter clusters, wider gaps
 
 MAX_TEXT = 4000  # characters per paper sent to the embedder
 TFIDF_VOCAB = 1024  # dense TF-IDF fallback keeps this many terms
@@ -87,6 +87,26 @@ def tokens(text: str) -> list[str]:
     return [t for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
 
 
+# Suffixes folded together, longest first: "recommender" and "recommendation"
+# should count as the same word, or the TF-IDF fallback (and the labels) treat
+# two papers about recommendation as unrelated. Deliberately light: no rule
+# leaves a stem under 4 letters, and only common English endings are folded.
+_SUFFIXES = ("ations", "ation", "ings", "ing", "ers", "er", "ies", "s")
+
+
+def stem(term: str) -> str:
+    for suf in _SUFFIXES:
+        if term.endswith(suf) and len(term) - len(suf) >= 4:
+            if suf == "s" and term.endswith(("ss", "us", "is")):
+                continue
+            return term[: -len(suf)] + ("y" if suf == "ies" else "")
+    return term
+
+
+def stems(text: str) -> list[str]:
+    return [stem(t) for t in tokens(text)]
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -109,7 +129,7 @@ def tfidf_vectors(texts: list[str]) -> list[list[float]]:
     The fallback when Ollama is not running. It only sees shared words, so it
     groups papers by vocabulary rather than meaning.
     """
-    docs = [tokens(t) for t in texts]
+    docs = [stems(t) for t in texts]
     df: dict[str, int] = {}
     for d in docs:
         for term in set(d):
@@ -331,7 +351,8 @@ def cluster_layout(vectors: list[list[float]], labels: list[int]) -> list[tuple[
         ratios = [w / nr for w, nr in zip(want, near) if nr > 1e-9]
         scale = min(ratios) if ratios else 1.0
         centres = [[x * scale, y * scale] for x, y in centres]
-        gap = 0.25 * max(radii)
+        # Clear space between clusters, so each reads as its own group.
+        gap = 0.6 * max(radii)
         for _ in range(400):
             moved = False
             for i in range(k):
@@ -356,7 +377,9 @@ def cluster_layout(vectors: list[list[float]], labels: list[int]) -> list[tuple[
 
     pts: list[tuple[float, float]] = [(0.0, 0.0)] * n
     for c, m in enumerate(members):
-        disc = radii[c] * 0.85
+        # Papers fill the inner part of their cluster's disc: close enough to
+        # read as one group, with the rest of the disc as a margin.
+        disc = radii[c] * 0.6
         local = _pca_raw([vectors[i] for i in m]) if len(m) > 1 else [(0.0, 0.0)]
         reach = max((math.hypot(x, y) for x, y in local), default=0.0)
         s = disc / reach if reach > 1e-9 else 0.0
@@ -433,18 +456,34 @@ def cluster_labels(texts: list[str], labels: list[int], titles: list[str]) -> li
 
     A term scores high when it is frequent in this cluster and rare in the
     others. Title words count double: a title is the author's own summary.
+    Words are compared by stem ("recommender" = "recommendation") and shown in
+    the spelling the cluster uses most. A word found in every cluster ("graph"
+    in a library of graph papers) tells clusters apart not at all, so it labels
+    a cluster only when nothing more distinctive is left.
     """
     k = max(labels, default=-1) + 1
     counts: list[dict[str, float]] = [{} for _ in range(k)]
-    for text, title, lab in zip(texts, titles, labels):
+    spelling: dict[str, dict[str, int]] = {}
+
+    def add(lab: int, text: str, weight: float) -> None:
         for term in tokens(text):
-            counts[lab][term] = counts[lab].get(term, 0.0) + 1.0
-        for term in tokens(title):
-            counts[lab][term] = counts[lab].get(term, 0.0) + 1.0  # +1 on top = x2
+            st = stem(term)
+            counts[lab][st] = counts[lab].get(st, 0.0) + weight
+            forms = spelling.setdefault(st, {})
+            forms[term] = forms.get(term, 0) + 1
+
+    for text, title, lab in zip(texts, titles, labels):
+        add(lab, text, 1.0)
+        add(lab, title, 1.0)  # +1 on top of the text's count = x2
     in_clusters: dict[str, int] = {}
     for c in counts:
         for term in c:
             in_clusters[term] = in_clusters.get(term, 0) + 1
+
+    def shown(st: str) -> str:
+        forms = spelling.get(st, {st: 1})
+        return min(forms, key=lambda f: (-forms[f], len(f), f))
+
     out = []
     for c in counts:
         total = math.fsum(c.values()) or 1.0
@@ -452,15 +491,16 @@ def cluster_labels(texts: list[str], labels: list[int], titles: list[str]) -> li
             c.items(),
             key=lambda kv: (-(kv[1] / total) * math.log(1 + k / in_clusters[kv[0]]), kv[0]),
         )
+        distinctive = [kv for kv in scored if k < 2 or in_clusters[kv[0]] < k]
+        common = [kv for kv in scored if not (k < 2 or in_clusters[kv[0]] < k)]
         picked: list[str] = []
-        for term, _n in scored:
-            # "transformer" and "transformers": one label is enough.
-            if any(term.rstrip("s") == p.rstrip("s") for p in picked):
+        for st, _n in distinctive + common:
+            if st in picked:
                 continue
-            picked.append(term)
+            picked.append(st)
             if len(picked) == LABEL_TERMS:
                 break
-        out.append(picked)
+        out.append([shown(st) for st in picked])
     return out
 
 
@@ -486,7 +526,7 @@ def compute_layout(
 ) -> dict[str, Any]:
     """Layout for (paper_id, title, text) items: points, clusters, labels."""
     texts = [t for _pid, _title, t in items]
-    mode, message = "tfidf", ""
+    mode, message, detail = "tfidf", "", ""
     vectors: list[list[float]] | None = None
     if embed is not None and items:
         try:
@@ -494,10 +534,11 @@ def compute_layout(
             mode = "embeddings"
         except Exception as e:  # noqa: BLE001 — Ollama down, model missing, ...
             message = (
-                "Ollama isn't reachable, so papers are placed by shared words "
-                f"instead of meaning. Start Ollama and pull {config.EMBED_MODEL} "
-                f"for a better map. ({type(e).__name__})"
+                "Ollama isn't running, so papers are grouped by the words they "
+                f"share rather than by meaning. Start Ollama and pull "
+                f"{config.EMBED_MODEL}, then Recompute, for a better map."
             )
+            detail = f"{type(e).__name__}: {e}"
     if vectors is None:
         vectors = tfidf_vectors(texts)
 
@@ -518,6 +559,7 @@ def compute_layout(
     return {
         "mode": mode,
         "message": message,
+        "detail": detail,
         "points": {
             pid: {"x": round(p[0], 5), "y": round(p[1], 5), "cluster": lab}
             for (pid, _ti, _t), p, lab in zip(items, points, labels)
@@ -616,6 +658,7 @@ def build(
     return {
         "mode": layout["mode"],
         "message": layout.get("message", ""),
+        "detail": layout.get("detail", ""),
         "cached": cache_hit,
         "papers": papers,
         "clusters": layout["clusters"],

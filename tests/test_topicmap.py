@@ -215,3 +215,43 @@ def test_clusters_are_separate_regions_and_no_paper_hides_another(tmp_path):
     assert len(set(xy)) == len(xy)
     assert min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
                for i, a in enumerate(xy) for b in xy[i + 1:]) > 0.01
+
+
+def test_word_forms_are_folded_so_related_papers_meet():
+    from monallab.core.topicmap import stem
+    assert stem("recommender") == stem("recommendation") == stem("recommend")
+    assert stem("networks") == "network" and stem("graphs") == "graph"
+    assert stem("benchmarking") == "benchmark"
+    # Short words and "-ss"/"-us"/"-is" endings are left alone.
+    assert stem("class") == "class" and stem("corpus") == "corpus" and stem("user") == "user"
+
+
+def test_labels_skip_words_every_cluster_shares():
+    from monallab.core.topicmap import cluster_labels
+    texts = [
+        "graph networks hyperbolic space curvature",
+        "graph networks hyperbolic manifold",
+        "graph networks recommender social",
+        "graph networks recommendation users",
+    ]
+    labels = cluster_labels(texts, [0, 0, 1, 1], ["", "", "", ""])
+    # "graph" and "networks" are in both clusters, so they don't label either.
+    assert labels[0][0] == "hyperbolic"
+    assert labels[1][0] in {"recommender", "recommendation"}
+    assert "graph" not in labels[0][:2] and "graph" not in labels[1][:2]
+
+
+def test_without_ollama_the_message_is_plain_and_the_error_kept_apart(tmp_path):
+    from monallab.core import topicmap
+
+    def down(_texts):
+        raise ConnectionError("connection refused")
+
+    items = [
+        ("a", "A", "graph networks"), ("b", "B", "graph nodes"),
+        ("c", "C", "speech audio"), ("d", "D", "audio phoneme"),
+    ]
+    out = topicmap.compute_layout(tmp_path, items, down)
+    assert out["mode"] == "tfidf"
+    assert "Ollama" in out["message"] and "Error" not in out["message"]
+    assert out["detail"].startswith("ConnectionError")
