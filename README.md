@@ -95,8 +95,8 @@ Published images are on Docker Hub as
 specific version rather than `latest` if you want a fixed one:
 
 ```bash
-docker pull rabinbk588/monallab:0.0.1     # a release
-docker pull rabinbk588/monallab:0.0       # newest 0.0.x
+docker pull rabinbk588/monallab:0.1.0     # a release
+docker pull rabinbk588/monallab:0.1       # newest 0.1.x
 docker pull rabinbk588/monallab:latest    # current master
 ```
 
