@@ -16,7 +16,11 @@
       if (t === "light" || t === "night" || t === "dark")
         document.documentElement.setAttribute("data-theme", t);
       // Collapsed panels (#82), applied before paint for the same reason.
-      if (localStorage.getItem("monal-nav") === "rail")
+      // The menu has one setting for the reader (icons unless expanded there)
+      // and one for every other view.
+      var reading = /^#\/?(paper\/|reader)/.test(location.hash);
+      if (reading ? localStorage.getItem("monal-nav-reader") !== "open"
+                  : localStorage.getItem("monal-nav") === "rail")
         document.documentElement.setAttribute("data-nav", "rail");
       if (localStorage.getItem("monal-panel") === "closed")
         document.documentElement.setAttribute("data-panel", "closed");
@@ -50,6 +54,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg>
           <span>Papers</span><span class="navcount" id="nav-papers"></span>
         </a>
+        <!-- Not a view of its own: a way back to the paper you were reading. Shown
+             by syncContinueLink() once there is one, and not while reading it. -->
+        <a class="navlink nav-sub" href="#/reader" id="nav-reader" title="Continue reading" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>
+          <span class="nav-sub-label">Continue: <span id="nav-reader-title"></span></span>
+        </a>
         <a class="navlink" href="#/highlights" data-view="highlights">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
           <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
@@ -65,10 +75,6 @@
         <a class="navlink" href="#/matrix" data-view="matrix">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
           <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
-        </a>
-        <a class="navlink" href="#/reader" data-view="reader" id="nav-reader">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h8z"/></svg>
-          <span>Reader</span>
         </a>
       </nav>
 
@@ -176,12 +182,21 @@
           <div class="filters">
             <label for="papers-q" class="visually-hidden">Filter papers</label>
             <input id="papers-q" type="search" class="filter-input" placeholder="Filter by title, author, venue…" autocomplete="off" />
-            <div class="chips" role="group" aria-label="Show" id="papers-chips"></div>
+            <div class="chips" role="group" aria-label="Reading status" id="papers-chips"></div>
+            <label class="inline-label">Filter
+              <select id="papers-has"></select>
+            </label>
           </div>
           <div class="table-wrap">
             <table class="ptable">
               <thead>
-                <tr><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Year</th><th scope="col">Venue</th><th scope="col">Highlights</th><th scope="col">PDF</th><th scope="col">Last opened</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr>
+                <tr>
+                  <th scope="col" data-sort="title"><button type="button" class="th-sort">Title</button></th>
+                  <th scope="col" data-sort="status"><button type="button" class="th-sort">Status</button></th>
+                  <th scope="col" data-sort="highlights"><button type="button" class="th-sort">Highlights</button></th>
+                  <th scope="col" data-sort="opened"><button type="button" class="th-sort">Last opened</button></th>
+                  <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
               </thead>
               <tbody id="papers-rows"></tbody>
             </table>
