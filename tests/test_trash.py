@@ -404,3 +404,40 @@ def test_cli_trash_empty_needs_yes(tmp_path, monkeypatch):
 
     cli.main(["trash", "empty", "--yes"])
     assert trash.list_trash(proj) == []
+
+
+def test_a_deleted_highlight_leaves_search_at_once_and_its_siblings_stay(tmp_path):
+    # Deleting one highlight in the app (Reader or Highlights page) drops it
+    # from search straight away; before, it turned up until the next Reindex.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from monallab.schemas import Highlight, load_sidecar, save_sidecar
+    from monallab.storage.index import connect, search_keyword
+    from monallab.web import create_app
+
+    proj, _base = _project(tmp_path)
+    sidecar, _tier = trash.locate(proj, "kipf2017")
+    paper = load_sidecar(sidecar)
+    paper.highlights = [Highlight(id="h_0001", text="graph convolution", page=1),
+                        Highlight(id="h_0002", text="graph renormalisation trick", page=2)]
+    save_sidecar(paper, sidecar)
+    _index_with(proj, [("kipf2017", "h_0001", "graph convolution"),
+                       ("kipf2017", "h_0002", "graph renormalisation trick")]).close()
+
+    out = TestClient(create_app(proj)).delete("/api/papers/kipf2017/highlights/h_0001")
+    assert out.status_code == 200
+    assert out.json()["index"] == {"removed": 1, "note": ""}
+    db = connect(proj.index_db)
+    try:
+        assert [r[-1] for r in search_keyword(db, "graph")] == ["h_0002"]
+        for table in ("highlights", "vec_highlights", "fts_highlights"):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 1, table
+    finally:
+        db.close()
+
+
+def test_deleting_a_highlight_without_an_index_still_works(tmp_path):
+    out = trash.remove_from_index(_project(tmp_path)[0], "kipf2017", "h_0001")
+    assert out == {"removed": 0, "note": "no index yet"}
