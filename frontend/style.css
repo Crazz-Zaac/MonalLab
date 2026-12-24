@@ -1243,3 +1243,29 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .addp-acts { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 button.primary { background: var(--accent); color: #3a2e05; border-color: var(--accent); font-weight: 600; }
 button.primary:disabled { opacity: .6; }
+
+/* The equation box, adjustable while its dialog is open. */
+.eq-adjust {
+  position: absolute; z-index: 7; box-sizing: border-box; cursor: move; touch-action: none;
+  border: 1.5px solid var(--accent); border-radius: 2px; background: rgba(255, 213, 74, 0.08);
+}
+.eq-adjust:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.eq-handle {
+  position: absolute; width: 10px; height: 10px; box-sizing: border-box;
+  background: #fff; border: 1.5px solid var(--accent); border-radius: 2px;
+}
+.eq-handle[data-h="nw"] { left: -6px; top: -6px; cursor: nwse-resize; }
+.eq-handle[data-h="n"] { left: calc(50% - 5px); top: -6px; cursor: ns-resize; }
+.eq-handle[data-h="ne"] { right: -6px; top: -6px; cursor: nesw-resize; }
+.eq-handle[data-h="e"] { right: -6px; top: calc(50% - 5px); cursor: ew-resize; }
+.eq-handle[data-h="se"] { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.eq-handle[data-h="s"] { left: calc(50% - 5px); bottom: -6px; cursor: ns-resize; }
+.eq-handle[data-h="sw"] { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.eq-handle[data-h="w"] { left: -6px; top: calc(50% - 5px); cursor: ew-resize; }
+/* What the model was given. */
+.eq-seen { margin: 6px 0; }
+.eq-seen[hidden] { display: none; }
+.eq-seen-cap { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.eq-crop { display: block; max-width: 100%; max-height: 84px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
+.eq-reread[hidden] { display: none; }
+.eq-reread { font-size: 12px; margin-right: auto; }

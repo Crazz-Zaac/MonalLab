@@ -377,14 +377,17 @@ const MathDetect = (() => {
 
   /**
    * What PDF.js knows about a region the user drew or selected:
-   * { text, number, maths, size }. `number` is a "(n)" inside the region or
-   * level with it to the right (the margin number is usually left out of a
-   * tight box); `maths` is whether any maths font is inside.
+   * { text, number, numberX, maths, size }. `number` is a "(n)" inside the
+   * region or level with it to the right (the margin number is usually left
+   * out of a tight box); `numberX` is where that number starts when it is
+   * inside the region, in its right half (null otherwise), so the crop can
+   * stop short of it; `maths` is whether any maths font is inside.
    */
   function describe(items, rect) {
     const body = bodyFont(items);
     const inside = items.filter((it) => it.str.trim() && centreIn(it, rect));
     let numItem = inside.find((it) => NUMBER.test(it.str.trim()));
+    const numberX = numItem && numItem.x >= rect.x + rect.w * 0.5 ? round(numItem.x) : null;
     if (!numItem) {
       numItem = items.find((it) => NUMBER.test(it.str.trim()) && it.x >= rect.x + rect.w * 0.5
         && it.y - it.h * 0.3 >= rect.y && it.y - it.h * 0.3 <= rect.y + rect.h);
@@ -395,6 +398,7 @@ const MathDetect = (() => {
     return {
       text: textOf(rest, size),
       number: numItem ? NUMBER.exec(numItem.str.trim())[1] : "",
+      numberX,
       maths: mathItems.length > 0,
       size: rest.length ? mainSize(mathItems, rest, size) : size,
     };
