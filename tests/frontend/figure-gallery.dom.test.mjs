@@ -361,7 +361,7 @@ test("PNG export writes the image and its caption, named for the citation key", 
     ["ying2018graph-table-1-p4.png", "ying2018graph-table-1-p4.txt"]);
   assert.equal(h.calls.downloads[1].blob.parts[0],
     "Table 1: Summary statistics of datasets.\n"
-    + "— Graph CNNs, Ying et al. · 2018 · KDD, p. 4. \\cite{ying2018graph}\n");
+    + "— Graph CNNs, Ying et al. (2018), KDD, p. 4. \\cite{ying2018graph}\n");
 });
 
 test("the export is rendered fresh at full width, not taken from the viewer", async () => {
@@ -410,7 +410,7 @@ test("Caption copies the caption with its citation key", async () => {
 
   assert.deepEqual(h.calls.clipboard, [
     "Figure 1: Overview of our model architecture.\n"
-    + "— Graph CNNs, Ying et al. · 2018 · KDD, p. 2. \\cite{ying2018graph}",
+    + "— Graph CNNs, Ying et al. (2018), KDD, p. 2. \\cite{ying2018graph}",
   ]);
 });
 

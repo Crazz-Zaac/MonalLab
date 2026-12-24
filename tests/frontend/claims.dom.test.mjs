@@ -216,7 +216,7 @@ test("the Matrix shows each paper's year once", async () => {
   const { h } = await app("#/matrix");
   await h.settle(10);
   const text = h.$("#mx-wrap").textContent;
-  assert.ok(text.includes("Kipf et al. · 2017"), text.slice(0, 200));
+  assert.ok(text.includes("Kipf et al. (2017)"), text.slice(0, 200));
   assert.equal(text.includes("2017, 2017"), false);
 });
 

@@ -276,25 +276,27 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
 .notice { padding: 10px 12px; border: 1px solid var(--sel-dim); border-radius: 8px; background: var(--panel); }
 
 /* Home */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
-.stat {
-  display: flex; flex-direction: column; text-decoration: none; color: var(--text);
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
-}
-.stat:hover { border-color: var(--sel-dim); }
-.stat-n { font-size: 26px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.stat-l { font-weight: 600; }
-.stat-s { font-size: 12px; color: var(--muted); }
+/* The library in a sentence under the heading; what needs doing beside it,
+   only when something does. */
+.stats { margin: -2px 0 4px; }
+.home-summary { margin: 0; font-size: var(--fs-l); color: var(--muted); }
+.home-summary a { color: var(--text); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--line); }
+.home-summary a:hover { color: var(--sel-text); border-bottom-color: currentColor; }
+.home-todo { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--fs-m); }
+.home-todo a { color: var(--notice); font-weight: 600; }
 .home-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 .home-col { flex: 2 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .home-col.narrow { flex: 1 1 280px; }
 .continue { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .cont {
-  display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--panel-2); color: var(--text); text-decoration: none;
+  display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: var(--radius-m);
+  border: 1px solid var(--line); background: transparent; color: var(--text); text-decoration: none;
 }
-.cont:hover { border-color: var(--sel-dim); }
-.cont-title { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cont:hover { background: var(--panel-2); border-color: color-mix(in srgb, var(--sel) 45%, var(--line)); }
+.cont-title {
+  font-family: var(--font-read); font-weight: 600; font-size: 15px; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 .cont-meta, .cont-foot { font-size: 12px; color: var(--muted); }
 .bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 8px 0 4px; }
 .bar-fill { display: block; height: 100%; background: var(--sel); }
@@ -727,8 +729,9 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
   max-width: 100%; font: inherit; font-size: 11.5px; font-weight: 500; color: var(--sel-text);
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px;
 }
-.mx-col-tag { font-size: 11px; font-weight: 400; color: var(--muted); white-space: normal; max-width: 22ch; }
-.mx-col-empty { color: var(--sel-text); }
+.mx-col-tag { font-size: var(--fs-s); font-weight: 400; color: var(--muted); white-space: normal; max-width: 34ch; line-height: 1.35; }
+.mx thead th:not(:first-child) { min-width: 240px; }
+.mx-col-empty { color: var(--notice); }
 .mx-offer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 11px; color: var(--muted); }
 .mx-col-tools { display: flex; gap: 2px; margin-top: 4px; }
 .mx-tool {
@@ -751,7 +754,9 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
   border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text);
 }
 .mx-input:hover { border-color: var(--line); }
-.mx-input:focus { outline: none; border-color: var(--sel-dim); background: var(--panel-2); }
+.mx-input:focus { outline: 2px solid var(--sel-text); outline-offset: -1px; border-color: transparent; background: var(--panel-2); }
+/* The cell's hint shows in the cell you are in, not in every empty one. */
+.mx-input:not(:focus):not(:hover)::placeholder { color: transparent; }
 /* A value that came from a tag reads differently from one you typed. */
 .mx-tag .mx-input { color: var(--muted); font-style: italic; }
 .mx-manual .mx-input { color: var(--text); }
@@ -1510,7 +1515,10 @@ button.primary:disabled { opacity: .6; }
 .cl-cand:hover { background: var(--panel-2); }
 .cl-cand-text { flex: 1; min-width: 0; }
 .cl-list { display: flex; flex-direction: column; gap: 14px; }
-.cl-empty { margin: 16px 0; }
+/* Empty: what the page is for and how to begin, in a quiet dashed frame. */
+.cl-empty { margin: 8px 0; padding: 18px 22px; border: 1px dashed var(--line); border-radius: var(--radius-l); color: var(--muted); }
+.cl-empty-h { margin: 0 0 8px; font-family: var(--font-read); font-size: var(--fs-l); font-weight: 600; color: var(--text); }
+.cl-empty-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 92ch; }
 .cl-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .cl-card.flash { outline: 2px solid var(--sel); }
 .cl-head { display: flex; align-items: center; gap: 8px; }

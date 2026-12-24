@@ -216,8 +216,8 @@ test("Copy as quote gives the note, '[figure mark, p.4]' and the source", async 
   await h.settle(5);
 
   assert.deepEqual(plain(h.calls.clipboard), [
-    "> the weak result [figure mark, p.4]\n> — Kipf · 2017, GCN, p. 4\n",
-    "> [figure mark, p.4]\n> — Kipf · 2017, GCN, p. 4\n",
+    "> the weak result [figure mark, p.4]\n> — Kipf (2017), GCN, p. 4\n",
+    "> [figure mark, p.4]\n> — Kipf (2017), GCN, p. 4\n",
   ]);
 });
 
