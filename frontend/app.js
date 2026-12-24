@@ -7637,7 +7637,7 @@ async function renderSettingsView() {
   else {
     words = `${ix.keyword} of ${plural(n, "highlight")} searchable by keyword, ${ix.vectors} by meaning.`;
   }
-  const behind = n && (ix.keyword < n || ix.vectors < Math.min(ix.keyword, n));
+  const behind = indexBehind(ix);
   const re = el("button", behind ? "primary" : null, "Reindex");
   re.type = "button";
   re.addEventListener("click", async () => { re.disabled = true; await reindex(); re.disabled = false; });
@@ -7648,7 +7648,7 @@ async function renderSettingsView() {
   setChildren(search,
     stRow("Ollama", ...ollama),
     stRow("Search index", ...idx, re));
-  markDegraded(o.state !== "running" || !!behind);
+  markDegraded(searchLimited(st));
 
   const L = st.library;
   const trash = el("a", null, st.trash_items ? plural(st.trash_items, "item") : "Empty");
@@ -7663,6 +7663,25 @@ async function renderSettingsView() {
       el("span", "st-fix", "A cache: safe to delete; Reindex rebuilds it.")),
     stRow("Trash", sentence(trash, st.trash_days > 0 ? `, kept ${plural(st.trash_days, "day")}` : ", kept until emptied")));
   $("#st-about").textContent = `MonalLab ${st.version}`;
+}
+
+// The index is behind the sidecars: highlights missing from keyword search, or
+// (of those in it) from search by meaning.
+function indexBehind(ix) {
+  const n = ix.highlights;
+  return !!n && (ix.keyword < n || ix.vectors < Math.min(ix.keyword, n));
+}
+
+// Search is limited: Ollama not ready, or the index behind.
+const searchLimited = (st) => st.ollama.state !== "running" || indexBehind(st.index);
+
+// Once at start-up, so the Settings link carries its dot before anyone opens
+// Settings or searches. Quiet: a failure here leaves the link unmarked.
+async function checkServices() {
+  try {
+    const st = await api("/api/status");
+    if (st && st.ollama && st.index) markDegraded(searchLimited(st));
+  } catch (e) { /* the Settings page says what's wrong when opened */ }
 }
 
 function syncThemePicker() {
@@ -8861,4 +8880,5 @@ loadTagVocab(); // tag suggestions; failure is non-fatal
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())
-  .catch((e) => setStatus(e.message, "error"));
+  .catch((e) => setStatus(e.message, "error"))
+  .then(() => checkServices());

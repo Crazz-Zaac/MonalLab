@@ -137,3 +137,28 @@ test("the theme picker on Settings sets the theme and shows which is on", async 
   assert.equal(h.document.documentElement.getAttribute("data-theme"), "night");
   assert.deepEqual([...h.$$("[data-theme-pick]")].map((b) => b.getAttribute("aria-checked")), ["false", "false", "true"]);
 });
+
+// The dot is there from the start: the app asks /api/status once it has loaded,
+// not only when Settings is opened or a search falls back.
+test("at start-up the app asks what's up and marks the Settings link if search is limited", async () => {
+  const h = load();
+  await h.settle(10);
+  assert.ok(h.calls.fetches.some((f) => f.url === "/api/status"), "asked once it had loaded");
+  // The harness's default reply (a list) isn't a status: nothing is marked, nothing breaks.
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), false);
+  const answer = (status) => { h.ctx.fetch = (url) => ok(url === "/api/status" ? status : []); };
+  answer(STATUS());
+  await h.run("checkServices()");
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true, "Ollama off");
+  answer(STATUS({ ollama: { state: "running", url: "u", model: "m", models: ["m"] },
+    index: { highlights: 31, keyword: 31, vectors: 31, error: "" } }));
+  await h.run("checkServices()");
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), false, "all well");
+  answer(STATUS({ ollama: { state: "running", url: "u", model: "m", models: ["m"] },
+    index: { highlights: 31, keyword: 31, vectors: 29, error: "" } }));
+  await h.run("checkServices()");
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true, "two not searchable by meaning");
+  h.ctx.fetch = () => Promise.reject(new Error("offline"));
+  await h.run("checkServices()");
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true, "a failed check changes nothing");
+});

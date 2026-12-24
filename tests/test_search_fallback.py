@@ -224,3 +224,38 @@ def test_ollama_status_tells_off_running_and_model_missing(monkeypatch):
     monkeypatch.setattr(embeddings.urllib.request, "urlopen", refused)
     assert embeddings.status() == {"state": "off", "url": config.OLLAMA_URL,
                                    "model": config.EMBED_MODEL, "models": []}
+
+
+def test_a_save_overtaken_while_embedding_leaves_no_stray_vector(tmp_path, monkeypatch):
+    """Two quick saves of one highlight (add, then edit) index it twice, after
+    each response. If the second replaces the row while the first is still
+    waiting on Ollama, the first's vector must not land on the gone row."""
+    proj = _project(tmp_path)
+    monkeypatch.setattr(index_mod, "embed", _down)
+    db = index_mod.connect(proj.index_db)
+    index_mod.rebuild_index(db, proj)  # keyword rows only
+    paper = Paper(paper_id="weber2019", title="Essential guidelines", access_tier="open_access",
+                  highlights=[Highlight(id="h_0001", text="We benchmarked it.", page=1)])
+    h = paper.highlights[0]
+
+    def overtaken(texts, **kw):
+        other = index_mod.connect(proj.index_db)  # the second save, in its own request
+        try:
+            index_mod.forget_one(other, "weber2019", "h_0001")
+            index_mod._insert_row(other, paper, h)
+            other.commit()
+        finally:
+            other.close()
+        return _up(texts)
+
+    monkeypatch.setattr(index_mod, "embed", overtaken)
+    try:
+        out = index_mod.index_one(db, paper, h)
+        assert out["vector"] is False
+        orphans = db.execute(
+            "SELECT count(*) FROM vec_highlights WHERE rowid NOT IN (SELECT rowid FROM highlights)")
+        assert orphans.fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM highlights WHERE highlight_id = 'h_0001'"
+                          ).fetchone()[0] == 1
+    finally:
+        db.close()

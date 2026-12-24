@@ -227,12 +227,18 @@ def index_one(db: sqlite3.Connection, paper, h, *, timeout: float = 120) -> dict
         [vec] = embed([payload], timeout=timeout)
     except EmbeddingError as e:
         return {"added": 1, "vector": False, "note": str(e)}
+    # Embedding takes a while, and another save of this highlight may have
+    # replaced its row meanwhile (a quick edit after adding it): a vector for
+    # the gone row would only linger, counted but never found.
+    if db.execute("SELECT 1 FROM highlights WHERE rowid = ?", (rid,)).fetchone() is None:
+        return {"added": 1, "vector": False, "note": "replaced by a newer save"}
     db.execute(
         "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
         (rid, sqlite_vec.serialize_float32(vec)),
     )
     db.commit()
     return {"added": 1, "vector": True, "note": ""}
+
 
 def index_overview(db) -> dict:
     """Read-only snapshot of what's in the index (no embedding/Ollama needed).
