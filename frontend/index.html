@@ -41,14 +41,14 @@
   <div class="app">
     <!-- App navigation: one place to move between the library's views. -->
     <aside class="nav" id="app-nav" aria-label="MonalLab">
-      <a class="brand" href="#/home" aria-label="MonalLab home">
+      <!-- The space strip, on the left edge: one icon per space, always in
+           view. Literature (reading, highlights, the review) and Experiments
+           (Vision now; an experiment log and datasets later, #158). -->
+      <div class="spacebar">
+      <a class="brand-mark" href="#/home" aria-label="MonalLab home">
         <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
-        <span>MonalLab</span>
       </a>
-      <!-- Two spaces: Literature (reading, highlights, the review) and
-           Experiments (where you work with data: Vision now; an experiment log
-           and datasets later). The switcher shows one space's pages at a time. -->
-      <div class="spaces" role="tablist" aria-label="Space" id="spaces">
+      <div class="spaces" role="tablist" aria-label="Space" aria-orientation="vertical" id="spaces">
         <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"
                 aria-selected="true" aria-controls="space-literature" title="Literature: papers, highlights, the review">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg>
@@ -60,8 +60,12 @@
           <span>Experiments</span>
         </button>
       </div>
+      </div>
+
+      <div class="navmenu">
+      <a class="brand" href="#/home" aria-label="MonalLab home"><span>MonalLab</span></a>
       <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
-      <div class="navsec visually-hidden" id="navsec-lit">Literature</div>
+      <div class="navsec" id="navsec-lit">Library</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
         <a class="navlink" href="#/home" data-view="home">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -81,17 +85,20 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg>
           <span>Highlights</span><span class="navcount" id="nav-highlights"></span>
         </a>
-        <a class="navlink" href="#/map" data-view="map">
+      </nav>
+      <div class="navsec" id="navsec-review">Review</div>
+      <nav class="navlinks" aria-labelledby="navsec-review">
+        <a class="navlink" href="#/map" data-view="map" title="Your papers grouped by topic">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="17" cy="6" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="18" cy="16" r="2"/><path d="M8 8l2 7M15.5 7.5l-5 8M11 17h5"/></svg>
-          <span>Map</span>
+          <span>Topic map</span>
         </a>
-        <a class="navlink" href="#/matrix" data-view="matrix">
+        <a class="navlink" href="#/matrix" data-view="matrix" title="Papers side by side, one column per thing you compare">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
-          <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
+          <span>Synthesis table</span><span class="navcount" id="nav-matrix"></span>
         </a>
-        <a class="navlink" href="#/claims" data-view="claims" title="The literature by claim: what supports, challenges or extends each idea">
+        <a class="navlink" href="#/claims" data-view="claims" title="Your review's claims, with the evidence that supports, challenges or extends each">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
-          <span>Claims</span><span class="navcount" id="nav-claims"></span>
+          <span>Argument map</span><span class="navcount" id="nav-claims"></span>
         </a>
       </nav>
 
@@ -122,6 +129,7 @@
            name; app.js swaps it between "Collapse" and "Expand menu". -->
       <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
               aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
+      </div>
     </aside>
 
     <div class="main">
@@ -354,7 +362,7 @@
       <section id="view-matrix" class="view page-view" aria-labelledby="mx-h" hidden>
         <div class="page-inner">
           <div class="page-head">
-            <h1 id="mx-h">Literature matrix</h1>
+            <h1 id="mx-h">Synthesis table</h1>
             <span class="muted" id="mx-count"></span>
             <span class="spacer"></span>
             <div class="seg" role="group" aria-label="Export the matrix">
@@ -386,7 +394,7 @@
       <section id="view-claims" class="view page-view" aria-labelledby="cl-h" hidden>
         <div class="page-inner">
           <div class="page-head">
-            <h1 id="cl-h">Claims</h1>
+            <h1 id="cl-h">Argument map</h1>
             <span class="muted" id="cl-count"></span>
             <span class="spacer"></span>
             <div class="seg" role="group" aria-label="Export the outline">

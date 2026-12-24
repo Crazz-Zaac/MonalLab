@@ -80,7 +80,7 @@ test("the map fetches /api/map, counts what it shows, and lists clusters as link
   assert.deepEqual(sent(h), ["GET /api/map"]);
   assert.equal(text(h, "#map-count"), "3 papers · 2 clusters · 1 suggested");
   assert.equal(h.$("#map-note").hidden, true);
-  assert.equal(h.document.title, "Map · MonalLab");
+  assert.equal(h.document.title, "Topic map · MonalLab");
 
   const clusters = [...h.$$(".map-cluster summary")].map((s) => s.textContent);
   assert.deepEqual(clusters, ["graph · node · message 2", "speech · audio · phoneme 1"]);
