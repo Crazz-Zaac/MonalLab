@@ -7,7 +7,7 @@
  * Assertions compare strings, numbers and booleans only, never elements.
  */
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import { load } from "./harness.mjs";
 
 const HLS = [
@@ -74,4 +74,34 @@ test("the notes on the page being read are marked, and the mark follows the page
   assert.deepEqual(here(), ["h2"]);
   h.run("setCurrentPage(3)");
   assert.deepEqual(here(), []);
+});
+
+test("a message clears itself; one offering Undo, like an error, stays up longer", async () => {
+  const h = load();
+  await h.settle(5);
+  const s = h.$("#status");
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    h.run('setStatus("Saved.")');
+    mock.timers.tick(6900);
+    assert.equal(s.textContent, "Saved.");
+    mock.timers.tick(200);
+    assert.equal(s.textContent, "", "gone after about 7 s");
+
+    h.run('setStatus("Moved to trash."); const b = document.createElement("button"); b.textContent = "Undo"; $("#status").append(" ", b);');
+    // In steps: a timer set while one tick runs waits for the next tick.
+    for (let t = 0; t < 14900; t += 100) mock.timers.tick(100);
+    assert.equal(s.querySelector("button")?.textContent, "Undo", "still there to be clicked");
+    mock.timers.tick(200);
+    assert.equal(s.textContent, "", "gone after about 15 s");
+
+    h.run('setStatus("could not save: offline", "error")');
+    mock.timers.tick(14900);
+    assert.equal(s.getAttribute("data-kind"), "error");
+    mock.timers.tick(200);
+    assert.equal(s.textContent, "");
+    assert.equal(s.getAttribute("data-kind"), null);
+  } finally {
+    mock.timers.reset();
+  }
 });

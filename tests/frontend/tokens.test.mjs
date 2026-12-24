@@ -109,6 +109,13 @@ test("the bundled fonts resolve, and both pages load them", () => {
     for (const u of urls) assert.ok(existsSync(join(dir, u)), `${name}/${u}`);
     assert.ok(existsSync(join(dir, "LICENSE.txt")), `${name} licence`);
   }
+  // The OFL travels with the font's own copyright line and Reserved Font Name,
+  // not another font's: the first line of each licence names its owner.
+  const owner = { "source-sans-3": /Adobe.*Reserved Font Name ‘Source’/, "stix-two-text": /STIX Fonts Project/ };
+  for (const [name, re] of Object.entries(owner)) {
+    const first = readFileSync(join(root, "vendor", name, "LICENSE.txt"), "utf8").split("\n")[0];
+    assert.match(first, re, `${name} licence names its owner`);
+  }
   const index = readFileSync(join(root, "index.html"), "utf8");
   assert.ok(index.includes('href="vendor/source-sans-3/source-sans-3.css"'));
   assert.ok(index.includes('href="vendor/stix-two-text/stix-two-text.css"'));

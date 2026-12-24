@@ -81,8 +81,8 @@ function maybeRepair(fromPage) {
 
 // Messages arrive as a toast at the foot of the page. It is a live region, so
 // screen readers hear it too. It clears itself after a while, but not while the
-// pointer or focus is on it (an Undo button may be waiting there). Errors stay
-// up longer.
+// pointer or focus is on it. Errors stay up longer, and so does a message that
+// offers something to do (an Undo button appended after it), so it can be reached.
 const STATUS_MS = { info: 7000, error: 15000 };
 let statusTimer = null;
 function setStatus(msg, kind) {
@@ -92,13 +92,17 @@ function setStatus(msg, kind) {
   else s.removeAttribute("data-kind");
   clearTimeout(statusTimer);
   if (!msg) return;
+  let shown = kind === "error" ? STATUS_MS.error : STATUS_MS.info;
   const clear = () => {
     let busy = false;
     try { busy = s.matches(":hover") || s.matches(":focus-within"); } catch (e) { /* no :hover here */ }
     if (busy) statusTimer = setTimeout(clear, 2000);
-    else { s.textContent = ""; s.removeAttribute("data-kind"); }
+    else if (shown < STATUS_MS.error && s.querySelector("button")) {
+      statusTimer = setTimeout(clear, STATUS_MS.error - shown);
+      shown = STATUS_MS.error;
+    } else { s.textContent = ""; s.removeAttribute("data-kind"); }
   };
-  statusTimer = setTimeout(clear, kind === "error" ? STATUS_MS.error : STATUS_MS.info);
+  statusTimer = setTimeout(clear, shown);
 }
 
 async function api(path, opts) {
