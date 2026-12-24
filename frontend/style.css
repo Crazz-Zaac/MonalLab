@@ -10,8 +10,8 @@
 
 /* The same in every theme. */
 :root {
-  --font-ui: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-read: Literata, Georgia, "Times New Roman", serif;
+  --font-ui: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-read: "STIX Two Text", "Times New Roman", Times, serif;
   --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Type scale, 14px body (a modular step of about 1.2). */
   --fs-xs: 11px;
@@ -148,7 +148,21 @@ code { font-family: var(--font-code); font-size: var(--fs-s); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .nowrap { white-space: nowrap; }
-.status { color: var(--muted); font-size: 12px; }
+/* Messages: a toast at the foot of the page, over the content, never moving it.
+   Empty, it is not there at all. */
+.toast {
+  position: fixed; z-index: 70; inset-inline-start: 50%; inset-block-end: 18px; transform: translateX(-50%);
+  max-width: min(560px, calc(100vw - 32px)); padding: 9px 14px; border-radius: var(--radius-m);
+  background: var(--text); color: var(--bg); font-size: var(--fs-m); box-shadow: var(--shadow-lg);
+  display: flex; align-items: center; gap: 8px;
+}
+.toast:empty { display: none; }
+.toast[data-kind="error"] { background: var(--danger-solid); color: var(--on-danger); }
+.toast .status-undo { background: transparent; color: inherit; border-color: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .toast:not(:empty) { animation: toast-in .16s ease-out; }
+  @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+}
 :focus-visible { outline: 2px solid var(--sel-text); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
@@ -244,10 +258,6 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
 .nav-sub-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.topbar {
-  display: flex; align-items: center; gap: 10px; padding: 8px 16px;
-  background: var(--panel); border-bottom: 1px solid var(--line);
-}
 kbd {
   font: 11px/1 var(--font-code); color: var(--muted);
   border: 1px solid var(--line); border-radius: 4px; padding: 2px 5px;
@@ -428,7 +438,7 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
   margin-top: 4px; font-size: 12px; font-style: italic; color: var(--muted);
   white-space: pre-wrap;
 }
-.hl:focus-visible { outline: 2px solid var(--sel-dim); outline-offset: 1px; }
+.hl:focus-visible { outline: 2px solid var(--sel-text); outline-offset: 1px; }
 .hlc .score { font-variant-numeric: tabular-nums; color: var(--sel-text); }
 .hlc-actions { margin-left: auto; display: flex; gap: 6px; }
 .hlc-actions button, .hlc-actions .open { font-size: 12px; padding: 3px 9px; border-radius: 6px; }
@@ -468,19 +478,23 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 .count { color: var(--muted); font-weight: 400; }
 
 .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* The reader's one row: where you are on the left, the page controls on the right. */
 .viewer-head {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 10px; min-height: 46px;
   padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--panel);
 }
-#paper-title { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#paper-title { color: var(--text); font-size: var(--fs-l); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .toolbar { display: flex; align-items: center; gap: 4px; }
 /* A class rule with display:flex would otherwise beat the [hidden] attribute. */
 .toolbar[hidden] { display: none; }
+/* Quiet buttons: the page is the content, the controls step back until used. */
 .toolbar button {
-  min-width: 30px; padding: 4px 8px; font-size: 14px; line-height: 1;
+  min-width: 30px; min-height: 30px; padding: 4px 8px; font-size: var(--fs-base); line-height: 1;
   white-space: nowrap; /* a long label (Markup's tool name) must not stack */
+  background: none; border-color: transparent; color: var(--muted);
 }
+.toolbar button:hover { background: var(--panel-2); border-color: transparent; color: var(--text); }
 .toolbar .sep { width: 1px; height: 20px; background: var(--line); margin: 0 6px; }
 .toolbar .pageind { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .toolbar #pg-num {
@@ -568,12 +582,31 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 .cite-act:hover { border-color: var(--sel-dim); }
 .cite-inlib { font-size: 12px; color: var(--sel-text); }
 
-.highlights { display: flex; flex-direction: column; gap: 8px; }
+/* Highlights in the reader: margin notes. The page leads, a slim rule in the
+   highlight's colour, the paper's words in the paper serif, your note and tags
+   in the interface face. Notes on the page you are reading (data-here) are
+   marked; the rest stay quiet. Every child but the page sits in column 2. */
+.highlights { display: flex; flex-direction: column; }
 .hl {
-  background: var(--panel-2); border: 1px solid var(--line);
-  border-left: 3px solid var(--mark); border-radius: 6px; padding: 8px;
+  --hl-c: var(--mark);
+  display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 10px;
+  padding: 10px 8px 10px 4px; border-radius: var(--radius-m); cursor: pointer;
+  border-bottom: 1px solid var(--line);
 }
-.hl .htext { font-size: 13px; }
+.hl > * { grid-column: 2; }
+.hl > .hl-page {
+  grid-column: 1; grid-row: 1 / span 30; align-self: stretch;
+  padding: 2px 8px 0 0; border-right: 3px solid var(--hl-c);
+  font-size: var(--fs-s); font-weight: 600; color: var(--muted); white-space: nowrap; text-align: right;
+}
+.hl:hover { background: var(--panel-2); }
+.hl[data-here] { background: color-mix(in srgb, var(--sel) 8%, transparent); }
+.hl[data-here] > .hl-page { color: var(--sel-text); }
+.hl .htext { font-family: var(--font-read); font-size: 14.5px; line-height: 1.45; color: var(--text); }
+.hl:not(.ink) .htext::before { content: "“"; }
+.hl:not(.ink) .htext::after { content: "”"; }
+.hl .hnote { font-size: var(--fs-m); color: var(--muted); margin-top: 4px; }
+.hl .hl-tags { margin-top: 6px; }
 /* Clamp long highlights to ~4 lines; the "more" button removes the clamp. */
 .hl .htext.clamped {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
@@ -583,7 +616,8 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
   margin-top: 4px; padding: 0 6px; font-size: 11px;
   background: none; border: none; color: var(--sel-text); cursor: pointer;
 }
-.hl .hmeta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin-top: 6px; }
+.hl .hmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-xs); margin-top: 6px; }
+.hl .hmeta:empty { display: none; }
 .hl .del { margin-left: auto; color: var(--danger-text); border-color: var(--danger-line); padding: 1px 7px; }
 
 .floating {
@@ -726,8 +760,9 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 
 /* --- Section outline (#65) --- */
 .cur-section {
-  color: var(--muted); font-size: 12px; white-space: nowrap;
+  color: var(--muted); font-size: var(--fs-m); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; max-width: 30ch;
+  padding-inline-start: 10px; border-inline-start: 1px solid var(--line);
 }
 .cur-section[hidden] { display: none; }
 .outline { display: flex; flex-direction: column; gap: 1px; }
@@ -857,7 +892,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 }
 
 /* --- Equations as LaTeX (#64) --- */
-#eq-mode[aria-pressed="true"] { background: var(--sel-dim); border-color: var(--sel-dim); font-weight: 600; }
+#eq-mode[aria-pressed="true"] { background: var(--sel-dim); border-color: var(--sel-dim); color: var(--text); font-weight: 600; }
 /* Detected equations, outlined while equation mode waits for a pick. */
 .eq-suggest {
   position: absolute; padding: 0; cursor: pointer; border-radius: 3px;
@@ -913,8 +948,10 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 /* --- Collapsible navigation and reader panel (#82) ------------------------- */
 /* Snap, not animate: the reader re-fits the page to the new width, and a grid
    transition would hand it a width that is still changing. */
+/* The menu's foot: theme, reindex, collapse; quiet buttons, the same in the rail. */
+.nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 1px; padding-top: 8px; }
 .nav-toggle {
-  margin-top: auto; display: flex; align-items: center; gap: 8px; justify-content: flex-start;
+  display: flex; align-items: center; gap: 8px; justify-content: flex-start;
   background: none; border: 0; color: var(--muted); padding: 8px 10px; border-radius: 8px;
   font: inherit; font-size: 13px; cursor: pointer;
 }

@@ -101,7 +101,7 @@ test("text people read passes AA (4.5:1) in every theme", () => {
 });
 
 test("the bundled fonts resolve, and both pages load them", () => {
-  for (const name of ["instrument-sans", "literata"]) {
+  for (const name of ["source-sans-3", "stix-two-text"]) {
     const dir = join(root, "vendor", name);
     const face = readFileSync(join(dir, `${name}.css`), "utf8");
     const urls = [...face.matchAll(/url\(\.\/([^)]+)\)/g)].map((m) => m[1]);
@@ -109,10 +109,17 @@ test("the bundled fonts resolve, and both pages load them", () => {
     for (const u of urls) assert.ok(existsSync(join(dir, u)), `${name}/${u}`);
     assert.ok(existsSync(join(dir, "LICENSE.txt")), `${name} licence`);
   }
+  // The OFL travels with the font's own copyright line and Reserved Font Name,
+  // not another font's: the first line of each licence names its owner.
+  const owner = { "source-sans-3": /Adobe.*Reserved Font Name ‘Source’/, "stix-two-text": /STIX Fonts Project/ };
+  for (const [name, re] of Object.entries(owner)) {
+    const first = readFileSync(join(root, "vendor", name, "LICENSE.txt"), "utf8").split("\n")[0];
+    assert.match(first, re, `${name} licence names its owner`);
+  }
   const index = readFileSync(join(root, "index.html"), "utf8");
-  assert.ok(index.includes('href="vendor/instrument-sans/instrument-sans.css"'));
-  assert.ok(index.includes('href="vendor/literata/literata.css"'));
+  assert.ok(index.includes('href="vendor/source-sans-3/source-sans-3.css"'));
+  assert.ok(index.includes('href="vendor/stix-two-text/stix-two-text.css"'));
   const vision = readFileSync(join(root, "vision", "index.html"), "utf8");
-  assert.ok(vision.includes('href="../vendor/instrument-sans/instrument-sans.css"'));
-  assert.equal(/vendor\/inter\//.test(index + vision), false);
+  assert.ok(vision.includes('href="../vendor/source-sans-3/source-sans-3.css"'));
+  assert.equal(/vendor\/(inter|literata|instrument-sans)\//.test(index + vision), false);
 });

@@ -305,7 +305,8 @@ test("the reader panel's ink card has its preview, from the open PDF", async () 
   const { h, opened } = await reader();
   const c = h.$('#highlights .hl[data-hid="h_2"]');
 
-  assert.match(c.querySelector(".hmeta").textContent, /p\.4 · ink · circled/);
+  assert.equal(c.querySelector(".hl-page").textContent, "p. 4");
+  assert.match(c.querySelector(".hmeta").textContent, /ink · circled/);
   assert.equal(c.querySelector(".hnote").textContent, "the weak result");
   await showPreviews(h);
   assert.ok(c.querySelector(".ink-preview canvas"), "drawn from the page");

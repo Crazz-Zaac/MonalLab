@@ -19,7 +19,7 @@
       // The menu has one setting for the reader (icons unless expanded there)
       // and one for every other view.
       var reading = /^#\/?(paper\/|reader)/.test(location.hash);
-      if (reading ? localStorage.getItem("monal-nav-reader") !== "open"
+      if (reading ? localStorage.getItem("monal-nav-reader-v2") !== "open"
                   : localStorage.getItem("monal-nav") === "rail")
         document.documentElement.setAttribute("data-nav", "rail");
       var panel = localStorage.getItem("monal-panel");
@@ -27,9 +27,9 @@
         document.documentElement.setAttribute("data-panel", panel);
     } catch (e) { /* storage blocked — fall back to the default dark theme */ }
   </script>
-  <!-- Instrument Sans (interface) and Literata (paper titles), vendored: no network needed. -->
-  <link rel="stylesheet" href="vendor/instrument-sans/instrument-sans.css" />
-  <link rel="stylesheet" href="vendor/literata/literata.css" />
+  <!-- Source Sans 3 (interface) and STIX Two Text (papers), vendored: no network needed. -->
+  <link rel="stylesheet" href="vendor/source-sans-3/source-sans-3.css" />
+  <link rel="stylesheet" href="vendor/stix-two-text/stix-two-text.css" />
   <!-- KaTeX (MIT), vendored like PDF.js: equations render offline (#64) -->
   <link rel="stylesheet" href="vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="style.css" />
@@ -128,23 +128,24 @@
 
       <!-- Collapse to an icon rail (#82). The visible text is the accessible
            name; app.js swaps it between "Collapse" and "Expand menu". -->
-      <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
-              aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
+      <div class="nav-foot">
+        <!-- No aria-label: the visible text ("Dark") is the accessible name, and
+             setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
+             leaves the screen but stays the name. -->
+        <button id="theme" class="nav-toggle" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span> <span class="nt-label">Dark</span></button>
+        <button id="reindex" class="nav-toggle" type="button" title="Rebuild the semantic index from sidecars (also in Ctrl K)"><span class="nt-glyph" aria-hidden="true">↻</span> <span class="nt-label">Reindex</span></button>
+        <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
+                aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
+      </div>
       </div>
     </aside>
 
     <div class="main">
-      <header class="topbar">
-        <!-- No global search box: highlights are searched on the Highlights page,
-             which has the Semantic / Keyword switch. "/" opens it from anywhere;
-             Ctrl K opens "search or jump to" (papers, highlights, actions). -->
-        <span class="spacer"></span>
-        <span id="status" class="status" role="status"></span>
-        <!-- No aria-label: the visible text ("☾ Dark") is the accessible name, and
-             setTheme() keeps it current (WCAG 2.5.3). -->
-        <button id="theme" type="button" title="Switch theme (light / dark / night)">☾ Dark</button>
-        <button id="reindex" type="button" title="Rebuild the semantic index from sidecars (also in Ctrl K)">Reindex</button>
-      </header>
+      <!-- No top bar: the page gets the height. Theme and Reindex live at the
+           foot of the menu; messages arrive as a toast (#status). No global
+           search box either: "/" opens the Highlights search, Ctrl K opens
+           "search or jump to" (papers, highlights, actions). -->
+      <div id="status" class="status toast" role="status"></div>
 
       <!-- ===== Home ===== -->
       <section id="view-home" class="view page-view" aria-labelledby="home-h" hidden>

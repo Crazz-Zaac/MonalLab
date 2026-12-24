@@ -79,10 +79,30 @@ function maybeRepair(fromPage) {
   return true;
 }
 
+// Messages arrive as a toast at the foot of the page. It is a live region, so
+// screen readers hear it too. It clears itself after a while, but not while the
+// pointer or focus is on it. Errors stay up longer, and so does a message that
+// offers something to do (an Undo button appended after it), so it can be reached.
+const STATUS_MS = { info: 7000, error: 15000 };
+let statusTimer = null;
 function setStatus(msg, kind) {
   const s = $("#status");
   s.textContent = msg || "";
-  s.style.color = kind === "error" ? "#f0a0a0" : "";
+  if (kind === "error") s.setAttribute("data-kind", "error");
+  else s.removeAttribute("data-kind");
+  clearTimeout(statusTimer);
+  if (!msg) return;
+  let shown = kind === "error" ? STATUS_MS.error : STATUS_MS.info;
+  const clear = () => {
+    let busy = false;
+    try { busy = s.matches(":hover") || s.matches(":focus-within"); } catch (e) { /* no :hover here */ }
+    if (busy) statusTimer = setTimeout(clear, 2000);
+    else if (shown < STATUS_MS.error && s.querySelector("button")) {
+      statusTimer = setTimeout(clear, STATUS_MS.error - shown);
+      shown = STATUS_MS.error;
+    } else { s.textContent = ""; s.removeAttribute("data-kind"); }
+  };
+  statusTimer = setTimeout(clear, shown);
 }
 
 async function api(path, opts) {
@@ -2439,6 +2459,7 @@ function setCurrentPage(num) {
   if (num === state.currentPage) return;
   state.currentPage = num;
   markCurrentSection();
+  markHereCards();
   rememberReading(state.paperId, num, state.pages.length);
   const input = $("#pg-num");
   if (document.activeElement !== input) input.value = num;
@@ -5132,7 +5153,7 @@ function drawMap() {
   }
   ctx.globalAlpha = 1;
 
-  ctx.font = "600 12px \"Instrument Sans\", system-ui, sans-serif";
+  ctx.font = "600 12px \"Source Sans 3\", system-ui, sans-serif";
   ctx.textBaseline = "middle";
   if (byCluster) {
     ctx.textAlign = "center";
@@ -5142,7 +5163,7 @@ function drawMap() {
     }
   }
   // Paper names, in the text colour, muted.
-  ctx.font = "12px \"Instrument Sans\", system-ui, sans-serif";
+  ctx.font = "12px \"Source Sans 3\", system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.fillStyle = theme.muted;
   for (const lab of mapPaperLabels(ctx, scene)) ctx.fillText(lab.text, lab.x, lab.y);
@@ -7113,12 +7134,16 @@ function renderHighlights() {
     return;
   }
   for (const h of hls) {
+    // A margin note: the page leads, the paper's words are set in the paper
+    // serif, your note and tags in the interface face; --hl-c is its colour.
     const card = el("div", "hl");
     card.tabIndex = 0; // focusable, so "n" knows which highlight you mean
     card.dataset.hid = h.id;
-    card.style.borderLeftColor = hlSolid(h.color);
+    if (h.page) card.dataset.page = String(h.page);
+    card.style.setProperty("--hl-c", hlSolid(h.color));
     const isInk = h.kind === "ink";
     if (isInk) card.classList.add("ink");
+    card.append(el("span", "hl-page", h.page ? `p. ${h.page}` : "p. ?"));
     // An ink mark has no text: its note, or what kind of mark it is.
     const htext = el("div", "htext clamped", isInk ? `✎ ${inkLabel(h)}` : cleanHighlightText(h.text || h.note));
     card.append(htext);
@@ -7134,7 +7159,8 @@ function renderHighlights() {
     const chips = claimChips(state.paperId, h.id);
     if (chips) card.append(chips);
     const meta = el("div", "hmeta");
-    meta.append(el("span", null, isInk ? inkMeta(h) : h.page ? "p." + h.page : "p.?"));
+    // The page leads the card; an ink mark still says what kind of mark it is.
+    if (isInk) meta.append(el("span", null, `ink · ${inkVerb(h)}`));
     const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
     edit.type = "button";
     edit.title = "Add or edit a note and tags (N)";
@@ -7187,6 +7213,15 @@ function renderHighlights() {
     addMoreToggle(card, htext); // after insertion so overflow can be measured
   }
   if (pageOnly) box.appendChild(pageOnlyNote());
+  markHereCards();
+}
+
+// The notes on the page you are reading stand out; the rest step back.
+function markHereCards() {
+  for (const c of document.querySelectorAll("#highlights .hl")) {
+    if (Number(c.dataset.page) === state.currentPage) c.setAttribute("data-here", "");
+    else c.removeAttribute("data-here");
+  }
 }
 
 // Show a "more"/"less" toggle only when the (clamped) text actually overflows.
@@ -7461,7 +7496,12 @@ function currentTheme() {
 function setTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   const btn = $("#theme");
-  if (btn) { btn.textContent = THEME_LABEL[theme]; btn.title = `Theme: ${theme} — click to switch`; }
+  if (btn) {
+    const [glyph, word] = THEME_LABEL[theme].split(" ");
+    btn.querySelector(".nt-glyph").textContent = glyph;
+    btn.querySelector(".nt-label").textContent = word;
+    btn.title = `Theme: ${theme} — click to switch`;
+  }
   try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
 }
 
@@ -7472,7 +7512,9 @@ function setTheme(theme) {
 // The menu has a setting of its own in the reader, where it starts as icons to
 // give the page the width.
 const NAV_KEY = "monal-nav";
-const NAV_READER_KEY = "monal-nav-reader";
+// v2: the redesign starts the reader as icons again, also for anyone who had
+// opened the menu there before; their choice is remembered from then on.
+const NAV_READER_KEY = "monal-nav-reader-v2";
 const PANEL_KEY = "monal-panel";
 
 const navCollapsed = () => document.documentElement.getAttribute("data-nav") === "rail";
