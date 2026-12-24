@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__, config
+from ..core import trash
 from ..core.project import Project
 from ..core.text import dehyphenate
 from ..schemas import Highlight, Paper, load_sidecar, save_sidecar
@@ -975,7 +976,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                 raise HTTPException(status_code=400, detail="an ink mark has no text; use note")
             strokes, box = _ink(body.strokes)
             h = Highlight(
-                id=paper.next_highlight_id(),
+                id=paper.next_highlight_id(trash.trashed_highlight_ids(proj, paper.paper_id)),
                 text="",
                 page=body.page,
                 note=body.note,
@@ -1000,7 +1001,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             return max(0.0, min(1.0, v))
 
         h = Highlight(
-            id=paper.next_highlight_id(),
+            id=paper.next_highlight_id(trash.trashed_highlight_ids(proj, paper.paper_id)),
             text=dehyphenate(body.text),
             page=body.page,
             note=body.note,

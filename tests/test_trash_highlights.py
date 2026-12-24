@@ -206,3 +206,65 @@ def test_taking_back_a_mark_just_made_skips_the_trash(tmp_path):
     assert out["entry"] is None
     assert "h_0001" not in _ids(proj)
     assert client.get("/api/trash").json() == []
+
+
+def test_a_new_highlight_never_takes_the_id_of_one_in_the_trash(tmp_path):
+    # Ids are one past the highest in the paper. Without the trash in view,
+    # deleting the newest highlight and making another handed out its id again:
+    # the old one could then not be restored, and anything linked to it (a
+    # claim) would point at the new one.
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    proj, _base = _project(tmp_path)
+    client = TestClient(create_app(proj))
+    gone = client.delete("/api/papers/kipf2017/highlights/h_0003").json()
+    new = client.post("/api/papers/kipf2017/highlights",
+                      json={"text": "a later passage", "page": 2}).json()
+    assert new["id"] == "h_0004"
+    back = client.post(f"/api/trash/{gone['entry']}/restore")
+    assert back.status_code == 200
+    assert _ids(proj) == ["h_0001", "h_0002", "h_0003", "h_0004"]
+    # Taken back with Ctrl+Z (no trash entry), the id is free again.
+    mark = client.post("/api/papers/kipf2017/highlights",
+                       json={"text": "oops", "page": 2}).json()["id"]
+    client.delete(f"/api/papers/kipf2017/highlights/{mark}?permanent=true")
+    assert client.post("/api/papers/kipf2017/highlights",
+                       json={"text": "again", "page": 2}).json()["id"] == mark
+
+
+def test_the_cli_add_skips_ids_in_the_trash_too(tmp_path):
+    proj, _base = _project(tmp_path)
+    trash.delete_highlight(proj, "kipf2017", "h_0003")
+    paper = load_sidecar(proj.open_access / "kipf2017.json")
+    assert paper.next_highlight_id() == "h_0003", "the model alone cannot know"
+    assert paper.next_highlight_id(taken=trash.trashed_highlight_ids(proj, "kipf2017")) == "h_0004"
+
+
+def test_monal_add_skips_ids_in_the_trash(tmp_path, monkeypatch):
+    from monallab import cli
+
+    proj, base = _project(tmp_path)
+    trash.delete_highlight(proj, "kipf2017", "h_0003")
+    monkeypatch.chdir(base)
+    sidecar = str(proj.open_access / "kipf2017.json")
+    cli.main(["add", sidecar, "--text", "a later passage", "--page", "2"])
+    assert _ids(proj) == ["h_0001", "h_0002", "h_0004"]
+
+
+def test_only_the_papers_own_trashed_highlights_count(tmp_path):
+    from monallab.schemas import Highlight, Paper, save_sidecar
+
+    proj, base = _project(tmp_path)
+    other = Paper(paper_id="vaswani2017", title="Attention", access_tier="open_access",
+                  highlights=[Highlight(id="h_0009", text="attention", page=1)])
+    save_sidecar(other, base / "vaswani2017.json")
+    trash.delete_highlight(proj, "vaswani2017", "h_0009")
+    trash.delete_highlight(proj, "kipf2017", "h_0002")
+    assert trash.trashed_highlight_ids(proj, "kipf2017") == ["h_0002"]
+    assert trash.trashed_highlight_ids(proj, "vaswani2017") == ["h_0009"]
+    paper = load_sidecar(proj.open_access / "kipf2017.json")
+    assert paper.next_highlight_id(trash.trashed_highlight_ids(proj, "kipf2017")) == "h_0004"

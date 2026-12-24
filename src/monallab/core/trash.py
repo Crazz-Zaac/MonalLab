@@ -291,6 +291,17 @@ def list_trash(project: Any, now: datetime | None = None) -> list[dict[str, Any]
     return sorted(out, key=lambda m: m.get("deleted_at", ""), reverse=True)
 
 
+def trashed_highlight_ids(project: Any, paper_id: str) -> list[str]:
+    """The ids of this paper's highlights waiting in the trash.
+
+    New highlights are numbered past these too, so restoring one never meets
+    a newer highlight that took its id (or a claim linked to it, the wrong one).
+    """
+    return [m["highlight"].get("id", "") for _d, m in _entries(project)
+            if m.get("kind") == "highlight" and m.get("paper_id") == paper_id
+            and isinstance(m.get("highlight"), dict)]
+
+
 def delete_highlight(
     project: Any, paper_id: str, highlight_id: str, *, keep: bool = True
 ) -> dict[str, Any]:

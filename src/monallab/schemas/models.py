@@ -7,6 +7,7 @@ port all depend on it.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -121,12 +122,15 @@ class Paper:
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
-    def next_highlight_id(self) -> str:
+    def next_highlight_id(self, taken: Iterable[str] = ()) -> str:
         """One past the highest id in use: after a delete, the count would hand
-        out an id that is still taken (erasing ink marks makes that common)."""
+        out an id that is still taken (erasing ink marks makes that common).
+
+        ``taken`` adds ids held elsewhere, those of this paper's highlights in
+        the trash, so a restored highlight never finds its id given away."""
         top = 0
-        for h in self.highlights:
-            head, _, num = h.id.rpartition("_")
+        for hid in [*(h.id for h in self.highlights), *taken]:
+            head, _, num = hid.rpartition("_")
             if head == "h" and num.isdigit():
                 top = max(top, int(num))
         return f"h_{max(top, len(self.highlights)) + 1:04d}"

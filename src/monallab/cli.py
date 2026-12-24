@@ -98,11 +98,18 @@ def cmd_paper(args) -> None:
     print(f"Saved {sc_path}  (tier={paper.access_tier}, title={paper.title!r})")
 
 
+def _trashed_ids(sc_path: Path, paper: Paper) -> list[str]:
+    """Ids of the paper's highlights in the trash, so a new one skips them."""
+    from .core import trash
+
+    return trash.trashed_highlight_ids(Project.find(sc_path.parent), paper.paper_id)
+
+
 def cmd_add(args) -> None:
     sc_path, pdf_path = _resolve_sidecar(args.target)
     paper = _load_or_new(sc_path, pdf_path)
     h = Highlight(
-        id=paper.next_highlight_id(),
+        id=paper.next_highlight_id(_trashed_ids(sc_path, paper)),
         text=args.text,
         page=args.page,
         note=args.note or "",
@@ -127,12 +134,13 @@ def cmd_import_pdf(args) -> None:
         except Exception:
             pass
     added = 0
+    trashed = _trashed_ids(sc_path, paper)
     for item in extract_highlights(pdf_path):
         if not (item.get("text") or "").strip():
             continue
         paper.highlights.append(
             Highlight(
-                id=paper.next_highlight_id(),
+                id=paper.next_highlight_id(trashed),
                 text=item["text"],
                 page=item.get("page"),
                 note=item.get("note", ""),
