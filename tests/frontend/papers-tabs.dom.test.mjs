@@ -87,7 +87,7 @@ test("Papers opens on Library, with both tabs' counts and only Library's toolbar
   assert.equal(text(h, "#ptab-suggested"), "Suggested 2");
   assert.equal(asked.filter((u) => u.startsWith("/api/suggested")).length, 1);
   assert.equal(h.$("#sg-refresh").closest(".ptab-acts").hidden, true);
-  assert.equal(h.$("#papers-sort").closest(".ptab-acts").hidden, false);
+  assert.equal(h.$("#papers-count").closest(".ptab-acts").hidden, false);
   assert.equal(h.document.title, "Papers · MonalLab");
 });
 

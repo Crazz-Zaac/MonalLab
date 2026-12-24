@@ -211,15 +211,7 @@
             </div>
             <div class="ptab-acts" data-tab="library">
             <span class="muted" id="papers-count"></span>
-            <label class="inline-label">Sort
-              <select id="papers-sort">
-                <option value="opened">Last opened</option>
-                <option value="title">Title</option>
-                <option value="year">Year (newest)</option>
-                <option value="highlights">Most highlights</option>
-                <option value="status">Reading status</option>
-              </select>
-            </label>
+            <!-- Sorting is by the column headers (again: reversed). -->
             <button type="button" id="papers-add" class="primary"
                     title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">＋ Add paper</button>
             <button type="button" id="papers-fetchpdfs" hidden
@@ -257,6 +249,7 @@
               <thead>
                 <tr>
                   <th scope="col" data-sort="title"><button type="button" class="th-sort">Title</button></th>
+                  <th scope="col" data-sort="year" class="col-year"><button type="button" class="th-sort">Year</button></th>
                   <th scope="col" data-sort="status"><button type="button" class="th-sort">Status</button></th>
                   <th scope="col" data-sort="highlights"><button type="button" class="th-sort">Highlights</button></th>
                   <th scope="col" data-sort="opened"><button type="button" class="th-sort">Last opened</button></th>
@@ -444,6 +437,10 @@
             <h2 id="st-lib-h">Library</h2>
             <div id="st-library" class="st-rows"></div>
           </section>
+          <section class="st-sec" aria-labelledby="st-trash-h">
+            <h2 id="st-trash-h">Trash</h2>
+            <div id="st-trash" class="st-rows"></div>
+          </section>
           <section class="st-sec" aria-labelledby="st-look-h">
             <h2 id="st-look-h">Appearance</h2>
             <div class="st-rows">
@@ -476,12 +473,14 @@
       </section>
 
       <!-- The trash: deleted papers, PDFs and highlights, kept for a while
-           (TRASH_DAYS, 30) and then deleted for good. Restore puts one back. -->
+           (Settings; 30 days by default) and then deleted for good. Restore puts
+           one back; Delete now and Empty trash delete for good, after asking. -->
       <section id="view-trash" class="view page-view" aria-labelledby="tr-h" hidden>
         <div class="page-inner">
           <div class="page-head">
             <h1 id="tr-h">Trash</h1>
             <span class="muted" id="tr-count"></span>
+            <button type="button" class="danger tr-empty-all" id="tr-empty" hidden>Empty trash</button>
           </div>
           <p class="muted mx-intro" id="tr-intro"></p>
           <div id="tr-list" class="tr-list"></div>

@@ -108,8 +108,8 @@ test("Settings says Ollama is off, what still works, and how to start it", async
   assert.match(index, /^Search index: 31 of 31 highlights searchable by keyword, 0 by meaning\./);
   assert.equal(h.$("#st-search button").className, "primary", "Reindex is the thing to do");
   assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true);
-  assert.deepEqual(rows(h, "#st-library").map((r) => r.split(":")[0]), ["Folder", "Papers", "Index file", "Trash"]);
-  assert.equal(rows(h, "#st-library")[3], "Trash: 1 item, kept 30 days");
+  assert.deepEqual(rows(h, "#st-library").map((r) => r.split(":")[0]), ["Folder", "Papers", "Index file"]);
+  assert.equal(h.$("#st-days").value, "30", "the trash has its own section");
   assert.equal(h.$("#st-about").textContent, "MonalLab 0.9.0");
 });
 

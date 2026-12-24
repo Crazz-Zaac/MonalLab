@@ -1642,8 +1642,10 @@ button.primary:disabled { opacity: .6; }
 .page-inner { container-type: inline-size; }
 @container (max-width: 640px) {
   .ptable { min-width: 0; }
-  .ptable th:nth-child(3), .ptable td:nth-child(3),
-  .ptable th:nth-child(4), .ptable td:nth-child(4) { display: none; }
+  /* Year, the highlight count and last opened (columns 2, 4, 5). */
+  .ptable th:nth-child(2), .ptable td:nth-child(2),
+  .ptable th:nth-child(4), .ptable td:nth-child(4),
+  .ptable th:nth-child(5), .ptable td:nth-child(5) { display: none; }
 }
 
 /* --- Settings --- */
@@ -1674,3 +1676,21 @@ button.primary:disabled { opacity: .6; }
 }
 .search-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .navlink-trash svg, #nav-settings-link svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ptable .col-year { width: 4.5em; }
+
+/* Deleting for good: a quiet red button, and a strip under the row asking first. */
+button.danger { color: var(--danger-text); border-color: var(--danger-line); }
+button.danger:disabled { color: var(--muted); border-color: var(--line); }
+button.danger-solid { background: var(--danger-solid); color: var(--on-danger); border-color: var(--danger-solid); font-weight: 600; }
+.confirm-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding: 10px 12px; margin: 6px 0; font-size: var(--fs-m);
+  border: 1px solid var(--danger-line); border-radius: 6px;
+  background: color-mix(in srgb, var(--danger-solid) 8%, transparent);
+}
+.confirm-strip > span { flex: 1 1 18em; }
+.tr-acts { display: flex; gap: 8px; align-self: center; }
+.page-head .tr-empty-all { margin-left: auto; }
+.st-days { width: 6em; }
+.st-days:disabled { opacity: 0.55; }
+.st-check { display: inline-flex; align-items: center; gap: 6px; }
