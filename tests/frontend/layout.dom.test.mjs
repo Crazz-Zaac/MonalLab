@@ -270,3 +270,100 @@ test("each toggle is named by its visible text and says what it controls", async
   assert.match(h.$("#panel-hide").textContent, /Hide/);
   assert.equal(h.$("#panel-rail").querySelector("span").textContent, "Paper panel");
 });
+
+test("a re-fit keeps each drawn page's picture, stretched, until the sharp one is drawn (no flash)", async () => {
+  const h = await reader(600);
+  const state = h.lex("state");
+  const p1 = state.pages[0];
+  // A page as renderPage leaves it: its canvas and highlight layer.
+  const old = h.document.createElement("canvas");
+  const hl = h.document.createElement("div");
+  hl.className = "hl-layer";
+  p1.div.append(old, hl);
+  p1.div.style.width = "600px";
+  p1.div.style.height = "776px";
+  p1.rendered = true;
+  // Hold the next render until the test lets it finish.
+  let finish;
+  const gate = new Promise((r) => { finish = r; });
+  const getPage = h.pdf.getPage;
+  h.pdf.getPage = (n) => getPage(n).then((pg) => ({ ...pg, render: (a) => { pg.render(a); return { promise: gate }; } }));
+
+  const from = state.scale;
+  h.lex("applyScale")(from * 1.5, true);
+  await h.settle(5);
+  const stale = p1.div.querySelector(".page-stale");
+  assert.equal(!!stale, true, "the old picture stays on the page");
+  assert.equal([...stale.querySelectorAll("canvas")].includes(old), true);
+  assert.equal([...stale.querySelectorAll(".hl-layer")].includes(hl), true);
+  assert.equal(p1.div.querySelectorAll("canvas").length - stale.querySelectorAll("canvas").length, 1,
+    "beside it, only the new canvas being drawn");
+  assert.equal(stale.style.transform, "scale(1.5)");
+  assert.equal(stale.style.width, "600px");
+
+  // Rescaled again before the render ends: one stale layer, scaled from the
+  // zoom it was drawn at.
+  h.lex("applyScale")(from * 2, true);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 1);
+  assert.equal(p1.div.querySelector(".page-stale").style.transform, "scale(2)");
+
+  finish();
+  await h.settle(20);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 0, "gone once the sharp picture is drawn");
+  assert.equal(old.width, 0, "and its memory released");
+});
+
+// A drawn page as renderPage leaves it, for the tests below.
+function drawn(h, p) {
+  const c = h.document.createElement("canvas");
+  c.width = 1200; c.height = 1552;
+  p.div.append(c);
+  p.div.style.width = "600px";
+  p.div.style.height = "776px";
+  p.rendered = true;
+  return c;
+}
+
+test("a stretched picture on a page that is now far away is let go, not kept for good", async () => {
+  const h = await reader(600);
+  const state = h.lex("state");
+  const p1 = state.pages[0];
+  // Hold every render, so nothing redraws page 1 behind the test's back.
+  h.pdf.getPage = () => new Promise(() => {});
+  const old = drawn(h, p1);
+  h.lex("applyScale")(state.scale * 2, true);
+  p1.rendering = false; // not being drawn: the zoom pushed it out of view
+  assert.equal(!!p1.div.querySelector(".page-stale"), true);
+  h.lex("onIntersect")([{ target: p1.div, isIntersecting: false }]);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 0, "far away: its old picture goes");
+  assert.equal(old.width, 0, "and its memory with it");
+});
+
+test("a render a newer re-fit overtook leaves that re-fit's stretched picture alone", async () => {
+  const h = await reader(600);
+  const state = h.lex("state");
+  const p1 = state.pages[0];
+  drawn(h, p1);
+  // Each render waits for its own gate, so the test decides which ends first.
+  const gates = [];
+  const getPage = h.pdf.getPage;
+  h.pdf.getPage = (n) => getPage(n).then((pg) => ({ ...pg, render: (a) => {
+    pg.render(a);
+    let open; const promise = new Promise((r) => { open = r; });
+    if (n === 1) gates.push(open);
+    return { promise };
+  } }));
+  const from = state.scale;
+  h.lex("applyScale")(from * 1.5, true);
+  await h.settle(5);
+  h.lex("applyScale")(from * 2, true);
+  await h.settle(5);
+  assert.equal(gates.length, 2, "page 1 is being drawn twice: once per zoom");
+  gates[0](); // the first zoom's render ends first
+  await h.settle(10);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 1,
+    "still the stretched picture: the second zoom's canvas isn't drawn yet");
+  gates[1]();
+  await h.settle(10);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 0, "gone once the current render is drawn");
+});

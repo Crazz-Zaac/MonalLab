@@ -2633,6 +2633,10 @@ function onIntersect(entries) {
       if (!p.rendered) renderPage(p);
     } else if (p.rendered) {
       freePage(p);
+    } else if (!p.rendering) {
+      // A re-fit left this page its old picture (keepStale) and it is now far
+      // away: nothing will draw it soon, so let that picture's memory go too.
+      dropStale(p);
     }
   }
   scheduleCurrentPageUpdate();
@@ -2681,8 +2685,8 @@ function updateCurrentPageFromScroll() {
 // width/height (set at render time), so scroll position stays put; the page
 // re-renders from scratch when it scrolls back into view.
 function freePage(p) {
-  const canvas = p.div.querySelector("canvas");
-  if (canvas) { canvas.width = 0; canvas.height = 0; } // drop the backing store
+  // Drop the backing store of every canvas, a stale one (keepStale) included.
+  for (const canvas of p.div.querySelectorAll("canvas")) { canvas.width = 0; canvas.height = 0; }
   p.div.innerHTML = "";
   p.hlLayer = null;
   p.citeLayer = null;
@@ -2742,6 +2746,10 @@ async function renderPage(p) {
       viewport,
       transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null,
     }).promise;
+    // The sharp picture is drawn: the stretched one can go. Unless a newer
+    // re-fit has since put this canvas in its own stale layer: then the page's
+    // stretched picture stays until that re-fit's render is drawn.
+    if (canvas.parentNode === p.div) dropStale(p);
 
     const textContent = await page.getTextContent();
     // Await the text layer: the citation scan reads its spans, so it has to
@@ -2765,6 +2773,7 @@ async function renderPage(p) {
   } catch (e) {
     // A render failure on the raw file is the real broken-xref signal (metadata
     // reads fine, content doesn't) — repair the whole document and reload once.
+    dropStale(p);
     if (maybeRepair(p.num)) return;
     // Already on the repaired copy: isolate this one page, keep the rest.
     p.div.innerHTML = "";
@@ -2819,9 +2828,13 @@ function applyScale(newScale, keepFit) {
   state.scale = clampScale(newScale);
   if (!keepFit) state.fitMode = null;
   for (const p of state.pages) {
+    // Re-render crisply at the new scale, but keep the old picture, stretched,
+    // until the new one is drawn: emptying the page first showed blank paper
+    // for a moment, a flash on every zoom and every panel fold or unfold.
+    const stale = keepStale(p, prevScale);
     sizePage(p.div, p.base);
-    // Drop rendered pixels so they re-render crisply at the new scale.
     p.div.innerHTML = "";
+    if (stale) p.div.append(stale);
     p.rendered = false;
     p.rendering = false;
     p.hlLayer = null;
@@ -2844,6 +2857,36 @@ function applyScale(newScale, keepFit) {
     const r = p.div.getBoundingClientRect();
     if (r.bottom > 0 && r.top < window.innerHeight) renderPage(p);
   }
+}
+
+// The page's current picture as one layer, scaled from the zoom it was drawn at
+// to the new one, shown under nothing and taking no pointer events; renderPage
+// removes it once the new canvas is drawn. A page rescaled again before that
+// keeps its first stale layer (rescaled), not a picture of a stretched picture.
+function keepStale(p, prevScale) {
+  let stale = p.div.querySelector(".page-stale");
+  if (!stale) {
+    if (!p.div.querySelector("canvas")) return null; // not drawn: nothing to keep
+    stale = el("div", "page-stale");
+    stale.setAttribute("aria-hidden", "true");
+    stale.dataset.scale = String(prevScale);
+    // The size it was drawn at; the transform scales it to the new one.
+    stale.style.width = p.div.style.width;
+    stale.style.height = p.div.style.height;
+    // Only the picture and the marks on it; text and markers are rebuilt.
+    for (const n of [...p.div.children]) {
+      if (n.tagName === "CANVAS" || n.classList.contains("hl-layer") || n.classList.contains("ink-layer")) stale.append(n);
+    }
+  }
+  const drawnAt = Number(stale.dataset.scale) || prevScale;
+  stale.style.transform = `scale(${state.scale / drawnAt})`;
+  return stale;
+}
+function dropStale(p) {
+  const stale = p.div.querySelector(".page-stale");
+  if (!stale) return;
+  for (const c of stale.querySelectorAll("canvas")) { c.width = 0; c.height = 0; }
+  stale.remove();
 }
 
 function updateZoomLabel() {
@@ -9094,10 +9137,17 @@ function refitReader() {
   // Hidden reader: #pages is 0 px wide, so a fit now would shrink to the
   // minimum zoom. Refit when the reader is shown again instead.
   if (currentView !== "reader") { readerNeedsRefit = true; return; }
+  // At once for a single change (a panel folding), so the page doesn't sit at
+  // the old size first; while changes keep coming (a window being dragged),
+  // once more when they stop.
+  const width = () => $("#pages").clientWidth;
+  let fitWidth = null;
+  const refit = () => { fitWidth = width(); if (state.fitMode === "page") fitToPage(); else fitToWidth(); };
+  if (!resizeTimer) refit();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (state.fitMode === "page") fitToPage();
-    else fitToWidth();
+    resizeTimer = null;
+    if (fitWidth === null || width() !== fitWidth) refit(); // skip a redraw at the same width
   }, 150);
 }
 // The page column's own width decides the fit: a window resize, the menu or
