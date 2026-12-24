@@ -468,8 +468,8 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
 .hlc .score { font-size: var(--fs-s); font-weight: 600; color: var(--sel-text); }
 .hlc .score[data-strength="good"] { color: var(--text); font-weight: 400; }
 .hlc .score[data-strength="weak"] { color: var(--muted); font-weight: 400; }
-/* The card's buttons: shown on hover and keyboard focus, their space kept so
-   nothing moves; always shown where there is no hover (touch). */
+/* The card's buttons: always shown, muted until the card is hovered or
+   focused (#177; below). */
 .hlc-actions { margin-left: auto; display: flex; gap: 4px; }
 .hlc-actions button, .hlc-actions .open {
   font-size: var(--fs-s); padding: 3px 9px; border-radius: var(--radius-s);

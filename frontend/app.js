@@ -781,8 +781,8 @@ function paperHref(h) {
 
 function highlightCard(h, { showPaper = true, compact = false, match = null, selectable = false } = {}) {
   // A margin note, like the reader's: the page leads, a rule in the highlight's
-  // colour (--hl-c), the paper's words in the paper serif. Its buttons show on
-  // hover and on keyboard focus, so 30 cards don't repeat 120 buttons.
+  // colour (--hl-c), the paper's words in the paper serif. Its buttons are
+  // always there (#177), muted until the card is hovered or focused.
   const card = el("article", "hlc" + (compact ? " compact" : ""));
   card.style.setProperty("--hl-c", hlSolid(h.color));
   card.append(el("span", "hlc-page", h.page ? `p. ${h.page}` : "p. ?"));
@@ -5115,14 +5115,17 @@ function renderCitegraph() {
 
 // The Cites list comes from OpenAlex, and its count often differs from the
 // PDF's reference list (#176): OpenAlex misses references it can't match to a
-// work (books, reports, web pages) and orders by citations, not by [n].
+// work (books, reports, web pages), keeps at most CITEGRAPH_MAX_REFS of them,
+// and the server orders them by how often each is cited, not by [n].
+const CITEGRAPH_MAX_REFS = 60; // MAX_REFERENCES in ingest/citegraph.py
 function refsSourceNote(n) {
   const parsed = state.cites && state.cites.byKey ? state.cites.byKey.size : 0;
-  let say = `${plural(n, "reference")} found in OpenAlex, most cited in your library first.`;
+  let say = `${plural(n, "reference")} found in OpenAlex, most cited first.`;
   if (parsed && parsed !== n) {
     say += ` The PDF's own list has ${parsed}. They are counted differently: OpenAlex leaves out`
       + " references it can't match to a known work, such as books, reports and web pages, and"
       + " reading the PDF can miss or split one.";
+    if (parsed > CITEGRAPH_MAX_REFS) say += ` OpenAlex's list here stops at ${CITEGRAPH_MAX_REFS}.`;
   }
   return el("p", "muted nbr-note", say);
 }

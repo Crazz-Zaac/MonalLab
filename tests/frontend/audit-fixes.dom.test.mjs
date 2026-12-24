@@ -11,6 +11,7 @@
  */
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { load } from "./harness.mjs";
 
 const clean = (t) => t.replace(/\s+/g, " ").trim();
@@ -91,12 +92,30 @@ test("the OpenAlex reference count says where it comes from and why the PDF's di
   const state = h.lex("state");
   state.cites = { byKey: new Map(Array.from({ length: 52 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
   const say = clean(h.lex("refsSourceNote")(47).textContent);
-  assert.equal(say, "47 references found in OpenAlex, most cited in your library first. The PDF's own list has 52. "
+  assert.equal(say, "47 references found in OpenAlex, most cited first. The PDF's own list has 52. "
     + "They are counted differently: OpenAlex leaves out references it can't match to a known work, "
     + "such as books, reports and web pages, and reading the PDF can miss or split one.");
   state.cites = { byKey: new Map(Array.from({ length: 47 }, (_, i) => [String(i), {}])), style: "numeric" };
   assert.equal(clean(h.lex("refsSourceNote")(47).textContent),
-    "47 references found in OpenAlex, most cited in your library first.", "no explanation when they agree");
+    "47 references found in OpenAlex, most cited first.", "no explanation when they agree");
+});
+
+// The server sorts OpenAlex's references by cited_by_count over all of OpenAlex
+// (not by your library), and keeps at most MAX_REFERENCES: the note says so, and
+// its copy of that limit can't drift from the server's.
+test("the note names OpenAlex's limit when the PDF lists more than it keeps (#176)", async () => {
+  const h = load();
+  await h.settle(5);
+  const py = readFileSync(new URL("../../src/monallab/ingest/citegraph.py", import.meta.url), "utf8");
+  const server = Number(py.match(/^MAX_REFERENCES = (\d+)/m)[1]);
+  assert.equal(h.run("CITEGRAPH_MAX_REFS"), server, "the same limit as the server");
+  assert.match(py, /sorted\(\s*refs, key=lambda r: -\(r\.get\("cited_by_count"\) or 0\)\)/,
+    "the server orders by citations overall, as the note says");
+  const state = h.lex("state");
+  state.cites = { byKey: new Map(Array.from({ length: 84 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
+  assert.match(clean(h.lex("refsSourceNote")(60).textContent), /The PDF's own list has 84\..* OpenAlex's list here stops at 60\.$/);
+  state.cites = { byKey: new Map(Array.from({ length: 52 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
+  assert.doesNotMatch(clean(h.lex("refsSourceNote")(47).textContent), /stops at/, "not when the PDF has fewer");
 });
 
 // ---- #177 --------------------------------------------------------------------------
