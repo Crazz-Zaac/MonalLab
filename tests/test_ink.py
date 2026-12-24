@@ -393,7 +393,7 @@ def test_search_rows_carry_the_highlight_id(tmp_path, monkeypatch):
     index_mod.rebuild(db, proj)
     db.close()
 
-    rows = client.get("/api/search", params={"q": "ablation", "mode": "keyword"}).json()
+    rows = client.get("/api/search", params={"q": "ablation", "mode": "keyword"}).json()["results"]
 
     got = [(r["id"], r["page"], r["note"]) for r in rows]
     assert got == [("h_0002", 3, "circled the ablation")]

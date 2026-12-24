@@ -361,24 +361,30 @@ def _restore_highlight(project: Any, d: Path, m: dict[str, Any]) -> dict[str, An
 
 
 def add_to_index(project: Any, paper: Any, h: Any) -> dict[str, Any]:
-    """Put one restored highlight back in search. Needs Ollama to embed it.
+    """Put one restored highlight back in search: by keyword at once, by
+    meaning when Ollama can embed it.
 
-    Never raises: when it can't, the note says a Reindex will.
+    Never raises. ``{"added": 0|1, "vector": bool, "note": str}``; the note
+    says when search by meaning waits for a Reindex.
     """
     if not h.in_lists:
-        return {"added": 0, "note": ""}
+        return {"added": 0, "vector": False, "note": ""}
     try:
         from ..storage.index import connect, index_one
 
         db = connect(project.index_db)
     except Exception as e:  # noqa: BLE001
-        return {"added": 0, "note": f"not searchable yet ({e}); Reindex to add it"}
+        return {"added": 0, "vector": False, "note": f"not searchable yet ({e}); Reindex to add it"}
     try:
-        return {"added": index_one(db, paper, h), "note": ""}
-    except Exception as e:  # noqa: BLE001  (Ollama down, model missing)
-        return {"added": 0, "note": f"not searchable yet ({e}); Reindex to add it"}
+        out = index_one(db, paper, h)
+    except Exception as e:  # noqa: BLE001  (an embedder that fails oddly)
+        return {"added": 1, "vector": False,
+                "note": f"searchable by keyword; by meaning after a Reindex ({e})"}
     finally:
         db.close()
+    if out["added"] and not out["vector"]:
+        out["note"] = f"searchable by keyword; by meaning after a Reindex ({out['note']})"
+    return out
 
 
 def restore(project: Any, entry: str) -> dict[str, Any]:

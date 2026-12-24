@@ -157,15 +157,18 @@ def cmd_import_pdf(args) -> None:
 
 
 def cmd_index(args) -> None:
-    from .storage.index import connect, rebuild
+    from .storage.index import connect, rebuild_index
 
     proj = Project.find()
     db = connect(proj.index_db)
     try:
-        n = rebuild(db, proj)
+        out = rebuild_index(db, proj)
     finally:
         db.close()
+    n = out["indexed"]
     print(f"Indexed {n} highlight(s) into {proj.index_db}")
+    if n and out["note"]:
+        print("  Keyword search is ready. Search by meaning is not: " + out["note"])
     if n == 0:
         print("  No highlights to index yet. The index holds your highlights, not")
         print("  whole papers — so fetched/added papers aren't searchable until you")
@@ -353,17 +356,26 @@ def cmd_serve(args) -> None:
 
 
 def cmd_search(args) -> None:
+    from .llm.embeddings import EmbeddingError
     from .storage.index import connect, search_keyword, search_semantic
 
     proj = Project.find()
     db = connect(proj.index_db)
     try:
+        fallback = ""
         if args.keyword:
             results = search_keyword(db, args.query, k=args.k, tier=args.tier)
         else:
-            results = search_semantic(db, args.query, k=args.k, tier=args.tier)
+            try:
+                results = search_semantic(db, args.query, k=args.k, tier=args.tier)
+            except EmbeddingError as e:
+                fallback = str(e)
+                args.keyword = True
+                results = search_keyword(db, args.query, k=args.k, tier=args.tier)
     finally:
         db.close()
+    if fallback:
+        print(f"Search by meaning isn't available ({fallback}); keyword matches instead.")
 
     if not results:
         print("No results. The index holds your highlights, not whole papers — so")

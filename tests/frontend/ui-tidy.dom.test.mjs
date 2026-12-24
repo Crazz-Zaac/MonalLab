@@ -90,9 +90,9 @@ test("arrows move the selection and Enter opens it", async () => {
   assert.match(h.win.location.hash, /^#\/paper\//);
 });
 
-test("> lists actions only; Reindex is one of them (and keeps its button at the foot of the menu)", async () => {
+test("> lists actions only; Reindex is one of them (and on the Settings page)", async () => {
   const h = await app();
-  assert.equal(h.$(".nav-foot #reindex .nt-label").textContent, "Reindex");
+  assert.equal(h.$("#reindex"), null, "no longer a button at the foot of the menu");
   key(h, "k", { ctrlKey: true });
   await type(h, "> rebuild");
   assert.deepEqual(groups(h), ["Actions"]);

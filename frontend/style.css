@@ -1645,3 +1645,32 @@ button.primary:disabled { opacity: .6; }
   .ptable th:nth-child(3), .ptable td:nth-child(3),
   .ptable th:nth-child(4), .ptable td:nth-child(4) { display: none; }
 }
+
+/* --- Settings --- */
+.st-sec { margin-top: 18px; }
+.st-sec h2 { margin: 0 0 6px; }
+.st-rows { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.st-row {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 16px; align-items: start;
+  padding: 12px 2px; border-bottom: 1px solid var(--line);
+}
+.st-k { font-weight: 600; font-size: var(--fs-m); padding-top: 2px; }
+.st-v { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fs-m); }
+.st-state { flex: 1 1 100%; }
+.st-fix { flex: 1 1 100%; color: var(--muted); }
+.st-path { word-break: break-all; }
+.st-keys { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 0; font-size: var(--fs-m); }
+.st-keys dt { white-space: nowrap; }
+.st-keys dd { margin: 0; color: var(--muted); }
+.st-about { margin-top: 20px; font-size: var(--fs-s); }
+#st-theme { justify-self: start; }
+#st-theme [role="radio"][aria-checked="true"] { background: var(--sel-dim); color: var(--text); font-weight: 600; }
+@container (max-width: 560px) { .st-row { grid-template-columns: 1fr; } }
+/* The Settings link, marked when search is limited (Ollama off, index behind). */
+#nav-settings-link { position: relative; }
+#nav-settings-link[data-degraded] .nt-glyph::after {
+  content: ""; position: absolute; width: 7px; height: 7px; margin: -3px 0 0 -3px;
+  border-radius: 50%; background: var(--notice); box-shadow: 0 0 0 2px var(--panel);
+}
+.search-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.navlink-trash svg, #nav-settings-link svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
