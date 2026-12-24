@@ -19,8 +19,10 @@
       // The menu has one setting for the reader (icons unless expanded there)
       // and one for every other view.
       var reading = /^#\/?(paper\/|reader)/.test(location.hash);
-      if (reading ? localStorage.getItem("monal-nav-reader-v2") !== "open"
-                  : localStorage.getItem("monal-nav") === "rail")
+      // On a narrow screen (below 1000 px) the menu is icons, whatever is saved.
+      var narrow = typeof matchMedia === "function" && matchMedia("(max-width: 999px)").matches;
+      if (narrow || (reading ? localStorage.getItem("monal-nav-reader-v2") !== "open"
+                             : localStorage.getItem("monal-nav") === "rail"))
         document.documentElement.setAttribute("data-nav", "rail");
       var panel = localStorage.getItem("monal-panel");
       if (panel === "closed" || panel === "folded")

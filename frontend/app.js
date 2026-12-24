@@ -663,6 +663,7 @@ const currentSpace = () => (SPACES.find(([, tab]) => $(tab).getAttribute("aria-s
 
 function showView(view) {
   setSpace("literature");
+  narrowState.navOpen = false; // a page chosen from the menu laid over it folds it
   if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
   const wasHidden = currentView !== "reader";
   currentView = view;
@@ -691,6 +692,9 @@ function showView(view) {
 }
 
 async function route() {
+  // A dialog belongs to the page it was opened on: going elsewhere (a link,
+  // Back) closes it. Focus moves with the page, so it isn't put back.
+  if (addp.open) closeAddPaper(false);
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -1524,6 +1528,18 @@ function displayVenue(v) {
   return v.split(" ").map((w, i) => (i && VENUE_SMALL.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
 }
 
+// "Liu et al. (2019). Neural Information Processing Systems": a reference's
+// short form, for any record with authors, a year and a venue (a paper, an
+// OpenAlex result, a cited work).
+function citeLine(who, year, venue) {
+  let s = who || "";
+  if (year) s += (s ? " " : "") + `(${year})`;
+  if (venue) s += (s ? ". " : "") + displayVenue(String(venue));
+  return s;
+}
+const firstAuthor = (authors) => ((authors || []).length
+  ? authors[0] + (authors.length > 1 ? " et al." : "") : "");
+
 // ---- Papers: row menu and detail panel ------------------------------------------
 // Delete and the other per-paper actions sit behind one ⋯ button per row (shown
 // on hover or focus), so a list of papers doesn't read as a list of red buttons.
@@ -1575,9 +1591,12 @@ async function renderPaperDetail() {
 
   const head = el("div", "pd-head");
   const hd = el("div");
-  hd.append(el("div", "pd-meta", [p.venue, p.year].filter(Boolean).join(" · ") || "No venue"));
+  // Set like a reference, as in the list: title, then authors (year). Venue.
   hd.append(el("h2", "pd-title", title));
-  hd.append(el("div", "pd-authors", (p.authors || []).join(", ") || "Unknown authors"));
+  const by = el("div", "pd-authors", (p.authors || []).join(", ") || "Unknown authors");
+  if (p.year) by.append(` (${p.year})`);
+  if (p.venue) by.append(". ", el("em", "pvenue", displayVenue(p.venue)));
+  hd.append(by);
   const close = el("button", "pd-close", "×");
   close.type = "button";
   close.setAttribute("aria-label", "Close details");
@@ -1590,7 +1609,7 @@ async function renderPaperDetail() {
   if (p.has_pdf) {
     const open = el("a", "pd-open", "Open in Reader");
     open.href = paperHref(p) + (mem && mem.page > 1 ? `?page=${mem.page}` : "");
-    if (mem && mem.page > 1) open.append(el("span", "muted", `· p.${mem.page}`));
+    if (mem && mem.page > 1) open.append(el("span", "muted", ` at p. ${mem.page}`));
     acts.append(open);
   } else {
     if (canFetchPdf(p)) {
@@ -1612,12 +1631,11 @@ async function renderPaperDetail() {
   acts.append(cite);
   box.append(acts);
 
-  const stats = el("div", "pd-stats");
-  const stat = (v, label) => { const d = el("div", "pd-stat"); d.append(el("b", null, v), el("span", null, label)); stats.append(d); };
-  stat(String(p.n_highlights || 0), "Highlights");
-  stat(mem && mem.pages ? String(mem.pages) : "—", "Pages");
-  stat(timeAgo(mem && mem.t), "Last opened");
-  box.append(stats);
+  // Where you are with it, in a sentence rather than three tiles.
+  const facts = [plural(p.n_highlights || 0, "highlight")];
+  if (mem && mem.pages) facts.push(plural(mem.pages, "page"));
+  const opened = mem && mem.t ? `Last opened ${timeAgo(mem.t).toLowerCase()}.` : "Not opened yet.";
+  box.append(el("p", "pd-facts", `${facts.join(", ")}. ${opened}`));
 
   const st = el("div", "pd-sec");
   const stl = el("label", "pd-label", "Reading status");
@@ -1631,7 +1649,7 @@ async function renderPaperDetail() {
   const hlSec = el("div", "pd-sec");
   const lab = el("div", "pd-label", "Latest highlights");
   if (p.n_highlights) {
-    const all = el("a", null, `All ${p.n_highlights} →`);
+    const all = el("a", null, `See all ${p.n_highlights}`);
     all.href = "#/highlights?paper=" + encodeURIComponent(p.paper_id);
     lab.append(all);
   }
@@ -1648,7 +1666,7 @@ async function renderPaperDetail() {
   }
   const mapLink = el("a", null, "Show on the map");
   mapLink.href = "#/map";
-  links.append(mapLink, el("span", "muted", p.paper_id));
+  links.append(mapLink, el("span", "muted", `Cite key ${p.paper_id}`));
   box.append(links);
 
   if (!p.n_highlights) { hlSec.append(el("p", "muted small", "No highlights yet.")); return; }
@@ -1671,7 +1689,11 @@ async function renderPaperDetail() {
   for (const h of hls) {
     const a = el("a", "pd-hl", ((isInkMark(h) ? "✎ " : "") + hlShownText(h)).slice(0, 180));
     a.href = paperHref(p) + `?page=${h.page || 1}&hl=${encodeURIComponent(h.id)}`;
-    a.append(el("small", null, [h.page ? `p.${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(" · ")));
+    // A margin note in miniature: the passage in the paper serif, a rule in
+    // its colour, then the page and its tags.
+    a.style.setProperty("--hl-c", hlSolid(h.color));
+    if (isInkMark(h)) a.classList.add("ink");
+    a.append(el("small", null, [h.page ? `p. ${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(", ")));
     hlSec.append(a);
   }
   const tags = [...new Set((full.highlights || []).flatMap((h) => h.tags || []))].sort();
@@ -1977,7 +1999,7 @@ function exportHighlightsMarkdown() {
   let md = `# Highlights\n\n_Exported from MonalLab, ${new Date().toISOString().slice(0, 10)}_\n`;
   for (const [pid, items] of groups) {
     const p = lib.byId.get(pid) || {};
-    md += `\n## ${p.title || pid}\n\n${byline(p)}${p.venue ? " · " + p.venue : ""}\n\n`;
+    md += `\n## ${p.title || pid}\n\n${byline(p)}${p.venue ? ". " + p.venue : ""}\n\n`;
     for (const h of items) {
       md += `> ${hlQuoteText(h)}\n\np. ${h.page || "?"}${(h.tags || []).length ? " · " + h.tags.map((t) => "#" + t).join(" ") : ""}\n`;
       if (h.note && h.text) md += `\nNote: ${h.note}\n`;
@@ -2500,6 +2522,7 @@ function onIntersect(entries) {
   for (const e of entries) {
     const p = state.pages[Number(e.target.dataset.page) - 1];
     if (!p) continue;
+    p.near = e.isIntersecting; // within a viewport: the pages worth measuring
     if (e.isIntersecting) {
       if (!p.rendered) renderPage(p);
     } else if (p.rendered) {
@@ -2528,8 +2551,11 @@ function pageAtReadingLine() {
   if (!state.pages.length) return null;
   const rootRect = $("#pages").getBoundingClientRect();
   const line = rootRect.top + Math.min(rootRect.height * 0.25, 120);
+  // Measure only the pages the observer says are near (a few, not hundreds);
+  // until it has reported, all of them.
+  const near = state.pages.filter((p) => p.near);
   let best = null;
-  for (const p of state.pages) {
+  for (const p of near.length ? near : state.pages) {
     const r = p.div.getBoundingClientRect();
     if (r.top <= line) best = p;
     if (r.top <= line && r.bottom >= line) return p;
@@ -4394,13 +4420,8 @@ function fillCiteBlock(box, rec, entry, single) {
   const head = el("div", "cite-title", rec.title || entry.raw);
   box.insertBefore(head, box.querySelector(".cite-raw"));
 
-  const bits = [];
-  if (rec.authors && rec.authors.length) {
-    bits.push(rec.authors[0] + (rec.authors.length > 1 ? " et al." : ""));
-  }
-  if (rec.year) bits.push(String(rec.year));
-  if (rec.venue) bits.push(rec.venue);
-  if (bits.length) box.insertBefore(el("div", "cite-meta", bits.join(" · ")), box.querySelector(".cite-raw"));
+  const line = citeLine(firstAuthor(rec.authors), rec.year, rec.venue);
+  if (line) box.insertBefore(el("div", "cite-meta", line), box.querySelector(".cite-raw"));
 
   // Abstracts are long; only worth the space when the marker is a single cite.
   if (single && rec.abstract) {
@@ -4864,13 +4885,9 @@ function neighbourCard(rec, extra) {
   const card = el("article", "nbr" + (rec.in_library ? " owned" : ""));
   const head = el("div", "nbr-title", rec.title || rec.openalex_id || "Untitled");
   card.append(head);
-  const bits = [];
-  if ((rec.authors || []).length) {
-    bits.push(rec.authors[0] + (rec.authors.length > 1 ? " et al." : ""));
-  }
-  if (rec.year) bits.push(String(rec.year));
-  if (rec.cited_by_count) bits.push(`${rec.cited_by_count.toLocaleString()} citations`);
-  const meta = el("div", "nbr-meta", bits.join(" · "));
+  let line = citeLine(firstAuthor(rec.authors), rec.year);
+  if (rec.cited_by_count) line += `${line ? ", " : ""}cited ${rec.cited_by_count.toLocaleString()} times`;
+  const meta = el("div", "nbr-meta", line);
   card.append(meta);
   if (extra) card.append(el("div", "nbr-extra", extra));
 
@@ -4930,6 +4947,26 @@ async function loadCitegraph(paperId) {
   renderCitegraph();
 }
 
+// Couldn't reach OpenAlex: say so in a sentence, offer Retry, and keep the
+// technical detail one click away. Other errors ("no DOI on this paper") are
+// already sentences.
+function citegraphError(data) {
+  const box = el("div", "cg-error");
+  if (data.error_kind !== "offline") {
+    box.append(el("p", "muted", data.error.charAt(0).toUpperCase() + data.error.slice(1) + "."));
+    return box;
+  }
+  box.append(el("p", null, "Couldn't reach OpenAlex, so this paper's references and citing papers can't be shown."),
+    el("p", "muted", "Check your internet connection, then try again."));
+  const retry = el("button", null, "Retry");
+  retry.type = "button";
+  retry.addEventListener("click", () => loadCitegraph(state.paperId));
+  const more = el("details", "cg-detail");
+  more.append(el("summary", null, "Details"), el("code", null, data.error));
+  box.append(retry, more);
+  return box;
+}
+
 function renderCitegraph() {
   const box = $("#citegraph");
   if (!box) return;
@@ -4938,7 +4975,7 @@ function renderCitegraph() {
   const cc = $("#cites-count");
   if (cc) cc.textContent = data && !data.error && (data.references || []).length ? String(data.references.length) : "";
   if (!data) { box.append(el("p", "muted", "Loading…")); return; }
-  if (data.error) { box.append(el("p", "muted", data.error)); return; }
+  if (data.error) { box.append(citegraphError(data)); return; }
 
   const refs = data.references || [];
   const cites = data.cited_by || [];
@@ -5087,10 +5124,20 @@ const CLUSTER_COLORS = [
   "#5b9cf2", "#f2a65b", "#6fcf8f", "#e07a9a", "#b48cf2",
   "#4fc6c6", "#d9c15a", "#f07f6a", "#9fb0c8", "#8fd16a",
 ];
-const STATUS_COLORS = {
-  "": "#7d8594", "to-read": "#5b9cf2", skimmed: "#d9c15a", read: "#6fcf8f", cited: "#b48cf2",
+// Colours with a meaning come from the theme's tokens, so the map's status
+// dots match the status pills and its greys suit light and dark alike. Each
+// has a fallback for when the CSS isn't there (tests, a stripped page).
+const MAP_TOKENS = {
+  muted: ["--map-muted", "#4a505c"], mark: ["--mark", "#ffd54a"],
+  suggested: ["--notice", "#d6a466"], sel: ["--sel", "#3fc29c"],
 };
-const MAP_MUTED = "#4a505c";
+const STATUS_TOKENS = {
+  "": ["--muted", "#9ea3bb"], "to-read": ["--info", "#7aa7f5"], skimmed: ["--notice", "#d6a466"],
+  read: ["--ok", "#5cc88a"], cited: ["--link", "#8f98ff"],
+};
+// Read once per draw (mapView.theme), not once per dot.
+const mapColor = (key) => (mapView.theme || mapTheme())[key];
+const mapStatusColor = (status) => mapColor("status")[status || ""] || mapColor("status")[""];
 
 // Server coordinates are in [-1, 1]. The points' own bounding box is fitted to
 // the canvas, one scale for both axes so distances mean the same either way;
@@ -5121,7 +5168,7 @@ function mapPointInPolygon(x, y, poly) {
 }
 
 function mapYearColor(year, lo, hi) {
-  if (!year) return MAP_MUTED;
+  if (!year) return mapColor("muted");
   const t = hi > lo ? (year - lo) / (hi - lo) : 1;
   // Old papers cool and faded, recent ones warm and bright.
   const hue = 220 - 190 * t;
@@ -5134,10 +5181,10 @@ function mapYears(papers) {
 }
 
 function mapPaperColor(p, years) {
-  if (mapView.color === "status") return STATUS_COLORS[p.status || ""] || STATUS_COLORS[""];
+  if (mapView.color === "status") return mapStatusColor(p.status);
   if (mapView.color === "year") return mapYearColor(p.year, years[0], years[1]);
   if (mapView.color === "tag") {
-    return mapView.tag && (p.tags || []).includes(mapView.tag) ? "#ffd54a" : MAP_MUTED;
+    return mapView.tag && (p.tags || []).includes(mapView.tag) ? mapColor("mark") : mapColor("muted");
   }
   return CLUSTER_COLORS[p.cluster % CLUSTER_COLORS.length];
 }
@@ -5271,7 +5318,11 @@ function mapHit(scene, x, y) {
 function mapTheme() {
   const css = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
   const v = (name, fallback) => ((css && css.getPropertyValue(name)) || "").trim() || fallback;
-  return { panel: v("--panel", "#171a21"), text: v("--text", "#e6e8ec"), muted: v("--muted", "#9aa3b2") };
+  const out = { panel: v("--panel", "#191c29"), text: v("--text", "#e9eaf2"), status: {} };
+  for (const [key, [name, fallback]] of Object.entries(MAP_TOKENS)) out[key] = v(name, fallback);
+  for (const [st, [name, fallback]] of Object.entries(STATUS_TOKENS)) out.status[st] = v(name, fallback);
+  out.labelMuted = v("--muted", "#9ea3bb");
+  return out;
 }
 
 function drawMap() {
@@ -5288,6 +5339,7 @@ function drawMap() {
   ctx.clearRect(0, 0, w, h);
 
   const theme = mapTheme();
+  mapView.theme = theme; // mapColor() reads it while this frame draws
   const scene = mapScene();
   const years = mapYears(mapView.data.papers);
   const anySelected = mapView.selected.size > 0;
@@ -5319,7 +5371,7 @@ function drawMap() {
     ctx.arc(it.sx, it.sy, hot ? 5.5 : 4.5, 0, Math.PI * 2);
     ctx.globalAlpha = hot ? 1 : 0.8;
     ctx.lineWidth = hot ? 2.5 : 1.6;
-    ctx.strokeStyle = byCluster && it.cluster !== null ? clusterColor(it.cluster) : "#d9a520";
+    ctx.strokeStyle = byCluster && it.cluster !== null ? clusterColor(it.cluster) : mapColor("suggested");
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -5357,7 +5409,7 @@ function drawMap() {
   // Paper names, in the text colour, muted.
   ctx.font = "12px \"Source Sans 3\", system-ui, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillStyle = theme.muted;
+  ctx.fillStyle = theme.labelMuted;
   for (const lab of mapPaperLabels(ctx, scene)) ctx.fillText(lab.text, lab.x, lab.y);
 
   if (mapView.lasso && mapView.lasso.length > 1) {
@@ -5365,10 +5417,12 @@ function drawMap() {
     ctx.moveTo(...mapView.lasso[0]);
     for (const pt of mapView.lasso.slice(1)) ctx.lineTo(...pt);
     ctx.closePath();
-    ctx.fillStyle = "rgba(91, 156, 242, 0.12)";
+    ctx.fillStyle = mapColor("sel");
+    ctx.globalAlpha = 0.12;
     ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "#5b9cf2";
+    ctx.strokeStyle = mapColor("sel");
     ctx.stroke();
   }
 }
@@ -5585,6 +5639,7 @@ async function mapSetStatus(papers, status, button) {
 }
 
 function renderMapLegend() {
+  mapView.theme = mapTheme(); // the current theme's colours, also after a switch
   const box = $("#map-legend");
   if (!box) return;
   box.innerHTML = "";
@@ -5598,22 +5653,22 @@ function renderMapLegend() {
     return row;
   };
   if (mapView.color === "status") {
-    for (const s of ["", ...STATUSES]) box.append(item(STATUS_COLORS[s], s ? STATUS_LABEL[s] : "No status"));
+    for (const s of ["", ...STATUSES]) box.append(item(mapStatusColor(s), s ? STATUS_LABEL[s] : "No status"));
   } else if (mapView.color === "year") {
     const [lo, hi] = mapYears(d.papers);
     if (lo) {
       box.append(item(mapYearColor(lo, lo, hi), String(lo)));
       if (hi !== lo) box.append(item(mapYearColor(hi, lo, hi), String(hi)));
     }
-    box.append(item(MAP_MUTED, "No year"));
+    box.append(item(mapColor("muted"), "No year"));
   } else if (mapView.color === "tag") {
-    box.append(item("#ffd54a", mapView.tag ? `Has a "${mapView.tag}" highlight` : "Pick a tag"));
-    box.append(item(MAP_MUTED, "Other papers"));
+    box.append(item(mapColor("mark"), mapView.tag ? `Has a "${mapView.tag}" highlight` : "Pick a tag"));
+    box.append(item(mapColor("muted"), "Other papers"));
   }
   const nSug = (d.suggested || []).length;
   if (nSug) {
     const shown = Math.min(nSug, MAP_SUGGESTED_MAX);
-    box.append(item("#d9a520", shown < nSug
+    box.append(item(mapColor("suggested"), shown < nSug
       ? `Suggested: the ${shown} most cited by your papers (all ${nSug} are in the list)`
       : "Suggested (not in your library)", true));
   }
@@ -7540,8 +7595,8 @@ function cmdkResults() {
     if (!words.length) papers = papers.slice(0, 5);
     groups.push(["Papers", papers.slice(0, 8).map((p) => ({
       kind: "paper", title: p.title || p.paper_id, words,
-      sub: [byline(p), p.venue, p.n_highlights ? `${p.n_highlights} highlights` : "", p.has_pdf ? "" : "no PDF"]
-        .filter(Boolean).join(" · "),
+      sub: [byline(p) + (p.venue ? ". " + displayVenue(p.venue) : ""),
+        p.n_highlights ? plural(p.n_highlights, "highlight") : "", p.has_pdf ? "" : "no PDF"].filter(Boolean).join(", "),
       hint: p.status ? STATUS_LABEL[p.status] : "",
       run: () => { location.hash = paperHref(p); },
     }))]);
@@ -7551,7 +7606,8 @@ function cmdkResults() {
       [h.text, h.note, (h.tags || []).join(" ")].join(" ").toLowerCase()));
     groups.push(["Highlights", hls.slice(0, 8).map((h) => ({
       kind: "hl", title: cleanHighlightText(h.text || h.note || "").slice(0, 220), words,
-      sub: [h.title || h.paper_id, h.page ? `p.${h.page}` : "", ...(h.tags || [])].filter(Boolean).join(" · "),
+      sub: [h.title || h.paper_id, h.page ? `p. ${h.page}` : ""].filter(Boolean).join(", ")
+        + ((h.tags || []).length ? `. Tags: ${h.tags.join(", ")}` : ""),
       run: () => { location.hash = paperHref(h); },
     }))]);
   }
@@ -7760,13 +7816,42 @@ function setLayout(attr, key, collapsed, value) {
   refitReader(); // the page column changed width
 }
 
+// ---- Narrow screens ------------------------------------------------------------
+// Below 1000 px the menu is icons, whatever is saved: expanding it lays it
+// over the page for this visit (nothing saved), and going to a page folds it
+// again. Below 900 px the reader's side panel starts folded (once a visit) and,
+// opened, lies over the PDF instead of squeezing it.
+const NARROW_MENU = "(max-width: 999px)";
+const NARROW_READER = "(max-width: 899px)";
+const isNarrow = (q) => typeof matchMedia === "function" && matchMedia(q).matches;
+const narrowState = { navOpen: false, panelFolded: false };
+
 function toggleNav() {
+  if (isNarrow(NARROW_MENU)) {
+    narrowState.navOpen = !narrowState.navOpen;
+    applyNavLayout();
+    return;
+  }
   setLayout("data-nav", currentView === "reader" ? NAV_READER_KEY : NAV_KEY, !navCollapsed(), "rail");
 }
 
 // Apply the menu setting of the view being shown, without saving anything.
 function applyNavLayout() {
   const reading = currentView === "reader";
+  const root = document.documentElement;
+  if (reading && isNarrow(NARROW_READER) && !narrowState.panelFolded) {
+    narrowState.panelFolded = true;
+    if (!root.hasAttribute("data-panel")) root.setAttribute("data-panel", "folded");
+  }
+  if (isNarrow(NARROW_MENU)) {
+    if (narrowState.navOpen) root.setAttribute("data-nav-over", "");
+    else root.removeAttribute("data-nav-over");
+    if (narrowState.navOpen) root.removeAttribute("data-nav");
+    else root.setAttribute("data-nav", "rail");
+    syncLayoutControls();
+    return;
+  }
+  root.removeAttribute("data-nav-over");
   let saved = null;
   try { saved = localStorage.getItem(reading ? NAV_READER_KEY : NAV_KEY); } catch (e) { /* storage blocked */ }
   if (reading ? saved !== "open" : saved === "rail") document.documentElement.setAttribute("data-nav", "rail");
@@ -7829,6 +7914,17 @@ $("#pages").addEventListener("scroll", hideCiteCard, { passive: true });
 
 document.addEventListener("selectionchange", onSelectionChange);
 $("#nav-toggle").addEventListener("click", toggleNav);
+// Crossing the narrow line (a window resized, a tablet turned) re-applies the
+// layout; a click on the page beside the laid-over menu folds it.
+if (typeof matchMedia === "function") {
+  const mq = matchMedia(NARROW_MENU);
+  if (mq.addEventListener) mq.addEventListener("change", () => { narrowState.navOpen = false; applyNavLayout(); refitReader(); });
+}
+document.addEventListener("click", (e) => {
+  if (!narrowState.navOpen || !e.target.closest || e.target.closest("#app-nav")) return;
+  narrowState.navOpen = false;
+  applyNavLayout();
+});
 $("#panel-hide").addEventListener("click", togglePanel);
 $("#panel-rail").addEventListener("click", togglePanel);
 // In the icon rail a link shows only its icon: give each a tooltip with its name.
@@ -8115,7 +8211,7 @@ function addResultRow(rec) {
   row.setAttribute("aria-label", rec.title);
   const main = el("div", "addp-main");
   main.append(el("div", "addp-title", rec.title || "(untitled)"));
-  main.append(el("div", "addp-meta", [shortAuthors(rec.authors), rec.year, rec.venue].filter(Boolean).join(" · ")));
+  main.append(el("div", "addp-meta", citeLine(shortAuthors(rec.authors), rec.year, rec.venue)));
   const badges = el("div", "addp-badges");
   badges.append(el("span", rec.has_free_pdf ? "addp-badge free" : "addp-badge",
     rec.has_free_pdf ? "Free PDF" : "No free PDF"));
@@ -8242,7 +8338,7 @@ function renderAddPdf(message = "") {
   const bits = [];
   if (f.doi) bits.push(`DOI ${f.doi}`);
   if (f.title) bits.push(`title “${f.title}”`);
-  box.append(el("div", "addp-found", bits.length ? `Read from the file: ${bits.join(" · ")}` : "Nothing identifying in the file."));
+  box.append(el("div", "addp-found", bits.length ? `Read from the file: ${bits.join(" and ")}.` : "Nothing identifying in the file."));
 
   const tiers = el("fieldset", "addp-tiers");
   tiers.append(el("legend", "visually-hidden", "Where it goes"));
@@ -8274,7 +8370,7 @@ function renderAddPdf(message = "") {
       r.name = "addp-cand";
       r.checked = u.choice === i;
       r.addEventListener("change", () => { chooseCandidate(u, i); renderAddPdf(); });
-      lab.append(r, el("span", null, [rec.title, shortAuthors(rec.authors), rec.year].filter(Boolean).join(" · ")));
+      lab.append(r, el("span", null, [rec.title, citeLine(shortAuthors(rec.authors), rec.year)].filter(Boolean).join(". ")));
       cands.append(lab);
     });
     box.append(cands);

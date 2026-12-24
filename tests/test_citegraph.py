@@ -133,6 +133,7 @@ def test_network_failure_is_reported_not_raised(tmp_path, monkeypatch):
     assert out["references"] == [] and "offline" in out["error"], (
         "a failed lookup must not break the reader"
     )
+    assert out["error_kind"] == "offline", "so the page can say so plainly and offer Retry"
 
 
 def test_results_are_cached_and_work_offline(tmp_path, monkeypatch):

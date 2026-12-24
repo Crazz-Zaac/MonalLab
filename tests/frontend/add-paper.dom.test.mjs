@@ -70,7 +70,7 @@ test("＋ Add paper opens the dialog; a search lists what OpenAlex has, marking 
   assert.equal(asked[0].url, "/api/add/find?q=graph%20attention%20networks");
   assert.deepEqual(rows(h).map((r) => r.querySelector(".addp-title").textContent),
     ["Graph Attention Networks", "Semi-supervised classification with GCNs"]);
-  assert.equal(rows(h)[0].querySelector(".addp-meta").textContent, "Petar Veličković et al. · 2018 · ICLR");
+  assert.equal(rows(h)[0].querySelector(".addp-meta").textContent, "Petar Veličković et al. (2018). ICLR");
   assert.deepEqual([...rows(h)[0].querySelectorAll(".addp-badge")].map((b) => b.textContent), ["Free PDF", "cited 9000"]);
   assert.deepEqual(rows(h).map((r) => r.querySelector("button").textContent), ["Add", "Open"]);
 });

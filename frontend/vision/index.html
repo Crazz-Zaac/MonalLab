@@ -21,11 +21,13 @@
    ../style.css values exactly, so a theme looks the same in both tools; the
    theme choice itself is shared through the "monal-theme" localStorage key.
    --acc is the crest green of the reader's selection, darkened enough to
-   carry white text (it is used as a background behind white text). */
-:root{--bg:#f4f5f9;--panel:#fff;--panel2:#eceef5;--bd:#d4d7e3;--tx:#191c2b;--mut:#565b72;--acc:#16805f;--accs:#d6f0e7;--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
-:root[data-theme=dark]{--bg:#12141e;--panel:#191c29;--panel2:#212536;--bd:#2d3246;--tx:#e9eaf2;--mut:#9ea3bb;--acc:#187a5e;--accs:#17352d;--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
+   carry white text (it is used as a background behind white text); --acct
+   is the same green as text, light enough to read on the panels and on
+   --accs (the selected folder, a hint). */
+:root{--bg:#f4f5f9;--panel:#fff;--panel2:#eceef5;--bd:#d4d7e3;--tx:#191c2b;--mut:#565b72;--acc:#16805f;--acct:#0f6f56;--accs:#d6f0e7;--sheen:linear-gradient(160deg,#16805f 0%,#3a6fd8 52%,#7a4bd6 100%);--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
+:root[data-theme=dark]{--bg:#12141e;--panel:#191c29;--panel2:#212536;--bd:#2d3246;--tx:#e9eaf2;--mut:#9ea3bb;--acc:#187a5e;--acct:#5fd6b2;--accs:#17352d;--sheen:linear-gradient(160deg,#3fc29c 0%,#4f8cf0 52%,#9a6bf2 100%);--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
 /* Night: warm, low-blue dark for reviewing in the dark. */
-:root[data-theme=night]{--bg:#100b06;--panel:#1a130c;--panel2:#241a10;--bd:#342714;--tx:#ece0c8;--mut:#b09a78;--acc:#9c6a2e;--accs:#3a2c12;--warn:#fb7185;--vp:#0b0805;color-scheme:dark}
+:root[data-theme=night]{--bg:#100b06;--panel:#1a130c;--panel2:#241a10;--bd:#342714;--tx:#ece0c8;--mut:#b09a78;--acc:#9c6a2e;--acct:#e6b87c;--accs:#3a2c12;--sheen:linear-gradient(160deg,#e6b87c 0%,#c98a4a 55%,#9c5f2c 100%);--warn:#fb7185;--vp:#0b0805;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
@@ -49,11 +51,21 @@ input[type=range]{accent-color:var(--acc);width:110px;vertical-align:middle}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--bd);flex:none}
 .brand{display:flex;align-items:center;gap:7px;text-decoration:none;color:var(--tx);font-size:15px;font-weight:700;letter-spacing:-.01em;margin-right:4px}
 .brand-logo{height:20px;width:auto;display:block}
-.apptabs{display:flex;border:1px solid var(--bd);border-radius:7px;overflow:hidden}
-.apptab{display:flex;align-items:center;font-size:12px;padding:0 12px;height:30px;color:var(--mut);text-decoration:none;background:var(--panel2);border-right:1px solid var(--bd)}
-.apptab:last-child{border-right:0}
-.apptab:hover{color:var(--acc)}
-.apptab.on{background:var(--acc);color:#fff}
+/* The space strip (as in the main app's menu): fixed on the left edge, the
+   page beside it. The space you are in wears the monal's sheen. */
+body{padding-left:70px}
+.spacebar{position:fixed;z-index:40;left:0;top:0;bottom:0;width:70px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--bg);border-right:1px solid var(--bd)}
+.brand-mark{display:grid;place-items:center;width:40px;height:40px;margin-bottom:8px;border-radius:10px}
+.brand-mark:hover{background:var(--panel2)}
+.brand-mark .brand-logo{height:26px}
+.space-tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;padding:6px 0 5px;color:var(--mut);text-decoration:none;font-size:10.5px;font-weight:600;line-height:1.1;white-space:nowrap}
+.space-tab svg{width:36px;height:30px;padding:6px 9px;box-sizing:border-box;border-radius:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.space-tab:hover{color:var(--tx)}
+.space-tab:hover svg{background:var(--panel2)}
+.space-tab.on{color:var(--tx)}
+.space-tab.on svg{background:var(--sheen);color:#fff}
+.space-tab.on::before{content:"";position:absolute;left:0;top:6px;width:3px;height:30px;border-radius:0 3px 3px 0;background:var(--sheen)}
+.space-tab:focus-visible{outline:2px solid var(--acct);outline-offset:-2px}
 .sp{flex:1}
 .sep{width:1px;height:20px;background:var(--bd);margin:0 2px}
 .mut{color:var(--mut)}
@@ -75,12 +87,12 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .cth{display:flex;align-items:center;gap:4px;height:30px;padding:0 4px;cursor:pointer;user-select:none}
 .cth .cr{width:16px;text-align:center;color:var(--mut);font-size:10px}
 .cth .ttl{font-size:12px;font-weight:600;color:var(--mut)}
-.cth .tc{flex:1;min-width:0;font-size:11px;color:var(--acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;padding-right:4px}
+.cth .tc{flex:1;min-width:0;font-size:11px;color:var(--acct);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;padding-right:4px}
 .cth .tb{height:22px;padding:0 6px;font-size:12px}
 .sh .tb{padding:0 6px;font-size:13px}
 .tn{display:flex;align-items:center;gap:4px;height:26px;padding-right:6px;border-radius:6px;cursor:pointer;user-select:none;white-space:nowrap}
 .tn:hover{background:var(--panel2)}
-.tn.on{background:var(--accs);color:var(--acc);font-weight:600}
+.tn.on{background:var(--accs);color:var(--acct);font-weight:600}
 .tn .cr{width:16px;flex:none;text-align:center;color:var(--mut);font-size:10px;border-radius:4px;line-height:18px}
 .tn .cr:hover{background:var(--bd);color:var(--tx)}
 .tn .tl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -114,7 +126,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 #slist{flex:1;min-height:0;overflow-y:auto;position:relative}
 .rail{width:28px;flex:none;height:auto;padding:10px 0;border:0;border-right:1px solid var(--bd);border-radius:0;background:var(--panel);color:var(--mut);
   display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer}
-.rail:hover{background:var(--accs);color:var(--acc)}
+.rail:hover{background:var(--accs);color:var(--acct)}
 .rail b{font-size:15px;line-height:1}
 .rail span{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;letter-spacing:.05em;white-space:nowrap}
 .sh .ttl{flex:1;font-size:12px;font-weight:600;color:var(--mut);padding-left:4px;align-self:center}
@@ -123,7 +135,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .row.in{background:var(--accs)}
 .row .th{flex:none;width:38px;height:38px;border-radius:4px;overflow:hidden;font-size:9px}
 .row .nm{flex:1;height:auto;padding:0}
-.row .pt{flex:none;font-size:10px;font-weight:700;color:var(--acc)}
+.row .pt{flex:none;font-size:10px;font-weight:700;color:var(--acct)}
 #panes{flex:1;min-width:0;display:grid;gap:6px;padding:6px;background:var(--bg)}
 .pane{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:2px solid var(--bd);border-radius:8px;overflow:hidden}
 .pane.act{border-color:var(--acc)}
@@ -159,7 +171,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .pop.menu{padding:5px;gap:1px;min-width:230px}
 .pop.menu button{display:flex;justify-content:space-between;gap:16px;width:100%;text-align:left;border:0;background:none;padding:0 10px;height:30px;border-radius:6px}
 .pop.menu button:hover:not(:disabled){background:var(--panel2)}
-.pop.menu button.on{color:var(--acc);font-weight:600}
+.pop.menu button.on{color:var(--acct);font-weight:600}
 .pop.menu kbd{font:11px ui-monospace,Consolas,monospace;color:var(--mut)}
 .pop.menu label{justify-content:flex-start;padding:5px 10px}
 .pop.menu hr{border:0;border-top:1px solid var(--bd);margin:4px 2px}
@@ -214,11 +226,11 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 .vg .cr{width:16px;flex:none;text-align:center;color:var(--mut);font-size:10px}
 .vg .tl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .vg .tc{color:var(--mut);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
-.vg.hasCur .tl{color:var(--acc)}
+.vg.hasCur .tl{color:var(--acct)}
 .vr{display:grid;grid-template-columns:14px 1fr auto;column-gap:6px;padding:4px 6px 5px;border-radius:6px;cursor:pointer;user-select:none}
 .vr:hover{background:var(--panel2)}
 .vr.cur{background:var(--accs)}
-.vr .st{color:var(--acc);font-size:11px;line-height:18px}
+.vr .st{color:var(--acct);font-size:11px;line-height:18px}
 .vr .vn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:18px}
 .vr .du{font:11px/18px ui-monospace,Consolas,monospace;color:var(--mut)}
 .vr .sub{grid-column:2/4;font-size:11px;color:var(--mut)}
@@ -262,9 +274,15 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </style>
 </head>
 <body>
+<!-- The space strip, as in the reader's menu: one icon per space on the left
+     edge. Here they are links between pages (Literature is the main app). -->
+<nav class="apptabs spacebar" aria-label="Spaces">
+  <a class="brand-mark" href="../#/home" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""></a>
+  <a class="apptab space-tab" href="../#/home" title="Literature: papers, highlights, the review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg><span>Literature</span></a>
+  <a class="apptab space-tab on" href="./" aria-current="page" title="Experiments: Vision (compare images, review videos, grab frames)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg><span>Experiments</span></a>
+</nav>
 <div class="bar" id="top">
-  <a class="brand" href="../" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""><span>MonalLab</span></a>
-  <nav class="apptabs" aria-label="Tools"><a class="apptab" href="../#/home" title="Your papers, highlights and reader">Literature</a><a class="apptab on" href="./" aria-current="page" title="Experiments · Vision: compare images, review videos, grab frames">Experiments</a></nav>
+  <a class="brand" href="../#/home"><span>MonalLab</span></a>
   <div class="tabs"><button type="button" id="tLib" class="on" title="Library (G)">Library</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
   <button type="button" id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
   <button type="button" id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
