@@ -129,3 +129,54 @@ test("the Trash page empties the trash or deletes one item, each after asking", 
   assert.equal(h.$$(".tr-row").length, 0);
   assert.equal(h.$("#tr-empty").hidden, true);
 });
+
+// Where the keyboard goes once a confirmation closes: back to the button that
+// asked, or, when that button went with what it deleted, to the section's
+// heading; never to the top of the page.
+const focusName = (h) => {
+  const a = h.document.activeElement;
+  return a ? `${a.tagName.toLowerCase()} ${clean(a.textContent)}` : "none";
+};
+
+test("Cancel and Esc give focus back to the button that asked, and send nothing", async () => {
+  const { h, asked } = await open("#/settings", { dry: 2 });
+  h.$("#st-days").value = "3";
+  const save = [...h.$$("#st-trash button")].find((b) => b.textContent === "Save");
+  save.focus();
+  await click(h, save);
+  await click(h, h.document.activeElement); // Cancel
+  assert.equal(focusName(h), "button Save");
+  save.focus();
+  await click(h, save);
+  const strip = h.$(".confirm-strip");
+  strip.dispatchEvent(h.makeEvent("keydown", { key: "Escape", target: h.document.activeElement, bubbles: true }));
+  await h.settle(5);
+  assert.equal(h.$$(".confirm-strip").length, 0, "Esc closes it");
+  assert.equal(focusName(h), "button Save");
+  assert.deepEqual(writes(asked).filter((w) => w.includes('"dry_run":false')), [], "nothing saved");
+});
+
+test("after deleting for good, focus lands on the section's heading when the button went too", async () => {
+  const set = await open("#/settings", { dry: 1 });
+  set.h.$("#st-days").value = "3";
+  const save = [...set.h.$$("#st-trash button")].find((b) => b.textContent === "Save");
+  save.focus();
+  await click(set.h, save);
+  await click(set.h, set.h.$(".confirm-strip .danger-solid"));
+  assert.equal(focusName(set.h), "h2 Trash", "the row was redrawn");
+  assert.equal(set.h.$("#st-trash-h").getAttribute("tabindex"), "-1");
+
+  const tr = await open("#/trash");
+  const del = tr.h.$$(".tr-row")[1].querySelector(".tr-act.danger");
+  del.focus();
+  await click(tr.h, del);
+  await click(tr.h, tr.h.$(".confirm-strip .danger-solid"));
+  assert.equal(tr.h.$$(".tr-row").length, 1);
+  assert.equal(focusName(tr.h), "h1 Trash", "its row is gone");
+  // Empty trash on the Trash page: the button hides once the trash is empty.
+  tr.h.$("#tr-empty").focus();
+  await click(tr.h, tr.h.$("#tr-empty"));
+  await click(tr.h, tr.h.$(".confirm-strip .danger-solid"));
+  assert.equal(tr.h.$("#tr-empty").hidden, true);
+  assert.equal(focusName(tr.h), "h1 Trash");
+});

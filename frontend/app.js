@@ -2354,7 +2354,7 @@ function trashRow(m) {
         setStatus("could not delete: " + e.message, "error");
       }
       await renderTrashView();
-    }));
+    }, forGood));
   const acts = el("div", "tr-acts");
   acts.append(restore, forGood);
   row.append(body, acts);
@@ -2362,7 +2362,8 @@ function trashRow(m) {
 }
 
 $("#tr-empty").addEventListener("click", () => confirmStrip($("#tr-empty").closest(".page-head"),
-  `Delete ${plural(trashView.count, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash));
+  `Delete ${plural(trashView.count, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash,
+  $("#tr-empty")));
 
 // Put a trash entry back (Undo, or Restore on the Trash page) and bring every
 // view that shows it up to date. Says when search needs a Reindex.
@@ -7708,10 +7709,21 @@ async function checkServices() {
 // ---- Settings: the trash ---------------------------------------------------------
 // How long deleted things are kept, and emptying it. Both can delete for good,
 // so each asks first, in a strip under its row that says exactly what goes;
-// focus starts on Cancel.
+// focus starts on Cancel. Cancel (or Esc) gives focus back to the button that
+// asked; after the deletion, to that button if it is still there, else to the
+// section's heading, so the keyboard never drops to the top of the page.
 
-function confirmStrip(row, message, confirmLabel, onConfirm) {
+function confirmStrip(row, message, confirmLabel, onConfirm, opener = document.activeElement) {
   row.parentNode.querySelectorAll(".confirm-strip").forEach((s) => s.remove());
+  const section = row.closest("section");
+  const heading = section && section.querySelector("h1, h2");
+  const refocus = () => {
+    if (opener && opener.isConnected && !opener.hidden && !opener.disabled) { opener.focus(); return; }
+    if (heading && heading.isConnected) {
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    }
+  };
   const strip = el("div", "confirm-strip");
   strip.setAttribute("role", "group");
   strip.setAttribute("aria-label", "Confirm");
@@ -7719,10 +7731,17 @@ function confirmStrip(row, message, confirmLabel, onConfirm) {
   const no = el("button", null, "Cancel");
   yes.type = no.type = "button";
   const close = () => { strip.remove(); };
-  no.addEventListener("click", () => { close(); });
+  no.addEventListener("click", () => { close(); refocus(); });
+  strip.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || no.disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    refocus();
+  });
   yes.addEventListener("click", async () => {
     yes.disabled = no.disabled = true;
-    try { await onConfirm(); } finally { close(); }
+    try { await onConfirm(); } finally { close(); refocus(); }
   });
   strip.append(el("span", null, message), yes, no);
   row.after ? row.after(strip) : row.parentNode.insertBefore(strip, row.nextSibling);
@@ -7769,14 +7788,14 @@ function renderTrashSettings(days, items) {
       setStatus(n ? `Deleted items are kept for ${plural(n, "day")}`
         + (r.deleted ? `; ${plural(r.deleted, "older item")} deleted for good.` : ".")
         : "Deleted items are kept until you empty the trash.");
-      renderSettingsView();
+      await renderSettingsView();
     };
     try {
       const dry = await put(true);
       if (dry.would_delete) {
         confirmStrip(keepRow,
           `${plural(dry.would_delete, "item")} in the trash ${dry.would_delete === 1 ? "is" : "are"} older than ${plural(n, "day")} and will be deleted for good now.`,
-          dry.would_delete === 1 ? "Delete it and save" : "Delete them and save", done);
+          dry.would_delete === 1 ? "Delete it and save" : "Delete them and save", done, save);
       } else await done();
     } catch (e) {
       setStatus("could not save: " + e.message, "error");
@@ -7790,7 +7809,7 @@ function renderTrashSettings(days, items) {
   empty.disabled = !items;
   const inRow = stRow("In the trash", link, empty);
   empty.addEventListener("click", () => confirmStrip(inRow,
-    `Delete ${plural(items, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash));
+    `Delete ${plural(items, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash, empty));
   setChildren(box, keepRow, inRow);
 }
 
@@ -7801,8 +7820,8 @@ async function emptyTrash() {
   } catch (e) {
     setStatus("could not empty the trash: " + e.message, "error");
   }
-  if (currentView === "settings") renderSettingsView();
-  if (currentView === "trash") renderTrashView();
+  if (currentView === "settings") await renderSettingsView();
+  if (currentView === "trash") await renderTrashView();
 }
 
 function syncThemePicker() {
