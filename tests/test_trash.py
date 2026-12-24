@@ -350,12 +350,15 @@ def test_routes_restore_conflict_is_409(client):
     assert r.status_code == 409 and "kipf2017.pdf" in r.json()["detail"]
 
 
-def test_emptying_the_trash_is_not_offered_over_http(client):
+def test_deleting_a_trash_entry_over_http_removes_only_that_one(client):
+    # The page confirms first (tests/frontend/trash-settings.dom.test.mjs).
     proj, base, c = client
+    other = trash.delete_highlight(proj, "kipf2017", "h_0001")["entry"]
     entry = c.delete("/api/papers/kipf2017").json()["entry"]
 
-    assert c.delete(f"/api/trash/{entry}").status_code in (404, 405)
-    assert [e["entry"] for e in c.get("/api/trash").json()] == [entry]
+    assert c.delete(f"/api/trash/{entry}").json()["entries"] == 1
+    assert [e["entry"] for e in c.get("/api/trash").json()] == [other]
+    assert not (base / "kipf2017.json").exists()
 
 
 # --- the CLI -------------------------------------------------------------------------------

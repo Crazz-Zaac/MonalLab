@@ -181,7 +181,7 @@ monal rm kipf2017 --pdf-only   # just the PDF: the paper and its highlights stay
 monal rm kipf2017              # the whole paper: PDF, sidecar and highlights
 monal trash list               # what's in the trash
 monal trash restore <entry>    # put it back (refuses to overwrite anything)
-monal trash empty --yes        # delete for good: the only irreversible step
+monal trash empty --yes        # delete for good (also on the Trash and Settings pages)
 
 # Topic map: the library's clusters, labelled, with suggested papers per cluster
 monal map                  # add --no-embed to group by shared words, without Ollama

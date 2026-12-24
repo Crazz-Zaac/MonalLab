@@ -14,9 +14,10 @@ asset and the PDF is replaceable:
 
 Nothing is unlinked: files are moved to ``.monal/trash/<entry>/`` with a
 ``manifest.json`` saying where each came from, and :func:`restore` puts them
-back. Entries older than ``config.TRASH_DAYS`` (30) are deleted for good by
-:func:`purge_expired`, run whenever the trash is listed and when the app
-starts; otherwise only :func:`empty` deletes for good, and only the CLI offers it.
+back. Entries older than the project's retention (Settings; ``config.TRASH_DAYS``,
+30, by default) are deleted for good by :func:`purge_expired`, run whenever the
+trash is listed and when the app starts. :func:`empty` deletes one entry or all
+for good, from the Trash and Settings pages (after a confirmation) or the CLI.
 
 Derived data for the paper is removed, not trashed, because it is rebuilt on
 demand: the repaired-PDF copy, the parsed bibliography, figures, outline and
@@ -257,13 +258,29 @@ def _entries(project: Any) -> list[tuple[Path, dict[str, Any]]]:
     return out
 
 
+def retention(project: Any) -> int:
+    """Days an entry is kept: the project's choice, else ``config.TRASH_DAYS``."""
+    from ..storage.settings import trash_days
+
+    return trash_days(project)
+
+
+def would_purge(project: Any, days: int, now: datetime | None = None) -> int:
+    """How many entries a retention of ``days`` would delete for good now."""
+    if days <= 0:
+        return 0
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    return sum(1 for _d, m in _entries(project)
+               if (t := _deleted_at(m)) is not None and t < cutoff)
+
+
 def purge_expired(project: Any, days: int | None = None, now: datetime | None = None) -> list[str]:
-    """Delete for good the entries older than ``days`` (``config.TRASH_DAYS``).
+    """Delete for good the entries older than ``days`` (the project's retention).
 
     An entry whose date can't be read is kept: only a known age expires.
     Returns the names of the entries deleted.
     """
-    days = config.TRASH_DAYS if days is None else days
+    days = retention(project) if days is None else days
     if days <= 0:
         return []  # 0 or less: keep everything until emptied by hand
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
@@ -282,11 +299,12 @@ def list_trash(project: Any, now: datetime | None = None) -> list[dict[str, Any]
     Each carries ``expires_at``: when it will be deleted for good.
     """
     purge_expired(project, now=now)
+    days = retention(project)
     out = []
     for _d, m in _entries(project):
         t = _deleted_at(m)
-        if t is not None and config.TRASH_DAYS > 0:
-            m["expires_at"] = (t + timedelta(days=config.TRASH_DAYS)).isoformat()
+        if t is not None and days > 0:
+            m["expires_at"] = (t + timedelta(days=days)).isoformat()
         out.append(m)
     return sorted(out, key=lambda m: m.get("deleted_at", ""), reverse=True)
 

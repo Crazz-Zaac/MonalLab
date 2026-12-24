@@ -48,6 +48,11 @@ def _frontend_dir() -> Path:
 STATIC_DIR = _frontend_dir()
 
 
+class TrashSettingsIn(BaseModel):
+    days: int  # 0: keep until the trash is emptied
+    dry_run: bool = False  # only say how many entries a shorter time would delete
+
+
 class Rect(BaseModel):
     x: float
     y: float
@@ -597,8 +602,8 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     # --- deleting, into a recoverable trash (#81) ---------------------------
     # Ids go through _resolve (only papers found on disk); trash entries are
-    # found by listing the trash. Emptying the trash, the one irreversible
-    # step, is deliberately CLI-only (`monal trash empty --yes`).
+    # found by listing the trash. Deleting for good (emptying it, one entry,
+    # or a shorter retention) is offered here too; the page asks first.
 
     @app.get("/api/papers/{paper_id}/delete-plan")
     def delete_plan(paper_id: str, pdf_only: bool = False) -> dict[str, Any]:
@@ -652,7 +657,44 @@ def create_app(project: Project | None = None) -> FastAPI:
     @app.get("/api/trash/settings")
     def trash_settings() -> dict[str, Any]:
         """How long the trash keeps things (0: until emptied by hand)."""
-        return {"days": config.TRASH_DAYS}
+        from ..core import trash as trash_mod
+
+        return {"days": trash_mod.retention(proj), "default": config.TRASH_DAYS}
+
+    @app.put("/api/trash/settings")
+    def set_trash_settings(body: TrashSettingsIn) -> dict[str, Any]:
+        """Choose how long the trash keeps things. A shorter time deletes the
+        entries already older than it, so the page asks first: ``dry_run``
+        answers how many would go without changing anything."""
+        from ..core import trash as trash_mod
+        from ..storage import settings as settings_mod
+
+        gone = trash_mod.would_purge(proj, body.days)
+        if body.dry_run:
+            return {"days": trash_mod.retention(proj), "would_delete": gone}
+        try:
+            settings_mod.set_trash_days(proj, body.days)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        deleted = len(trash_mod.purge_expired(proj))
+        return {"days": body.days, "deleted": deleted}
+
+    @app.delete("/api/trash")
+    def empty_trash() -> dict[str, Any]:
+        """Empty the trash: every entry deleted for good. The page confirms first."""
+        from ..core import trash as trash_mod
+
+        return trash_mod.empty(proj)
+
+    @app.delete("/api/trash/{entry}")
+    def delete_trash_entry(entry: str) -> dict[str, Any]:
+        """Delete one trash entry for good. The page confirms first."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.empty(proj, entry)
+        except trash_mod.TrashError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
 
     @app.get("/api/trash")
     def list_trash() -> list[dict[str, Any]]:
@@ -1326,7 +1368,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             "index": index,
             "library": {"root": str(proj.root), "literature": str(proj.literature),
                         "papers": papers, "index_file": str(proj.index_db)},
-            "trash_days": config.TRASH_DAYS,
+            "trash_days": trash_mod.retention(proj),
             "trash_items": len(trash_mod.list_trash(proj)),
         }
 

@@ -1460,7 +1460,6 @@ function renderPapers() {
     if (papersView.has === id) opt.selected = true;
     has.append(opt);
   }
-  $("#papers-sort").value = papersView.sort;
   document.querySelectorAll(".ptable th[data-sort]").forEach((th) => {
     if (th.dataset.sort !== papersView.sort) { th.removeAttribute("aria-sort"); return; }
     const down = (PAPER_SORT_DIR[papersView.sort] === "descending") !== papersView.flip;
@@ -1489,7 +1488,7 @@ function renderPapers() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
-    td.colSpan = 5;
+    td.colSpan = 6;
     tr.append(td);
     body.append(tr);
     return;
@@ -1526,7 +1525,8 @@ function renderPapers() {
     } else hl.append(el("span", "muted", "0"));
     const st = el("td", "status-cell");
     st.append(statusSelect(p, () => renderPapers()));
-    tr.append(t, st, hl, el("td", "muted nowrap", timeAgo(opened(p))), rowMenuCell(p));
+    tr.append(t, el("td", "col-year num muted", p.year ? String(p.year) : "—"), st, hl,
+      el("td", "muted nowrap", timeAgo(opened(p))), rowMenuCell(p));
     body.append(tr);
   }
   renderPaperDetail();
@@ -2262,9 +2262,10 @@ async function afterRemoval(paperId, pdfOnly) {
 }
 
 // ---- Trash ------------------------------------------------------------------------
-// Deleted papers, PDFs and highlights wait here for TRASH_DAYS (30) days, then
-// the server deletes them for good. Restore puts one back; deleting for good
-// before then stays a deliberate step in the terminal (`monal trash empty`).
+// Deleted papers, PDFs and highlights wait here for the project's retention
+// (Settings; 30 days by default), then the server deletes them for good.
+// Restore puts one back; "Delete now" and "Empty trash" delete for good, after
+// asking.
 
 function setChildren(node, ...kids) {
   node.innerHTML = "";
@@ -2272,7 +2273,7 @@ function setChildren(node, ...kids) {
 }
 
 const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only" };
-const trashView = { days: null };
+const trashView = { days: null, count: 0 };
 
 function daysLeft(m, now = Date.now()) {
   if (!m.expires_at) return null;
@@ -2290,12 +2291,16 @@ async function renderTrashView() {
     return;
   }
   const days = trashView.days;
-  const cmd = el("code", null, "monal trash empty");
+  const settings = el("a", null, "Settings");
+  settings.href = "#/settings";
   setChildren($("#tr-intro"), ...(days > 0
     ? [`Deleted papers, PDFs and highlights stay here for ${plural(days, "day")}, then they are deleted for good. `
-      + "Restore puts one back where it was. To delete something now, run ", cmd, " in a terminal."]
-    : ["Deleted papers, PDFs and highlights stay here until you empty the trash with ", cmd, "."]));
+      + "Restore puts one back where it was. Change how long in ", settings, "."]
+    : ["Deleted papers, PDFs and highlights stay here until you empty the trash. "
+      + "Restore puts one back where it was. Change this in ", settings, "."]));
   $("#tr-count").textContent = entries.length ? plural(entries.length, "item") : "";
+  trashView.count = entries.length;
+  $("#tr-empty").hidden = !entries.length;
   if (!entries.length) {
     setChildren(list, el("p", "tr-empty", "Nothing in the trash."));
     return;
@@ -2337,9 +2342,28 @@ function trashRow(m) {
       setStatus("could not restore: " + e.message, "error");
     }
   });
-  row.append(body, restore);
+  const forGood = el("button", "tr-act danger", "Delete now");
+  forGood.type = "button";
+  forGood.setAttribute("aria-label", `Delete ${m.kind === "highlight" ? "highlight from " : ""}${m.title || m.paper_id} for good`);
+  forGood.addEventListener("click", () => confirmStrip(row,
+    "Delete this for good? This can't be undone.", "Delete for good", async () => {
+      try {
+        await api(`/api/trash/${encodeURIComponent(m.entry)}`, { method: "DELETE" });
+        setStatus("Deleted for good.");
+      } catch (e) {
+        setStatus("could not delete: " + e.message, "error");
+      }
+      await renderTrashView();
+    }, forGood));
+  const acts = el("div", "tr-acts");
+  acts.append(restore, forGood);
+  row.append(body, acts);
   return row;
 }
+
+$("#tr-empty").addEventListener("click", () => confirmStrip($("#tr-empty").closest(".page-head"),
+  `Delete ${plural(trashView.count, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash,
+  $("#tr-empty")));
 
 // Put a trash entry back (Undo, or Restore on the Trash page) and bring every
 // view that shows it up to date. Says when search needs a Reindex.
@@ -7651,8 +7675,6 @@ async function renderSettingsView() {
   markDegraded(searchLimited(st));
 
   const L = st.library;
-  const trash = el("a", null, st.trash_items ? plural(st.trash_items, "item") : "Empty");
-  trash.href = "#/trash";
   // A sentence with a link or a path in it is one item, so the row's gaps
   // don't open up inside it.
   const sentence = (...parts) => { const s = el("span"); s.append(...parts); return s; };
@@ -7660,8 +7682,8 @@ async function renderSettingsView() {
     stRow("Folder", el("code", "st-path", L.root)),
     stRow("Papers", sentence(`${plural(L.papers, "paper")}, as plain files in `, el("code", "st-path", L.literature))),
     stRow("Index file", el("code", "st-path", L.index_file),
-      el("span", "st-fix", "A cache: safe to delete; Reindex rebuilds it.")),
-    stRow("Trash", sentence(trash, st.trash_days > 0 ? `, kept ${plural(st.trash_days, "day")}` : ", kept until emptied")));
+      el("span", "st-fix", "A cache: safe to delete; Reindex rebuilds it.")));
+  renderTrashSettings(st.trash_days, st.trash_items);
   $("#st-about").textContent = `MonalLab ${st.version}`;
 }
 
@@ -7682,6 +7704,124 @@ async function checkServices() {
     const st = await api("/api/status");
     if (st && st.ollama && st.index) markDegraded(searchLimited(st));
   } catch (e) { /* the Settings page says what's wrong when opened */ }
+}
+
+// ---- Settings: the trash ---------------------------------------------------------
+// How long deleted things are kept, and emptying it. Both can delete for good,
+// so each asks first, in a strip under its row that says exactly what goes;
+// focus starts on Cancel. Cancel (or Esc) gives focus back to the button that
+// asked; after the deletion, to that button if it is still there, else to the
+// section's heading, so the keyboard never drops to the top of the page.
+
+function confirmStrip(row, message, confirmLabel, onConfirm, opener = document.activeElement) {
+  row.parentNode.querySelectorAll(".confirm-strip").forEach((s) => s.remove());
+  const section = row.closest("section");
+  const heading = section && section.querySelector("h1, h2");
+  const refocus = () => {
+    if (opener && opener.isConnected && !opener.hidden && !opener.disabled) { opener.focus(); return; }
+    if (heading && heading.isConnected) {
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    }
+  };
+  const strip = el("div", "confirm-strip");
+  strip.setAttribute("role", "group");
+  strip.setAttribute("aria-label", "Confirm");
+  const yes = el("button", "danger-solid", confirmLabel);
+  const no = el("button", null, "Cancel");
+  yes.type = no.type = "button";
+  const close = () => { strip.remove(); };
+  no.addEventListener("click", () => { close(); refocus(); });
+  strip.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || no.disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    refocus();
+  });
+  yes.addEventListener("click", async () => {
+    yes.disabled = no.disabled = true;
+    try { await onConfirm(); } finally { close(); refocus(); }
+  });
+  strip.append(el("span", null, message), yes, no);
+  row.after ? row.after(strip) : row.parentNode.insertBefore(strip, row.nextSibling);
+  no.focus();
+  return strip;
+}
+
+function renderTrashSettings(days, items) {
+  const box = $("#st-trash");
+  const until = days === 0;
+  const input = el("input", "st-days");
+  input.type = "number";
+  input.min = "1";
+  input.max = "3650";
+  input.value = String(until ? 30 : days);
+  input.id = "st-days";
+  input.disabled = until;
+  const label = el("label", null, "days");
+  label.htmlFor = "st-days";
+  const never = el("input");
+  never.type = "checkbox";
+  never.id = "st-never";
+  never.checked = until;
+  const neverL = el("label", "st-check");
+  neverL.append(never, " Until I empty it");
+  never.addEventListener("change", () => { input.disabled = never.checked; });
+  const save = el("button", null, "Save");
+  save.type = "button";
+  const keepRow = stRow("Keep deleted items", input, label, neverL, save,
+    el("span", "st-fix", "Papers, PDFs and highlights you delete wait in the trash this long, then they are deleted for good."));
+
+  save.addEventListener("click", async () => {
+    const n = never.checked ? 0 : Math.round(Number(input.value));
+    if (!never.checked && !(n >= 1 && n <= 3650)) {
+      setStatus("Choose from 1 to 3650 days, or “Until I empty it”.", "error");
+      input.focus();
+      return;
+    }
+    const put = (dry) => api("/api/trash/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: n, dry_run: dry }) });
+    const done = async () => {
+      const r = await put(false);
+      trashView.days = n;
+      setStatus(n ? `Deleted items are kept for ${plural(n, "day")}`
+        + (r.deleted ? `; ${plural(r.deleted, "older item")} deleted for good.` : ".")
+        : "Deleted items are kept until you empty the trash.");
+      await renderSettingsView();
+    };
+    try {
+      const dry = await put(true);
+      if (dry.would_delete) {
+        confirmStrip(keepRow,
+          `${plural(dry.would_delete, "item")} in the trash ${dry.would_delete === 1 ? "is" : "are"} older than ${plural(n, "day")} and will be deleted for good now.`,
+          dry.would_delete === 1 ? "Delete it and save" : "Delete them and save", done, save);
+      } else await done();
+    } catch (e) {
+      setStatus("could not save: " + e.message, "error");
+    }
+  });
+
+  const link = el("a", null, items ? plural(items, "item") : "Nothing");
+  link.href = "#/trash";
+  const empty = el("button", "danger", "Empty trash");
+  empty.type = "button";
+  empty.disabled = !items;
+  const inRow = stRow("In the trash", link, empty);
+  empty.addEventListener("click", () => confirmStrip(inRow,
+    `Delete ${plural(items, "item")} for good? This can't be undone.`, "Delete for good", emptyTrash, empty));
+  setChildren(box, keepRow, inRow);
+}
+
+async function emptyTrash() {
+  try {
+    const r = await api("/api/trash", { method: "DELETE" });
+    setStatus(r.entries ? `Emptied the trash: ${plural(r.entries, "item")} deleted for good.` : "The trash was already empty.");
+  } catch (e) {
+    setStatus("could not empty the trash: " + e.message, "error");
+  }
+  if (currentView === "settings") await renderSettingsView();
+  if (currentView === "trash") await renderTrashView();
 }
 
 function syncThemePicker() {
@@ -8170,11 +8310,6 @@ function openHighlightSearch() {
 
 // Papers page controls.
 $("#papers-q").addEventListener("input", (e) => { papersView.q = e.target.value; renderPapers(); });
-$("#papers-sort").addEventListener("change", (e) => {
-  papersView.sort = e.target.value;
-  papersView.flip = false;
-  renderPapers();
-});
 $("#papers-has").addEventListener("change", (e) => {
   papersView.has = e.target.value;
   syncPapersHash();
