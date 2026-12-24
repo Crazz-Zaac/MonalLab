@@ -502,3 +502,152 @@ test("a table row of maths cells, set apart by wide gaps, is not an equation", a
   const eq = [cell(0.3, "r = 1"), cell(0.36, "+ q"), cell(0.42, "= 2")];
   assert.equal(MathDetect.detect(prose.concat(eq)).length, 1);
 });
+
+// --- an adjustable box, the crop it read, a margin, and no equation number -------------
+
+const OCR_OK = (latex) => ({ json: { source: "ocr", latex, warning: "", seconds: 0.3, cached: false } });
+
+/** Draw a box off arXiv and let OCR read it; returns the box on the page. */
+async function readBox(h, rect, latex = "x^{2}") {
+  h.$("#eq-mode").click();
+  await h.settle(10);
+  h.reply({ json: { source: "none", reason: "not an arXiv paper" } }, { json: { available: true, detail: "" } },
+    OCR_OK(latex));
+  await drag(h, 2, rect);
+  await h.settle(10);
+  return h.$('.page[data-page="2"] .eq-adjust');
+}
+
+test("adjustRect moves and resizes a box, keeping it on the page and not too small", async () => {
+  const { h } = await reader();
+  const adjust = (r, m, dx, dy) => ({ ...h.run("adjustRect")(r, m, dx, dy) });
+  const r = { x: 0.2, y: 0.3, w: 0.4, h: 0.1 };
+  assert.deepEqual(adjust(r, "move", 0.05, -0.02), { x: 0.25, y: 0.28, w: 0.4, h: 0.1 });
+  assert.deepEqual(adjust(r, "move", 0.9, 0), { x: 0.6, y: 0.3, w: 0.4, h: 0.1 }, "stops at the page edge");
+  assert.deepEqual(adjust(r, "e", 0.1, 0), { x: 0.2, y: 0.3, w: 0.5, h: 0.1 });
+  assert.deepEqual(adjust(r, "nw", -0.05, -0.05), { x: 0.15, y: 0.25, w: 0.45, h: 0.15 });
+  assert.deepEqual(adjust(r, "s", 0, -0.5), { x: 0.2, y: 0.3, w: 0.4, h: 0.01 }, "never thinner than 1%");
+});
+
+test("the crop stops short of an equation number at its right edge", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  const numbered = items("attn-p4").find((it) => /^\(\d+\)$/.test(it.str.trim()));
+  assert.ok(numbered, "the fixture page has a numbered equation");
+  const wide = { x: eq.rect.x, y: eq.rect.y, w: numbered.x + numbered.w + 0.01 - eq.rect.x, h: eq.rect.h };
+  const info = MathDetect.describe(items("attn-p4"), wide);
+  assert.ok(info.numberX > wide.x + wide.w / 2, "the number inside the box is located");
+  const crop = h.run("ocrRect")(wide, info);
+  assert.ok(crop.x + crop.w < numbered.x, "and left out of what is read");
+  assert.equal(h.run("ocrRect")(eq.rect, MathDetect.describe(items("attn-p4"), eq.rect)), eq.rect,
+    "a box without the number is read as it is");
+});
+
+test("the crop has a white margin of half an em, added as paper", async () => {
+  const { h, MathDetect } = await reader();
+  h.run(`window.__canvases = []; const _ce = document.createElement.bind(document);
+    document.createElement = (t) => { const e = _ce(t); if (t === "canvas") window.__canvases.push(e); return e; };`);
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  await readBox(h, eq.rect);
+  const crop = h.run("window.__canvases").find((c) => c.draws.some((d) => d.op === "drawImage"));
+  const draw = crop.draws.find((d) => d.op === "drawImage");
+  const [, , sw, sh, dx, dy, dw, dh] = draw.args;
+  assert.equal(dx, 12, "24 px per em: a 12 px margin");
+  assert.equal(dy, 12);
+  assert.deepEqual([dw, dh], [sw, sh], "the page is not stretched");
+  const fill = crop.draws.find((d) => d.op === "fillRect").args;
+  assert.deepEqual(fill.slice(0, 2), [0, 0], "the whole canvas, margin included, starts white");
+});
+
+test("the dialog shows what was read, and the box stays on the page to adjust", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  const box = await readBox(h, eq.rect);
+
+  assert.ok(box, "the box is on the page");
+  assert.equal(h.$$('.page[data-page="2"] .eq-adjust .eq-handle').length, 8);
+  assert.equal(h.$("#eq-dialog .eq-seen").hidden, false);
+  assert.match(h.$("#eq-dialog .eq-crop").src, /^data:image\/png;base64,/);
+  assert.equal(h.$("#eq-dialog .eq-seen-cap").textContent, "What was read");
+  assert.equal(h.$("#eq-dialog .eq-reread").hidden, false);
+
+  // Closing the dialog takes the box away.
+  h.$("#eq-dialog .eq-close").click();
+  assert.equal(h.$('.page[data-page="2"] .eq-adjust'), null);
+});
+
+test("moving the box reads it again, with the new box, without taking focus", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  const box = await readBox(h, eq.rect);
+  assert.equal(h.$("#eq-latex").value, "x^{2}");
+
+  h.reply(OCR_OK("x^{2}+y"));
+  box.focus(); // nudging it by keyboard
+  box.dispatchEvent({ type: "keydown", key: "ArrowRight", shiftKey: true, preventDefault() {}, stopPropagation() {} });
+  box.dispatchEvent({ type: "keydown", key: "ArrowRight", shiftKey: true, preventDefault() {}, stopPropagation() {} });
+  await h.settle(500); // one read, after the pause
+
+  const reads = posts(h, "/equations/ocr");
+  assert.equal(reads.length, 2, "read once more, not once per key");
+  assert.ok(Math.abs(reads[1].body.bbox.w - (eq.rect.w + 0.004)) < 1e-4, "the wider box");
+  assert.equal(h.$("#eq-latex").value, "x^{2}+y");
+  assert.equal(h.document.activeElement && h.document.activeElement.className, "eq-adjust", "focus stays on the box");
+});
+
+test("dragging a handle changes the box, and the saved highlight uses it", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  const box = await readBox(h, eq.rect);
+  const handle = h.$('.page[data-page="2"] .eq-handle[data-h="w"]');
+
+  h.reply(OCR_OK("y"));
+  const at = (dx) => ({ clientX: eq.rect.x * 600 + dx, clientY: 800 + eq.rect.y * 800, button: 0, pointerId: 1,
+    target: handle, preventDefault() {}, stopPropagation() {} });
+  box.dispatchEvent({ type: "pointerdown", ...at(0) });
+  box.dispatchEvent({ type: "pointermove", ...at(-30) });
+  box.dispatchEvent({ type: "pointerup", ...at(-30) });
+  await h.settle(500);
+
+  const moved = { ...h.run("eqView.dialog.ctx.rect") };
+  assert.ok(Math.abs(moved.x - (eq.rect.x - 0.05)) < 1e-3, "the left edge moved 30 px (5% of 600)");
+  assert.ok(Math.abs(moved.w - (eq.rect.w + 0.05)) < 1e-3);
+  assert.equal(posts(h, "/equations/ocr").length, 2);
+
+  h.reply({ json: { id: "h_0001" } }, { json: PAPER }, { json: [] });
+  h.$("#eq-dialog .eq-save").click();
+  await h.settle(10);
+  assert.deepEqual({ ...posts(h, "/highlights")[0].body.rects[0] }, moved);
+});
+
+test("after you edit the LaTeX, a moved box asks before replacing it", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  const box = await readBox(h, eq.rect);
+  type(h, "x^{3}");
+
+  box.dispatchEvent({ type: "keydown", key: "ArrowDown", preventDefault() {}, stopPropagation() {} });
+  await h.settle(500);
+  assert.equal(posts(h, "/equations/ocr").length, 1, "not read again by itself");
+  assert.match(h.$("#eq-dialog .eq-detail").textContent, /Read again to replace your edits/);
+  assert.equal(h.$("#eq-latex").value, "x^{3}");
+
+  h.reply(OCR_OK("x^{4}"));
+  h.$("#eq-dialog .eq-reread").click();
+  await h.settle(10);
+  assert.equal(posts(h, "/equations/ocr").length, 2);
+  assert.equal(h.$("#eq-latex").value, "x^{4}");
+});
+
+test("an equation from the arXiv source has no box to adjust", async () => {
+  const { h, MathDetect } = await reader();
+  const [eq] = MathDetect.detect(items("attn-p4"));
+  h.$("#eq-mode").click();
+  await h.settle(10);
+  h.reply({ json: { source: "arxiv", latex: ATTN, number: "1", macros: {} } });
+  await drag(h, 2, eq.rect);
+  await h.settle(10);
+  assert.equal(h.$('.page[data-page="2"] .eq-adjust'), null);
+  assert.equal(h.$("#eq-dialog .eq-seen").hidden, true);
+  assert.equal(h.$("#eq-dialog .eq-reread").hidden, true);
+});

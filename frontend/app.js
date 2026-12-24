@@ -5632,6 +5632,10 @@ const eqView = {
 // below ~16 px and above ~30 px accuracy fell off sharply.
 const OCR_EM_PX = 24;
 const OCR_MAX_PX = 2400; // the widest crop sent, after scaling
+// White space around the crop, as a fraction of an em: the model reads better
+// with a margin, and adding it as paper rather than widening the region keeps
+// the line above and the text beside out of the image.
+const OCR_MARGIN_EM = 0.5;
 
 const LATEX_SOURCE_LABEL = {
   arxiv: "from source",
@@ -5757,12 +5761,13 @@ async function cropForOcr(pageNo, rect, size) {
     const sx = Math.round(rect.x * src.width), sy = Math.round(rect.y * src.height);
     const sw = Math.max(1, Math.round(rect.w * src.width));
     const sh = Math.max(1, Math.round(rect.h * src.height));
-    out.width = sw;
-    out.height = sh;
+    const m = Math.round(OCR_EM_PX * OCR_MARGIN_EM);
+    out.width = sw + 2 * m;
+    out.height = sh + 2 * m;
     const ctx = out.getContext("2d");
     ctx.fillStyle = "#ffffff"; // the model was trained on black on white
-    ctx.fillRect(0, 0, sw, sh);
-    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, sx, sy, sw, sh, m, m, sw, sh);
     return out.toDataURL("image/png");
   } finally {
     src.width = 0; src.height = 0;
@@ -5770,17 +5775,27 @@ async function cropForOcr(pageNo, rect, size) {
   }
 }
 
+// What the model is shown: the region, stopping short of an equation number at
+// its right edge ("(3)" read as part of the maths comes out as "\quad(3)").
+function ocrRect(rect, info) {
+  const x = info && info.numberX;
+  if (x == null || x <= rect.x + rect.w * 0.5 || x >= rect.x + rect.w) return rect;
+  const w = Math.max(0.01, x - rect.x - 0.004);
+  return { ...rect, w: Math.round(w * 1e5) / 1e5 };
+}
+
 // Region -> LaTeX. `opts`: { rects, text, highlightId, picked }.
 async function convertRegion(pageNo, rect, opts = {}) {
   const paperId = state.paperId;
   const dlg = openEquationDialog({ page: pageNo, rect, ...opts, paperId });
-  let info = { text: "", number: "", maths: false, size: 0 };
+  let info = { text: "", number: "", numberX: null, maths: false, size: 0 };
   try {
     info = MathDetect.describe(await pageItems(pageNo), rect);
   } catch (e) { /* no text layer: OCR can still read the pixels */ }
   if (opts.picked && opts.picked.number && !info.number) info.number = opts.picked.number;
   dlg.text = opts.text || info.text;
   dlg.number = info.number;
+  dlg.info = info;
 
   dlg.working("Looking for this equation in the paper's source…");
   let match = null;
@@ -5807,22 +5822,158 @@ async function convertRegion(pageNo, rect, opts = {}) {
         + (st.detail || "Equation OCR is off.") + " You can type the LaTeX instead." });
     return;
   }
-  dlg.working("Recognising the equation on this machine…");
+  // Recognised from pixels: the box decides what is read, so it stays on the
+  // page to be adjusted, and the dialog shows the crop the model was given.
+  showEqAdjuster(dlg);
+  await readRegion(dlg, { focus: true });
+}
+
+// Read the dialog's region (as it now stands) with the OCR model.
+async function readRegion(d, { focus = false } = {}) {
+  const { page, paperId } = d.ctx;
+  const rect = d.ctx.rect;
+  d.working("Recognising the equation on this machine…");
   try {
-    const image = await cropForOcr(pageNo, rect, info.size);
+    const crop = ocrRect(rect, d.info);
+    const image = await cropForOcr(page, crop, d.info ? d.info.size : 0);
+    if (!d.isOpen() || d.ctx.rect !== rect) return; // the box moved: a newer read follows
+    d.showCrop(image);
     const out = await api(`/api/papers/${encodeURIComponent(paperId)}/equations/ocr`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image, page: pageNo, bbox: rect }),
+      body: JSON.stringify({ image, page, bbox: crop }),
     });
-    if (!dlg.isOpen()) return;
-    dlg.show({ latex: out.latex, source: "ocr", warning: out.warning,
-      detail: "Recognised from the page image. Check it against the page." });
+    if (!d.isOpen() || d.ctx.rect !== rect) return;
+    d.show({ latex: out.latex, source: "ocr", warning: out.warning, focus, canReread: true,
+      detail: "Recognised from the page image. Check it against the page; drag the box or its "
+        + "handles to change what is read." });
   } catch (e) {
-    if (!dlg.isOpen()) return;
-    dlg.show({ latex: "", source: "manual",
-      detail: `Could not recognise this region (${e.message}). You can type the LaTeX instead.` });
+    if (!d.isOpen()) return;
+    d.show({ latex: "", source: "manual", focus, canReread: true,
+      detail: `Could not recognise this region (${e.message}). Adjust the box, or type the LaTeX.` });
   }
+}
+
+// --- the adjustable box -----------------------------------------------------------
+// Edges, corners or the whole box can be dragged; arrow keys move it, and
+// Shift + arrows move its right and bottom edges. A changed box is read again
+// a moment after you stop (unless you have edited the LaTeX: then "Read
+// again" does it). Each box is cached by the server, so going back is instant.
+
+const EQ_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const EQ_MIN = 0.01;     // the smallest box, as a fraction of the page
+const EQ_STEP = 0.002;   // one arrow-key nudge
+const EQ_REREAD_MS = 450;
+
+// The box after dragging `mode` (a handle, or "move") by (dx, dy), in page
+// fractions: kept on the page and at least EQ_MIN across.
+function adjustRect(r, mode, dx, dy) {
+  const r5 = (v) => Math.round(v * 1e5) / 1e5;
+  let l = r.x, t = r.y, rt = r.x + r.w, b = r.y + r.h;
+  if (mode === "move") {
+    const mx = Math.min(Math.max(dx, -l), 1 - rt);
+    const my = Math.min(Math.max(dy, -t), 1 - b);
+    return { x: r5(l + mx), y: r5(t + my), w: r5(r.w), h: r5(r.h) };
+  }
+  if (mode.includes("w")) l = Math.min(Math.max(0, l + dx), rt - EQ_MIN);
+  if (mode.includes("e")) rt = Math.max(Math.min(1, rt + dx), l + EQ_MIN);
+  if (mode.includes("n")) t = Math.min(Math.max(0, t + dy), b - EQ_MIN);
+  if (mode.includes("s")) b = Math.max(Math.min(1, b + dy), t + EQ_MIN);
+  return { x: r5(l), y: r5(t), w: r5(rt - l), h: r5(b - t) };
+}
+
+function removeEqAdjuster(d) {
+  if (d && d.adjuster) { d.adjuster.remove(); d.adjuster = null; }
+  const dlg = $("#eq-dialog");
+  if (dlg) { dlg.style.top = ""; dlg.style.bottom = ""; dlg.style.maxHeight = ""; }
+}
+
+// Keep the dialog off the box: above it or below it, wherever there is more
+// room, and no taller than that room, so the box and its handles stay in reach.
+function placeEqDialog(d) {
+  const dlg = $("#eq-dialog");
+  if (!d || !d.adjuster || !dlg || !d.adjuster.getBoundingClientRect) return;
+  const r = d.adjuster.getBoundingClientRect();
+  const vh = window.innerHeight || 0;
+  if (!vh || (!r.width && !r.height)) return;
+  const gap = 14, top = 64, bottom = 18;
+  const above = r.top - gap - top;
+  const below = vh - r.bottom - gap - bottom;
+  if (above > below) {
+    dlg.style.top = top + "px";
+    dlg.style.bottom = "auto";
+    dlg.style.maxHeight = Math.max(200, above) + "px";
+  } else {
+    dlg.style.top = "auto";
+    dlg.style.bottom = bottom + "px";
+    dlg.style.maxHeight = Math.max(200, below) + "px";
+  }
+}
+
+function showEqAdjuster(d) {
+  removeEqAdjuster(d);
+  const p = state.pages[d.ctx.page - 1];
+  if (!p || !p.div) return;
+  const box = el("div", "eq-adjust");
+  box.tabIndex = 0;
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label",
+    "Equation box. Drag it or its handles to change what is read; arrow keys move it, Shift + arrows resize it");
+  for (const hd of EQ_HANDLES) {
+    const k = el("span", "eq-handle");
+    k.dataset.h = hd;
+    k.setAttribute("aria-hidden", "true");
+    box.append(k);
+  }
+  const place = () => {
+    const r = d.ctx.rect;
+    box.style.left = r.x * 100 + "%";
+    box.style.top = r.y * 100 + "%";
+    box.style.width = r.w * 100 + "%";
+    box.style.height = r.h * 100 + "%";
+  };
+  const changed = (rect) => {
+    d.ctx.rect = rect;
+    d.ctx.rects = null; // saved as the box you settled on
+    place();
+  };
+  let drag = null;
+  box.addEventListener("pointerdown", (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    drag = { mode: (e.target && e.target.dataset && e.target.dataset.h) || "move",
+      x: e.clientX, y: e.clientY, rect: { ...d.ctx.rect } };
+    clearTimeout(d.readTimer);
+    if (box.setPointerCapture && e.pointerId !== undefined) box.setPointerCapture(e.pointerId);
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const b = p.div.getBoundingClientRect();
+    if (!b.width || !b.height) return;
+    changed(adjustRect(drag.rect, drag.mode, (e.clientX - drag.x) / b.width, (e.clientY - drag.y) / b.height));
+  });
+  const end = () => {
+    if (!drag) return;
+    const moved = JSON.stringify(drag.rect) !== JSON.stringify(d.ctx.rect);
+    drag = null;
+    if (moved) d.boxChanged();
+  };
+  box.addEventListener("pointerup", end);
+  box.addEventListener("pointercancel", end);
+  box.addEventListener("keydown", (e) => {
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation(); // the page doesn't scroll, the app's keys stay off
+    const [sx, sy] = dir;
+    changed(adjustRect(d.ctx.rect, e.shiftKey ? "se" : "move", sx * EQ_STEP, sy * EQ_STEP));
+    d.boxChanged();
+  });
+  place();
+  p.div.append(box);
+  d.adjuster = box;
+  placeEqDialog(d);
 }
 
 // --- the dialog ---
@@ -5832,6 +5983,8 @@ function closeEquationDialog() {
   if (!d) return;
   eqView.dialog = null;
   clearTimeout(d.timer);
+  clearTimeout(d.readTimer);
+  removeEqAdjuster(d);
   document.removeEventListener("keydown", d.onKey, true);
   const box = $("#eq-dialog");
   box.hidden = true;
@@ -5868,6 +6021,12 @@ function openEquationDialog(ctx) {
   warn.hidden = true;
   const preview = el("div", "eq-preview");
   preview.setAttribute("aria-label", "Rendered equation");
+  // The crop the model was given, beside what it made of it.
+  const seen = el("figure", "eq-seen");
+  seen.hidden = true;
+  const seenImg = el("img", "eq-crop");
+  seenImg.alt = "The part of the page that was read";
+  seen.append(el("figcaption", "eq-seen-cap", "What was read"), seenImg);
   const label = el("label", "hl-edit-label", "LaTeX");
   label.htmlFor = "eq-latex";
   const input = el("textarea", "eq-input");
@@ -5878,12 +6037,17 @@ function openEquationDialog(ctx) {
   input.value = "";
   input.disabled = true;
 
+  const reread = el("button", "eq-reread", "Read again");
+  reread.type = "button";
+  reread.hidden = true;
+  reread.title = "Read the box as it is now on the page";
+  reread.addEventListener("click", () => { clearTimeout(d.readTimer); readRegion(d, { focus: true }); });
   const copy = el("button", "eq-copy", "Copy LaTeX");
   copy.type = "button";
   const save = el("button", "eq-save", ctx.highlightId ? "Save to highlight" : "Save as highlight");
   save.type = "button";
   const actions = el("div", "eq-actions");
-  actions.append(copy, save);
+  actions.append(reread, copy, save);
 
   const setSource = (src) => {
     d.source = src;
@@ -5899,6 +6063,7 @@ function openEquationDialog(ctx) {
     // Any edit makes it the user's own: it no longer claims to be exact
     // source or an unchecked recognition.
     if (d.source !== "manual" && input.value !== d.original) setSource("manual");
+    d.edited = input.value !== d.original;
     clearTimeout(d.timer);
     d.timer = setTimeout(draw, 150);
     sync();
@@ -5920,7 +6085,7 @@ function openEquationDialog(ctx) {
   };
   document.addEventListener("keydown", d.onKey, true);
 
-  box.append(head, detail, warn, preview, label, input, actions);
+  box.append(head, detail, warn, seen, preview, label, input, actions);
   box.setAttribute("aria-labelledby", title.id);
   box.hidden = false;
   setSource("manual");
@@ -5931,8 +6096,24 @@ function openEquationDialog(ctx) {
     detail.textContent = msg;
     box.setAttribute("aria-busy", "true");
   };
-  d.show = ({ latex, source, detail: msg, warning, macros }) => {
+  d.showCrop = (src) => {
+    seenImg.src = src;
+    seen.hidden = false;
+  };
+  // The box on the page moved: read it again shortly, unless that would throw
+  // away LaTeX you typed (then say so; "Read again" does it).
+  d.boxChanged = () => {
+    clearTimeout(d.readTimer);
+    if (d.edited) {
+      detail.textContent = "The box changed. Read again to replace your edits with a new reading.";
+      return;
+    }
+    d.readTimer = setTimeout(() => readRegion(d), EQ_REREAD_MS);
+  };
+  d.show = ({ latex, source, detail: msg, warning, macros, focus = true, canReread = false }) => {
     box.removeAttribute("aria-busy");
+    reread.hidden = !canReread;
+    d.edited = false;
     d.original = latex || "";
     d.macros = macros || null;
     title.textContent = d.number ? `Equation (${d.number})` : "Equation as LaTeX";
@@ -5944,7 +6125,7 @@ function openEquationDialog(ctx) {
     setSource(source);
     draw();
     sync();
-    input.focus();
+    if (focus) input.focus();
   };
   return d;
 }
