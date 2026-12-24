@@ -612,7 +612,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "trash", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -660,7 +660,7 @@ function showView(view) {
   currentView = view;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
   if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
-  document.querySelectorAll(".navlink[data-view]").forEach((a) => {
+  document.querySelectorAll(".navlink[data-view], #nav-trash-link").forEach((a) => {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
     // An open paper is inside Papers: "true" marks the section, not the page.
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
@@ -678,7 +678,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", trash: "Trash", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -732,6 +732,7 @@ function renderCurrentView() {
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
+  else if (currentView === "trash") renderTrashView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -889,8 +890,9 @@ function deleteButton(h) {
 async function deleteListedHighlight(h, card) {
   const cards = [...document.querySelectorAll("#hls-list .hlc")];
   const at = cards.indexOf(card);
+  let out;
   try {
-    await api(`/api/papers/${encodeURIComponent(h.paper_id)}/highlights/${encodeURIComponent(h.id)}`,
+    out = await api(`/api/papers/${encodeURIComponent(h.paper_id)}/highlights/${encodeURIComponent(h.id)}`,
       { method: "DELETE" });
   } catch (e) {
     setStatus("could not delete the highlight: " + e.message, "error");
@@ -905,7 +907,7 @@ async function deleteListedHighlight(h, card) {
   // (it refreshes the library too), or just the library.
   if (state.paperId === h.paper_id && state.paper) await refreshCurrentPaperMeta();
   else await refreshLibrary(); // counts, and the list itself (lib.highlights refetched)
-  setStatus("Highlight deleted.");
+  showUndo("Highlight moved to the trash.", out.entry, h.paper_id);
   // refreshLibrary starts the re-render without waiting for it; wait for the
   // new list, or focus would land on a card that is about to be replaced.
   if (currentView === "highlights") await renderHighlightsView();
@@ -2173,18 +2175,114 @@ async function afterRemoval(paperId, pdfOnly) {
   if (open && pdfOnly) await openPaper(paperId); // shows "no PDF on disk", with the highlights
 }
 
+// ---- Trash ------------------------------------------------------------------------
+// Deleted papers, PDFs and highlights wait here for TRASH_DAYS (30) days, then
+// the server deletes them for good. Restore puts one back; deleting for good
+// before then stays a deliberate step in the terminal (`monal trash empty`).
+
+function setChildren(node, ...kids) {
+  node.innerHTML = "";
+  node.append(...kids);
+}
+
+const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only" };
+const trashView = { days: null };
+
+function daysLeft(m, now = Date.now()) {
+  if (!m.expires_at) return null;
+  return Math.max(0, Math.ceil((Date.parse(m.expires_at) - now) / 86400000));
+}
+
+async function renderTrashView() {
+  const list = $("#tr-list");
+  let entries;
+  try {
+    if (trashView.days == null) trashView.days = (await api("/api/trash/settings")).days;
+    entries = await api("/api/trash");
+  } catch (e) {
+    setChildren(list, el("p", "tr-empty", featureError(e, "The trash")));
+    return;
+  }
+  const days = trashView.days;
+  const cmd = el("code", null, "monal trash empty");
+  setChildren($("#tr-intro"), ...(days > 0
+    ? [`Deleted papers, PDFs and highlights stay here for ${plural(days, "day")}, then they are deleted for good. `
+      + "Restore puts one back where it was. To delete something now, run ", cmd, " in a terminal."]
+    : ["Deleted papers, PDFs and highlights stay here until you empty the trash with ", cmd, "."]));
+  $("#tr-count").textContent = entries.length ? plural(entries.length, "item") : "";
+  if (!entries.length) {
+    setChildren(list, el("p", "tr-empty", "Nothing in the trash."));
+    return;
+  }
+  setChildren(list, ...entries.map(trashRow));
+}
+
+function trashRow(m) {
+  const row = el("div", "tr-row");
+  row.dataset.entry = m.entry;
+  row.append(el("span", "tr-kind", TRASH_KIND[m.kind] || m.kind));
+  const body = el("div", "tr-body");
+  if (m.kind === "highlight") {
+    const h = m.highlight || {};
+    const ink = h.kind === "ink";
+    body.append(el("p", "tr-quote" + (ink ? " ink" : ""), ink ? "✎ " + (h.note || "A mark on the page") : h.text || h.note || ""));
+    body.append(el("div", "tr-from", `${m.title || m.paper_id}${h.page ? `, p. ${h.page}` : ""}`));
+  } else {
+    body.append(el("div", "tr-title", m.title || m.paper_id));
+    if (m.kind === "paper" && m.n_highlights) body.append(el("div", "tr-from", `with ${plural(m.n_highlights, "highlight")}`));
+  }
+  const when = el("div", "tr-when", `Deleted ${timeAgo(Date.parse(m.deleted_at)).toLowerCase()}`);
+  const left = daysLeft(m);
+  if (left != null) {
+    when.append(". ");
+    when.append(el("span", left <= 3 ? "tr-soon" : null,
+      left === 0 ? "Deleted for good today" : `Deleted for good in ${plural(left, "day")}`));
+  }
+  body.append(when);
+  const restore = el("button", "tr-act", "Restore");
+  restore.type = "button";
+  restore.setAttribute("aria-label", `Restore ${m.kind === "highlight" ? "highlight from " : ""}${m.title || m.paper_id}`);
+  restore.addEventListener("click", async () => {
+    restore.disabled = true;
+    try {
+      await restoreEntry(m.entry, m.paper_id);
+    } catch (e) {
+      restore.disabled = false;
+      setStatus("could not restore: " + e.message, "error");
+    }
+  });
+  row.append(body, restore);
+  return row;
+}
+
+// Put a trash entry back (Undo, or Restore on the Trash page) and bring every
+// view that shows it up to date. Says when search needs a Reindex.
+async function restoreEntry(entry, paperId) {
+  const r = await api(`/api/trash/${encodeURIComponent(entry)}/restore`, { method: "POST" });
+  if (r.kind === "highlight") {
+    if (state.paperId === paperId && state.paper) await refreshCurrentPaperMeta(); // also the library
+    else await refreshLibrary();
+    if (currentView === "highlights") await renderHighlightsView();
+  } else {
+    await refreshLibrary();
+    if (state.paperId === paperId) await openPaper(paperId); // the PDF is back
+  }
+  if (currentView === "trash") await renderTrashView();
+  const reindex = (r.kind === "paper" && r.n_highlights) || (r.index && r.index.note);
+  setStatus(reindex
+    ? "Restored. Reindex (Ctrl K, then “Rebuild the search index”) to make it searchable again." : "Restored.");
+  return r;
+}
+
 function showUndo(msg, entry, paperId) {
   setStatus(msg);
+  if (!entry) return; // nothing kept to put back
   const b = el("button", "status-undo", "Undo");
   b.type = "button";
   b.addEventListener("click", async () => {
     b.disabled = true;
     try {
-      const r = await api(`/api/trash/${encodeURIComponent(entry)}/restore`, { method: "POST" });
-      await refreshLibrary();
-      if (state.paperId === paperId) await openPaper(paperId); // the PDF is back
-      setStatus(r.kind === "paper" && r.n_highlights
-        ? "Restored. Reindex (Ctrl K, then “Rebuild the search index”) to make its highlights searchable again." : "Restored.");
+      await restoreEntry(entry, paperId);
     } catch (e) {
       b.disabled = false;
       setStatus("undo failed: " + e.message, "error");
@@ -3285,11 +3383,12 @@ async function eraseInkMark(h) {
     return;
   }
   try {
-    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`, { method: "DELETE" });
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`,
+      { method: "DELETE" });
     state.paper.highlights = state.paper.highlights.filter((x) => x.id !== h.id);
     redrawAllInk();
     renderHighlights();
-    setStatus(`${inkLabel(h)} erased`);
+    showUndo(`${inkLabel(h)} erased, to the trash.`, out.entry, state.paperId);
     refreshCurrentPaperMeta().catch(() => {});
   } catch (err) {
     setStatus("could not erase: " + err.message, "error");
@@ -3317,11 +3416,12 @@ async function eraseTextHighlight(h) {
     return;
   }
   try {
-    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`, { method: "DELETE" });
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(h.id)}`,
+      { method: "DELETE" });
     state.paper.highlights = state.paper.highlights.filter((x) => x.id !== h.id);
     redrawAllHighlights();
     renderHighlights();
-    setStatus("highlight erased");
+    showUndo("Highlight erased, to the trash.", out.entry, state.paperId);
     refreshCurrentPaperMeta().catch(() => {});
   } catch (err) {
     setStatus("could not erase: " + err.message, "error");
@@ -3335,7 +3435,9 @@ async function undoInk() {
   const id = ink.undo.pop();
   if (!id) { setStatus("nothing to undo"); return false; }
   try {
-    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(id)}`, { method: "DELETE" });
+    // Taking back a mark just made: nobody means to keep it, so not the trash.
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(id)}?permanent=true`,
+      { method: "DELETE" });
     state.paper.highlights = state.paper.highlights.filter((x) => x.id !== id);
     redrawAllInk();
     redrawAllHighlights();
@@ -7311,8 +7413,10 @@ function addMoreToggle(card, htext, metaSel = ".hmeta") {
 
 async function deleteHighlight(hid) {
   try {
-    await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(hid)}`, { method: "DELETE" });
+    const out = await api(`/api/papers/${encodeURIComponent(state.paperId)}/highlights/${encodeURIComponent(hid)}`,
+      { method: "DELETE" });
     await refreshCurrentPaperMeta();
+    showUndo("Highlight moved to the trash.", out.entry, state.paperId);
   } catch (e) {
     setStatus("delete failed: " + e.message, "error");
   }

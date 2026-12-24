@@ -132,6 +132,8 @@
         <!-- No aria-label: the visible text ("Dark") is the accessible name, and
              setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
              leaves the screen but stays the name. -->
+        <a id="nav-trash-link" class="nav-toggle navlink-trash" href="#/trash" data-view="trash"
+           title="Deleted papers, PDFs and highlights, kept for 30 days"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
         <button id="theme" class="nav-toggle" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span> <span class="nt-label">Dark</span></button>
         <button id="reindex" class="nav-toggle" type="button" title="Rebuild the semantic index from sidecars (also in Ctrl K)"><span class="nt-glyph" aria-hidden="true">↻</span> <span class="nt-label">Reindex</span></button>
         <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
@@ -420,6 +422,19 @@
           </form>
           <div id="cl-candidates" class="cl-candidates"></div>
           <div id="cl-list" class="cl-list"></div>
+        </div>
+      </section>
+
+      <!-- The trash: deleted papers, PDFs and highlights, kept for a while
+           (TRASH_DAYS, 30) and then deleted for good. Restore puts one back. -->
+      <section id="view-trash" class="view page-view" aria-labelledby="tr-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="tr-h">Trash</h1>
+            <span class="muted" id="tr-count"></span>
+          </div>
+          <p class="muted mx-intro" id="tr-intro"></p>
+          <div id="tr-list" class="tr-list"></div>
         </div>
       </section>
 

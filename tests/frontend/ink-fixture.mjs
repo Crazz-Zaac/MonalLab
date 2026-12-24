@@ -41,9 +41,12 @@ export function serve(h, paper) {
       Object.assign(hl, body);
       out = JSON.parse(JSON.stringify({ ...hl, listed: hl.listed !== false }));
     } else if (method === "DELETE") {
-      const id = decodeURIComponent(url.split("/").pop());
+      // As the server: to the trash (an entry to undo with), unless permanent
+      // (Ctrl+Z on a mark just made).
+      const [path, query = ""] = url.split("?");
+      const id = decodeURIComponent(path.split("/").pop());
       paper.highlights = paper.highlights.filter((x) => x.id !== id);
-      out = { ok: true };
+      out = { ok: true, entry: query.includes("permanent=true") ? null : `trash-${id}` };
     } else if (url === `/api/papers/${paper.paper_id}`) {
       out = JSON.parse(JSON.stringify(paper));
     }
@@ -85,7 +88,8 @@ export const pressed = (h, sel) => (h.$(sel) ? h.$(sel).getAttribute("aria-press
 export const layer = (h, page) => h.$(`.page[data-page="${page}"] .ink-layer`);
 export const marks = (h, page) => [...layer(h, page).querySelectorAll(".ink-mark")].map((g) => g.dataset.hid);
 export const posts = (asked) => asked.filter((a) => a.method === "POST");
-export const deletes = (asked) => asked.filter((a) => a.method === "DELETE").map((a) => a.url.split("/").pop());
+export const deletes = (asked) => asked.filter((a) => a.method === "DELETE")
+  .map((a) => a.url.split("?")[0].split("/").pop());
 
 /** A pointer event at page fractions [x, y] (or [x, y, pressure]) of a page's ink layer. */
 export function ptr(h, page, type, [fx, fy, pressure], extra = {}) {

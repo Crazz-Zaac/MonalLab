@@ -1569,3 +1569,25 @@ button.primary:disabled { opacity: .6; }
 .hlc-actions .del:hover { background: color-mix(in srgb, var(--danger-text) 12%, transparent); color: var(--danger-text); }
 .hlc-actions .del.confirm { background: var(--danger-solid); border-color: var(--danger-solid); color: var(--on-danger); }
 .hlc:has(.del.confirm) .hlc-actions { opacity: 1; }
+
+/* --- Trash (a link at the foot of the menu, and its page) --- */
+.navlink-trash { text-decoration: none; }
+.navlink-trash svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.navlink-trash[aria-current] { color: var(--text); background: color-mix(in srgb, var(--sel) 15%, transparent); }
+.tr-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.tr-row {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 4px 16px; align-items: start;
+  padding: 14px 4px; border-bottom: 1px solid var(--line);
+}
+.tr-kind { font-size: var(--fs-s); font-weight: 600; color: var(--muted); padding-top: 2px; }
+.tr-title { font-family: var(--font-read); font-weight: 600; font-size: 15px; }
+.tr-quote { font-family: var(--font-read); font-size: 15px; line-height: 1.45; margin: 0; }
+.tr-quote:not(.ink)::before { content: "“"; }
+.tr-quote:not(.ink)::after { content: "”"; }
+.tr-from { font-size: var(--fs-s); color: var(--muted); margin-top: 2px; }
+.tr-when { font-size: var(--fs-s); color: var(--muted); margin-top: 4px; }
+.tr-when .tr-soon { color: var(--notice); font-weight: 600; }
+.tr-act { align-self: center; }
+.tr-empty { padding: 28px 4px; color: var(--muted); }
+@container (max-width: 560px) { .tr-row { grid-template-columns: 1fr; } }
+.tr-body { min-width: 0; }
