@@ -658,7 +658,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Map", matrix: "Matrix", claims: "Claims", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -904,7 +904,7 @@ async function renderMatrixView() {
       await loadMatrix();
     } catch (e) {
       wrap.innerHTML = "";
-      wrap.append(el("p", "muted", featureError(e, "The literature matrix")));
+      wrap.append(el("p", "muted", featureError(e, "The synthesis table")));
       return;
     }
   }
@@ -943,7 +943,7 @@ async function renderMatrixView() {
     const th = el("th");
     const title = el("div", "mx-col-name", col.name);
     th.append(title);
-    if (col.tag) th.append(el("div", "mx-col-tag", "tag: " + col.tag));
+    th.append(matrixBinding(col, i, columns, rows));
     const tools = el("div", "mx-col-tools");
     const mk = (label, aria, fn, disabled) => {
       const b = el("button", "mx-tool", label);
@@ -964,13 +964,8 @@ async function renderMatrixView() {
       mk("→", "Move right", () => move(1), i === columns.length - 1),
       mk("✎", "Rename", async () => {
         const name = prompt(`Rename “${col.name}” to:`, col.name);
-        if (name == null) return;
-        const tag = prompt(
-          `Bind “${name.trim() || col.name}” to which highlight tag? (blank = manual only)`,
-          col.tag || "");
-        if (tag == null) return;
-        const next = columns.map((c, j) =>
-          j === i ? { ...c, name: name.trim() || c.name, tag: tag.trim() || null } : c);
+        if (name == null || !name.trim()) return;
+        const next = columns.map((c, j) => (j === i ? { ...c, name: name.trim() } : c));
         applyMatrix(await putColumns(next));
       }),
       mk("×", "Remove", async () => {
@@ -1001,6 +996,63 @@ async function renderMatrixView() {
   wrap.append(table);
 }
 
+// Which tag fills a column, and how much of the table it fills: a column
+// bound to a tag nobody has used looks broken unless it says so.
+async function bindColumn(columns, i, tag) {
+  const next = columns.map((c, j) => (j === i ? { ...c, tag: tag || null } : c));
+  applyMatrix(await putColumns(next));
+}
+
+function matrixBinding(col, i, columns, rows) {
+  const box = el("div", "mx-bind");
+  const sel = el("select", "mx-bind-select");
+  sel.setAttribute("aria-label", `Tag that fills ${col.name}`);
+  const counts = new Map((tagVocab.used || []).map((u) => [u.tag, u.count]));
+  const opt = (value, label) => {
+    const o = el("option", null, label);
+    o.value = value;
+    sel.append(o);
+  };
+  opt("", "Typed by hand");
+  const tags = tagSuggestions();
+  if (col.tag && !tags.includes(col.tag)) tags.unshift(col.tag);
+  for (const t of tags) {
+    const n = counts.get(t);
+    opt(t, n ? `From tag “${t}” (${n})` : `From tag “${t}”`);
+  }
+  sel.value = col.tag || "";
+  sel.addEventListener("change", () => bindColumn(columns, i, sel.value));
+  box.append(sel);
+  if (col.tag) {
+    const found = rows.filter((r) => (r.cells[col.id]?.highlights || []).length).length;
+    box.append(found
+      ? el("div", "mx-col-tag", `Found in ${found} of ${rows.length} paper${rows.length === 1 ? "" : "s"}`)
+      : el("div", "mx-col-tag mx-col-empty",
+        `No highlight is tagged “${col.tag}” yet. Tag one in the reader, or pick another tag.`));
+  }
+  return box;
+}
+
+// "tag:method" typed into a cell is a binding, not a value (the old
+// placeholder read that way). Offer to bind the column instead.
+const TAG_TYPED = /^\s*tag:\s*([\w-]+)\s*$/i;
+
+function tagOffer(row, col, tag) {
+  const box = el("div", "mx-offer");
+  box.append(el("span", null, `“tag:${tag}” looks like a tag, not a value.`));
+  const bind = el("button", "mx-tool", `Fill the column from “${tag}”`);
+  bind.type = "button";
+  bind.addEventListener("click", async () => {
+    const cols = mxView.data.columns;
+    const i = cols.findIndex((c) => c.id === col.id);
+    // Clear the typed text first, so the tag can show through.
+    await putCell(row.paper_id, col.id, "");
+    await bindColumn(cols, i, tag.toLowerCase());
+  });
+  box.append(bind);
+  return box;
+}
+
 // One cell: an editable value, plus provenance when it came from a tag.
 function matrixCell(row, col) {
   const cell = row.cells[col.id] || { value: "", source: "", derived: "", highlights: [] };
@@ -1010,7 +1062,7 @@ function matrixCell(row, col) {
   input.rows = 2;
   input.value = cell.value || "";
   input.setAttribute("aria-label", `${col.name} for ${row.title || row.paper_id}`);
-  input.placeholder = col.tag ? `(tag: ${col.tag})` : "";
+  input.placeholder = col.tag ? "Nothing tagged here. Type to fill in" : "Type a value";
   let timer = null;
   const commit = async () => {
     if (input.value === (cell.value || "")) return;
@@ -1024,6 +1076,8 @@ function matrixCell(row, col) {
   input.addEventListener("blur", () => { clearTimeout(timer); commit(); });
   input.addEventListener("keydown", (e) => e.stopPropagation());
   td.append(input);
+  const typedTag = (cell.value || "").match(TAG_TYPED);
+  if (typedTag && typedTag[1].toLowerCase() !== (col.tag || "")) td.append(tagOffer(row, col, typedTag[1]));
 
   // Where the value came from, and a way back to the highlight behind it.
   if (cell.highlights && cell.highlights.length) {
@@ -7203,7 +7257,8 @@ function cmdkActions(q, actionsOnly) {
     { label: "Go to Highlights", run: go("#/highlights") },
     { label: "Go to Suggested reading", run: go("#/papers/suggested") },
     { label: "Go to the topic map", run: go("#/map") },
-    { label: "Go to the Matrix", run: go("#/matrix") },
+    { label: "Go to the synthesis table", run: go("#/matrix") },
+    { label: "Go to the argument map", run: go("#/claims") },
     { label: "Open Vision (images)", run: () => { location.href = "vision/#images"; } },
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
     { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },

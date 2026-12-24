@@ -50,3 +50,18 @@ test("opening a Literature page shows the Literature menu again", async () => {
   assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
   assert.equal(shut(h, "#space-literature"), false);
 });
+
+test("the space strip sits on the menu's edge; Literature's pages are Library and Review", async () => {
+  const h = await app();
+  assert.ok(h.$(".spacebar #spaces"), "the space tabs live in the strip");
+  assert.equal(h.$("#spaces").getAttribute("aria-orientation"), "vertical");
+  assert.equal(h.$("#navsec-lit").textContent, "Library");
+  assert.equal(h.$("#navsec-review").textContent, "Review");
+  const pages = (sec) => [...h.$$(`nav[aria-labelledby="${sec}"] .navlink[data-view]`)]
+    .map((a) => a.querySelector("span").textContent);
+  assert.deepEqual(pages("navsec-lit"), ["Home", "Papers", "Highlights"]);
+  assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map"]);
+
+  h.$("#spaces").dispatchEvent({ type: "keydown", key: "ArrowDown", bubbles: true, preventDefault() {} });
+  assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
+});
