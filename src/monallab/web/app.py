@@ -1183,7 +1183,12 @@ def create_app(project: Project | None = None) -> FastAPI:
         if len(paper.highlights) == before:
             raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
         save_sidecar(paper, sc)
-        return {"n_highlights": _n_listed(paper)}
+        # Out of search too, straight away: otherwise a deleted highlight keeps
+        # turning up in results until the next Reindex.
+        from ..core.trash import remove_from_index
+
+        index = remove_from_index(proj, paper.paper_id, highlight_id)
+        return {"n_highlights": _n_listed(paper), "index": index}
 
     @app.get("/api/search")
     def search(q: str, mode: str = "semantic", k: int = 8, tier: str | None = None):

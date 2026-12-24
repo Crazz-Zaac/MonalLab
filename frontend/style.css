@@ -1562,3 +1562,10 @@ button.primary:disabled { opacity: .6; }
 /* The highlight count: a number that leads to the paper's highlights. */
 .ptable .num a { color: var(--text); font-weight: 600; text-decoration: none; }
 .ptable .num a:hover { color: var(--sel-text); text-decoration: underline; }
+
+/* Delete on the Highlights page: last, set apart, in the danger colour; armed,
+   it is solid, and it stays visible while armed. */
+.hlc-actions .del { margin-left: 6px; color: var(--danger-text); }
+.hlc-actions .del:hover { background: color-mix(in srgb, var(--danger-text) 12%, transparent); color: var(--danger-text); }
+.hlc-actions .del.confirm { background: var(--danger-solid); border-color: var(--danger-solid); color: var(--on-danger); }
+.hlc:has(.del.confirm) .hlc-actions { opacity: 1; }

@@ -177,8 +177,12 @@ def clear_caches(project: Any, paper_id: str) -> list[str]:
     return removed
 
 
-def remove_from_index(project: Any, paper_id: str) -> dict[str, Any]:
-    """Drop the paper's highlights from the search index (no Ollama needed).
+def remove_from_index(
+    project: Any, paper_id: str, highlight_id: str | None = None
+) -> dict[str, Any]:
+    """Drop the paper's highlights, or just one, from the search index.
+
+    No Ollama needed: rows are deleted, nothing is embedded.
 
     Never raises: a missing index or sqlite-vec is reported, and a Reindex
     later gives the same result.
@@ -193,8 +197,14 @@ def remove_from_index(project: Any, paper_id: str) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         return {"removed": 0, "note": f"index not updated ({e}); Reindex to drop them"}
     try:
-        rowids = [r[0] for r in db.execute(
-            "SELECT rowid FROM highlights WHERE paper_id = ?", (paper_id,))]
+        if highlight_id is None:
+            rows = db.execute("SELECT rowid FROM highlights WHERE paper_id = ?", (paper_id,))
+        else:
+            rows = db.execute(
+                "SELECT rowid FROM highlights WHERE paper_id = ? AND highlight_id = ?",
+                (paper_id, highlight_id),
+            )
+        rowids = [r[0] for r in rows]
         for table in ("vec_highlights", "fts_highlights", "highlights"):
             db.executemany(f"DELETE FROM {table} WHERE rowid = ?", [(r,) for r in rowids])
         db.commit()

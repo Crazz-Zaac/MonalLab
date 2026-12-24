@@ -843,7 +843,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
         loadTagVocab();
       });
     });
-    actions.append(open, copy, cite, note);
+    actions.append(open, copy, cite, note, deleteButton(h));
     meta.append(actions);
     card.append(meta);
   } else {
@@ -854,6 +854,64 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
     card.append(link);
   }
   return card;
+}
+
+// Delete, from the library-wide list. Two steps, as in the reader: the first
+// click arms it ("Delete?", or "Delete with its note?"), the second deletes; it
+// disarms itself after 4 s. Focus moves to the next card, so a keyboard user
+// can go on working down the list.
+function deleteButton(h) {
+  const del = el("button", "del", "Delete");
+  del.type = "button";
+  const idle = () => {
+    del.classList.remove("confirm");
+    del.textContent = "Delete";
+    del.title = "Delete this highlight";
+  };
+  idle();
+  let disarm = null;
+  del.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    if (!del.classList.contains("confirm")) {
+      del.classList.add("confirm");
+      del.textContent = h.note ? "Delete with its note?" : "Delete?";
+      del.title = "Click again to delete this highlight";
+      disarm = setTimeout(idle, 4000);
+      return;
+    }
+    clearTimeout(disarm);
+    del.disabled = true;
+    await deleteListedHighlight(h, del.closest(".hlc"));
+  });
+  return del;
+}
+
+async function deleteListedHighlight(h, card) {
+  const cards = [...document.querySelectorAll("#hls-list .hlc")];
+  const at = cards.indexOf(card);
+  try {
+    await api(`/api/papers/${encodeURIComponent(h.paper_id)}/highlights/${encodeURIComponent(h.id)}`,
+      { method: "DELETE" });
+  } catch (e) {
+    setStatus("could not delete the highlight: " + e.message, "error");
+    const del = card && card.querySelector(".del");
+    if (del) del.disabled = false;
+    return;
+  }
+  const key = hlKey(h);
+  hlsView.selected.delete(key);
+  if (hlsView.results) hlsView.results = hlsView.results.filter((x) => hlKey(x) !== key);
+  // The reader keeps its open paper while you are away: bring it up to date
+  // (it refreshes the library too), or just the library.
+  if (state.paperId === h.paper_id && state.paper) await refreshCurrentPaperMeta();
+  else await refreshLibrary(); // counts, and the list itself (lib.highlights refetched)
+  setStatus("Highlight deleted.");
+  // refreshLibrary starts the re-render without waiting for it; wait for the
+  // new list, or focus would land on a card that is about to be replaced.
+  if (currentView === "highlights") await renderHighlightsView();
+  const next = [...document.querySelectorAll("#hls-list .hlc")][Math.max(0, at)];
+  const focus = next && next.querySelector("a.open");
+  if (focus) focus.focus();
 }
 
 // LaTeX special characters. Mirrors storage/bibtex.py's table — a quote
