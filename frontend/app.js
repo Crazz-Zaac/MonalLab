@@ -2633,6 +2633,10 @@ function onIntersect(entries) {
       if (!p.rendered) renderPage(p);
     } else if (p.rendered) {
       freePage(p);
+    } else if (!p.rendering) {
+      // A re-fit left this page its old picture (keepStale) and it is now far
+      // away: nothing will draw it soon, so let that picture's memory go too.
+      dropStale(p);
     }
   }
   scheduleCurrentPageUpdate();
@@ -2742,7 +2746,10 @@ async function renderPage(p) {
       viewport,
       transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null,
     }).promise;
-    dropStale(p); // the sharp picture is drawn: the stretched one can go
+    // The sharp picture is drawn: the stretched one can go. Unless a newer
+    // re-fit has since put this canvas in its own stale layer: then the page's
+    // stretched picture stays until that re-fit's render is drawn.
+    if (canvas.parentNode === p.div) dropStale(p);
 
     const textContent = await page.getTextContent();
     // Await the text layer: the citation scan reads its spans, so it has to
