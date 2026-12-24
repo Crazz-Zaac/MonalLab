@@ -128,7 +128,7 @@ test("the saved layout is applied before the first paint, by index.html's inline
 test("the first paint of an open paper has the menu as icons, unless expanded there", () => {
   for (const hash of ["#/paper/kipf2017?page=2", "#/reader"]) {
     assert.deepEqual(firstPaint({ "monal-nav": "open" }, hash), { "data-nav": "rail" });
-    assert.deepEqual(firstPaint({ "monal-nav-reader": "open" }, hash), {});
+    assert.deepEqual(firstPaint({ "monal-nav-reader-v2": "open" }, hash), {});
   }
   assert.deepEqual(firstPaint({}, "#/papers"), {});
 });

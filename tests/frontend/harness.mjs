@@ -93,7 +93,14 @@ export function load({ pdf = fakePdf() } = {}) {
   };
 
   const ctx = {
-    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    console, clearTimeout, setInterval, clearInterval,
+    // The app's own timers still fire while a test runs, but don't keep a
+    // finished test file alive (the toast clears itself after seconds).
+    setTimeout: (fn, ms, ...args) => {
+      const t = setTimeout(fn, ms, ...args);
+      if (t && t.unref) t.unref();
+      return t;
+    },
     Promise, JSON, Math, Date, Error, Set, Map, Array, Object, String, Number,
     encodeURIComponent, decodeURIComponent, parseInt, parseFloat, isNaN, URLSearchParams,
     document,

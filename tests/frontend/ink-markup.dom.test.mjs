@@ -286,7 +286,7 @@ test("a colour you pick in the Highlight tool is the highlight's own colour", as
 
   assert.equal(posts(asked)[0].body.color, "#00a3a3", "not the nearest preset");
   const card = h.$(`#highlights .hl.ink[data-hid="${marks(h, 1)[0]}"]`);
-  assert.equal(card.style.borderLeftColor, "#00a3a3");
+  assert.equal(card.style.getPropertyValue("--hl-c"), "#00a3a3");
 });
 
 test("each tool keeps its own colour and last drawing tool; the pill switches between them", async () => {
