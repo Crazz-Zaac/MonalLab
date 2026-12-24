@@ -45,7 +45,23 @@
         <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
         <span>MonalLab</span>
       </a>
-      <div class="navsec" id="navsec-lit">Literature</div>
+      <!-- Two spaces: Literature (reading, highlights, the review) and
+           Experiments (where you work with data: Vision now; an experiment log
+           and datasets later). The switcher shows one space's pages at a time. -->
+      <div class="spaces" role="tablist" aria-label="Space" id="spaces">
+        <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"
+                aria-selected="true" aria-controls="space-literature" title="Literature: papers, highlights, the review">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg>
+          <span>Literature</span>
+        </button>
+        <button type="button" role="tab" class="space-tab" id="space-exp" data-space="experiments"
+                aria-selected="false" aria-controls="space-experiments" tabindex="-1" title="Experiments: Vision (images, compare, videos)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg>
+          <span>Experiments</span>
+        </button>
+      </div>
+      <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
+      <div class="navsec visually-hidden" id="navsec-lit">Literature</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
         <a class="navlink" href="#/home" data-view="home">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -79,8 +95,11 @@
         </a>
       </nav>
 
-      <!-- Vision is its own tool (image/video review), so it gets its own
-           section with its three workspaces rather than one link at the bottom. -->
+      </div>
+
+      <!-- Experiments: Vision is its own tool (image/video review), with its
+           three workspaces. -->
+      <div id="space-experiments" class="space-panel" role="tabpanel" aria-labelledby="space-exp" hidden>
       <div class="navsec" id="navsec-vis">Vision</div>
       <nav class="navlinks" aria-labelledby="navsec-vis">
         <a class="navlink" href="vision/#images" title="Browse, rate, flag and sort images and videos in local folders">
@@ -96,6 +115,8 @@
           <span>Videos</span>
         </a>
       </nav>
+      <p class="space-note muted">An experiment log and datasets will live here too (#158).</p>
+      </div>
 
       <!-- Collapse to an icon rail (#82). The visible text is the accessible
            name; app.js swaps it between "Collapse" and "Expand menu". -->
