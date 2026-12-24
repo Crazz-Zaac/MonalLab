@@ -617,7 +617,24 @@ function parseRoute() {
   return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
 }
 
+// ---- Spaces: Literature | Experiments --------------------------------------------
+// The menu shows one space's pages. Every view of this page is Literature, so
+// opening one shows Literature; Experiments holds Vision (its own page) and,
+// later, the experiment log and datasets.
+const SPACES = [["literature", "#space-lit", "#space-literature"], ["experiments", "#space-exp", "#space-experiments"]];
+
+function setSpace(space) {
+  for (const [name, tab, panel] of SPACES) {
+    const on = name === space;
+    $(tab).setAttribute("aria-selected", String(on));
+    $(tab).tabIndex = on ? 0 : -1;
+    $(panel).hidden = !on;
+  }
+}
+const currentSpace = () => (SPACES.find(([, tab]) => $(tab).getAttribute("aria-selected") === "true") || SPACES[0])[0];
+
 function showView(view) {
+  setSpace("literature");
   if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
   const wasHidden = currentView !== "reader";
   currentView = view;
@@ -7479,6 +7496,18 @@ function cycleTheme() {
 }
 
 // ---- Wire up ---------------------------------------------------------------
+
+$("#spaces").addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-space]");
+  if (b) setSpace(b.dataset.space);
+});
+$("#spaces").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  const next = SPACES[(SPACES.findIndex(([n]) => n === currentSpace()) + 1) % SPACES.length];
+  setSpace(next[0]);
+  $(next[1]).focus();
+});
 
 setTheme(currentTheme()); // sync the button label with the already-applied theme
 $("#theme").addEventListener("click", cycleTheme);
