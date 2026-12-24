@@ -53,6 +53,14 @@ test("labels are in sentence case: no all-caps text", () => {
   assert.deepEqual(caps, []);
 });
 
+test("font sizes come from the type scale", () => {
+  const raw = decls.filter((d) => (d.prop === "font-size" || d.prop === "font") && /\d(px|rem|em)\b/.test(d.value)
+    && !/^var\(--fs-/.test(d.value)).map((d) => `${d.selector} { ${d.prop}: ${d.value} }`);
+  assert.deepEqual(raw, []);
+  const steps = Object.keys(SHARED).filter((k) => k.startsWith("--fs-"));
+  assert.deepEqual(steps, ["--fs-2xs", "--fs-xs", "--fs-s", "--fs-m", "--fs-base", "--fs-read", "--fs-l", "--fs-title", "--fs-xl", "--fs-2xl"]);
+});
+
 test("the old --accent is gone: selection and highlighting have their own tokens", () => {
   assert.equal(/var\(--accent/.test(css), false);
   assert.equal(SHARED["--mark"], "#ffd54a");
@@ -62,7 +70,12 @@ test("every theme defines the same tokens, and every token used is defined", () 
   const names = (t) => Object.keys(t).sort();
   assert.deepEqual(names(THEMES.light), names(THEMES.dark));
   assert.deepEqual(names(THEMES.night), names(THEMES.dark));
-  const defined = new Set([...Object.keys(SHARED), ...Object.keys(THEMES.dark),
+  // The highlight colours are set by app.js from HL_SOLID (--swatch-<name>).
+  const appJs = readFileSync(join(root, "app.js"), "utf8");
+  const solid = appJs.match(/const HL_SOLID = \{([^}]*)\}/)[1];
+  const swatches = [...solid.matchAll(/(\w+):/g)].map((m) => `--swatch-${m[1]}`);
+  assert.deepEqual(swatches, ["--swatch-yellow", "--swatch-green", "--swatch-blue", "--swatch-pink", "--swatch-orange"]);
+  const defined = new Set([...Object.keys(SHARED), ...Object.keys(THEMES.dark), ...swatches,
     ...decls.filter((d) => d.prop.startsWith("--")).map((d) => d.prop)]);
   const missing = [...css.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1]).filter((n) => !defined.has(n));
   assert.deepEqual([...new Set(missing)], []);
