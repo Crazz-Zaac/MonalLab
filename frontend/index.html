@@ -134,7 +134,7 @@
            name; app.js swaps it between "Collapse" and "Expand menu". -->
       <div class="nav-foot">
         <a id="nav-trash-link" class="nav-toggle navlink-trash" href="#/trash" data-view="trash"
-           title="Deleted papers, PDFs and highlights, kept for 30 days"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
+           title="Deleted papers, PDFs and highlights"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
         <!-- Settings: Ollama, the search index (and Reindex), the library on disk,
              theme and shortcuts. Marked (data-degraded) when search is degraded. -->
         <a id="nav-settings-link" class="nav-toggle navlink-trash" href="#/settings" data-view="settings"
@@ -457,6 +457,7 @@
             <dl class="st-keys">
               <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Search or jump to: papers, highlights, actions</dd>
               <dt><kbd>/</kbd></dt><dd>Search your highlights</dd>
+              <dt><kbd>?</kbd></dt><dd>Show these shortcuts</dd>
               <dt><kbd>L</kbd></dt><dd>Collapse or expand the menu</dd>
               <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next page, in the reader (also Page Up and Page Down)</dd>
               <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom in and out</dd>
@@ -642,6 +643,17 @@
 
   <!-- Search or jump to (Ctrl K): papers, highlights and actions in one list.
        A modal dialog; the input is a combobox over the result listbox. -->
+  <!-- "?" anywhere but a text field (#178): the keyboard shortcuts, copied from
+       the list on the Settings page so there is one list to keep up to date. -->
+  <div id="keys" class="cmdk" hidden>
+    <div class="cmdk-box keys-box" role="dialog" aria-modal="true" aria-labelledby="keys-h">
+      <div class="keys-head">
+        <h2 id="keys-h">Keyboard shortcuts</h2>
+        <button type="button" id="keys-close">Close</button>
+      </div>
+      <dl class="st-keys" id="keys-list"></dl>
+    </div>
+  </div>
   <div id="cmdk" class="cmdk" hidden>
     <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Search or jump to">
       <div class="cmdk-head">
