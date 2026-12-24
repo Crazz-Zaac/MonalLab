@@ -106,7 +106,7 @@ test("typing an l or a p in a field toggles nothing", async () => {
 // --- persistence -------------------------------------------------------------
 
 /** Runs index.html's inline script and returns what it set on <html>. */
-function firstPaint(saved, hash = "") {
+function firstPaint(saved, hash = "", width = 1440) {
   const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
   const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const attrs = {};
@@ -114,9 +114,15 @@ function firstPaint(saved, hash = "") {
     localStorage: { getItem: (k) => (k in saved ? saved[k] : null) },
     location: { hash },
     document: { documentElement: { setAttribute: (k, v) => { attrs[k] = v; } } },
+    matchMedia: (q) => ({ matches: width <= Number(q.match(/max-width: (\d+)px/)[1]) }),
   });
   return attrs;
 }
+
+test("on a narrow screen the first paint has the menu as icons, whatever is saved", () => {
+  assert.deepEqual(firstPaint({ "monal-nav": "open" }, "#/home", 390), { "data-nav": "rail" });
+  assert.deepEqual(firstPaint({ "monal-nav": "open" }, "#/home", 1000), {}, "1000 px is not narrow");
+});
 
 test("the saved layout is applied before the first paint, by index.html's inline script", () => {
   assert.deepEqual(firstPaint({ "monal-nav": "rail", "monal-panel": "closed" }),

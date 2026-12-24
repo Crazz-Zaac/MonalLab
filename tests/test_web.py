@@ -122,8 +122,8 @@ def test_vision_page_served(tmp_path):
     for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
                  'href="vision/#images"', 'href="vision/#compare"', 'href="vision/#videos"'):
         assert href in library
-    # …and Vision's switcher links back to the library home.
-    assert 'class="apptabs"' in r.text
+    # …and Vision's space strip (as in the library's menu) links back to it.
+    assert 'class="apptabs spacebar"' in r.text and 'aria-current="page"' in r.text
     assert 'href="../#/home"' in r.text and ">Literature<" in r.text
     # Vision opens the workspace named in its URL (sidebar deep links).
     assert "#compare" in r.text and "hashchange" in r.text

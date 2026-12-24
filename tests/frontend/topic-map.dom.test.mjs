@@ -130,7 +130,7 @@ test("colour schemes: cluster, reading status, year and a highlight tag", async 
     h.run("drawMap()");
   };
   const C = h.lex("CLUSTER_COLORS");
-  const S = h.lex("STATUS_COLORS");
+  const S = Object.fromEntries(["", "read", "to-read"].map((st) => [st, h.run(`mapStatusColor(${JSON.stringify(st)})`)]));
   h.$("#map-canvas").draws.length = 0;
   h.run("drawMap()");
   assert.deepEqual(fillsOf(h), [C[0], C[0], C[1]]);

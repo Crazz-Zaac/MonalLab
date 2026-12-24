@@ -155,9 +155,10 @@ def graph(project: Any, paper_id: str, *, allow_network: bool = True) -> dict[st
             lambda: openalex.citing_works(wid, limit=MAX_CITING),
             allow_network=allow_network)
     except openalex.OpenAlexError as e:
-        # Transient: not cached, so it retries once back online.
+        # Transient: not cached, so it retries once back online. error_kind
+        # lets the page say so plainly and offer Retry; error keeps the detail.
         return {"paper_id": paper_id, "openalex_id": "", "error": str(e),
-                "references": [], "cited_by": []}
+                "error_kind": "offline", "references": [], "cited_by": []}
 
     return {
         "paper_id": paper_id,
