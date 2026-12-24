@@ -110,5 +110,23 @@ test("with the drawing tools open, the message sits above their pill, not over i
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../../frontend/style.css", import.meta.url), "utf8");
   // CSS draws it from the page's own state: the reader shown and #ink-bar open.
-  assert.match(css, /:root:has\(#view-reader:not\(\[hidden\]\) #ink-bar:not\(\[hidden\]\)\) \.toast \{ inset-block-end: 86px; \}/);
+  assert.match(css, /:root:has\(#view-reader:not\(\[hidden\]\) #ink-bar:not\(\[hidden\]\)\) \.toast \{ inset-block-end: var\(--toast-clear, 86px\); \}/);
+});
+
+test("the clearance follows the pill's real height (taller with a sideways scrollbar)", async () => {
+  const h = load();
+  await h.settle(5);
+  const bar = h.$("#ink-bar");
+  const ro = h.calls.resizeObservers.find((o) => o.elements.includes(bar));
+  assert.ok(ro, "the pill is watched");
+  const clear = () => h.document.documentElement.style.getPropertyValue("--toast-clear");
+  bar.offsetHeight = 0; // hidden: nothing to measure, the CSS fallback stands
+  ro.cb([{ target: bar }]);
+  assert.equal(clear(), "");
+  bar.offsetHeight = 54;
+  ro.cb([{ target: bar }]);
+  assert.equal(clear(), "86px", "20 px off the foot, a 12 px gap");
+  bar.offsetHeight = 69; // a narrow page: the pill scrolls sideways
+  ro.cb([{ target: bar }]);
+  assert.equal(clear(), "101px");
 });
