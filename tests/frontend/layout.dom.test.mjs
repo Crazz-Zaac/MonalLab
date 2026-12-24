@@ -270,3 +270,45 @@ test("each toggle is named by its visible text and says what it controls", async
   assert.match(h.$("#panel-hide").textContent, /Hide/);
   assert.equal(h.$("#panel-rail").querySelector("span").textContent, "Paper panel");
 });
+
+test("a re-fit keeps each drawn page's picture, stretched, until the sharp one is drawn (no flash)", async () => {
+  const h = await reader(600);
+  const state = h.lex("state");
+  const p1 = state.pages[0];
+  // A page as renderPage leaves it: its canvas and highlight layer.
+  const old = h.document.createElement("canvas");
+  const hl = h.document.createElement("div");
+  hl.className = "hl-layer";
+  p1.div.append(old, hl);
+  p1.div.style.width = "600px";
+  p1.div.style.height = "776px";
+  p1.rendered = true;
+  // Hold the next render until the test lets it finish.
+  let finish;
+  const gate = new Promise((r) => { finish = r; });
+  const getPage = h.pdf.getPage;
+  h.pdf.getPage = (n) => getPage(n).then((pg) => ({ ...pg, render: (a) => { pg.render(a); return { promise: gate }; } }));
+
+  const from = state.scale;
+  h.lex("applyScale")(from * 1.5, true);
+  await h.settle(5);
+  const stale = p1.div.querySelector(".page-stale");
+  assert.equal(!!stale, true, "the old picture stays on the page");
+  assert.equal([...stale.querySelectorAll("canvas")].includes(old), true);
+  assert.equal([...stale.querySelectorAll(".hl-layer")].includes(hl), true);
+  assert.equal(p1.div.querySelectorAll("canvas").length - stale.querySelectorAll("canvas").length, 1,
+    "beside it, only the new canvas being drawn");
+  assert.equal(stale.style.transform, "scale(1.5)");
+  assert.equal(stale.style.width, "600px");
+
+  // Rescaled again before the render ends: one stale layer, scaled from the
+  // zoom it was drawn at.
+  h.lex("applyScale")(from * 2, true);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 1);
+  assert.equal(p1.div.querySelector(".page-stale").style.transform, "scale(2)");
+
+  finish();
+  await h.settle(20);
+  assert.equal(p1.div.querySelectorAll(".page-stale").length, 0, "gone once the sharp picture is drawn");
+  assert.equal(old.width, 0, "and its memory released");
+});
