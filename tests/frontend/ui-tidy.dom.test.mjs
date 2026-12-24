@@ -206,7 +206,7 @@ test("deleting a highlight takes two clicks", async () => {
   state.paperId = "dwivedi2020";
   state.paper = { ...PAPERS[0], highlights: HLS.map((x) => ({ ...x })) };
   h.lex("renderHighlights")();
-  const del = h.$("#highlights .hl .del");
+  const del = h.$('#highlights .hl[data-hid="h_0001"] .del');
   del.click();
   assert.equal(del.textContent, "Delete?");
   assert.equal(h.calls.fetches.length, 0, "the first click only arms it");

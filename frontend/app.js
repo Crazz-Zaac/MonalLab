@@ -779,7 +779,7 @@ function paperHref(h) {
   return `#/paper/${encodeURIComponent(h.paper_id)}${q ? "?" + q : ""}`;
 }
 
-function highlightCard(h, { showPaper = true, compact = false, score = null, selectable = false } = {}) {
+function highlightCard(h, { showPaper = true, compact = false, match = null, selectable = false } = {}) {
   // A margin note, like the reader's: the page leads, a rule in the highlight's
   // colour (--hl-c), the paper's words in the paper serif. Its buttons show on
   // hover and on keyboard focus, so 30 cards don't repeat 120 buttons.
@@ -831,7 +831,12 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
     });
     meta.append(chip);
   }
-  if (score != null) meta.append(el("span", "score", score.toFixed(2)));
+  if (match) {
+    const m = el("span", "score", match.label);
+    m.dataset.strength = match.strength;
+    m.setAttribute("title", match.tip);
+    meta.append(m);
+  }
   if (!compact) {
     const actions = el("span", "hlc-actions");
     const copy = el("button", null, "Copy as quote");
@@ -1808,8 +1813,10 @@ async function runHighlightSearch() {
       const k = hlKey(item);
       if (seen.has(k)) continue;
       seen.add(k);
+      item.rank = hlsView.results.length;
       hlsView.results.push(item);
     }
+    labelMatches(hlsView.results, out.mode);
     hlsView.error = "";
   } catch (e) {
     hlsView.results = [];
@@ -1817,6 +1824,28 @@ async function runHighlightSearch() {
     hlsView.error = "Search failed: " + e.message;
   }
   hlsView.resultsKey = key;
+}
+
+// How good each search hit is, in words (#174). The server sends results best
+// first, with a score where lower is better in both modes (a distance for search
+// by meaning, a negative bm25 for keywords), and the raw numbers mean little
+// to a reader. So: where each hit falls between the best and the worst score of
+// this search, as Strong, Good or Weak, with the number in the tooltip.
+function labelMatches(items, mode) {
+  const scores = items.map((x) => x.score).filter((s) => typeof s === "number" && isFinite(s));
+  if (!scores.length) return;
+  const best = Math.min(...scores), worst = Math.max(...scores), span = worst - best;
+  const what = mode === "keyword" ? "keyword score" : "distance";
+  for (const x of items) {
+    if (typeof x.score !== "number" || !isFinite(x.score)) continue;
+    const f = span > 1e-9 ? (x.score - best) / span : 0;
+    const strength = f <= 1 / 3 ? "strong" : f <= 2 / 3 ? "good" : "weak";
+    x.match = {
+      strength,
+      label: { strong: "Strong match", good: "Good match", weak: "Weak match" }[strength],
+      tip: `Compared with the other results of this search. The ${what} is ${x.score.toFixed(2)} (lower is better).`,
+    };
+  }
 }
 
 // Selection bar for "copy as cited quotes". Counts only what is currently
@@ -1945,11 +1974,13 @@ async function renderHighlightsView() {
       if (!groups.has(h.paper_id)) groups.set(h.paper_id, []);
       groups.get(h.paper_id).push(h);
     }
-    // Best-scoring paper first when searching (a group is only as relevant as
-    // its strongest hit); otherwise keep the incoming newest-first order.
+    // Best paper first when searching: a group is as relevant as its best hit,
+    // and results arrive best first, so the group whose best hit came earliest
+    // leads (#174; scores are lower-is-better, so never sort by the largest).
+    // Otherwise keep the incoming newest-first order.
+    const firstRank = (hs) => Math.min(...hs.map((h) => (h.rank == null ? Infinity : h.rank)));
     const ordered = searching
-      ? [...groups].sort((a, b) =>
-          Math.max(...b[1].map((h) => h.score || 0)) - Math.max(...a[1].map((h) => h.score || 0)))
+      ? [...groups].sort((a, b) => firstRank(a[1]) - firstRank(b[1]))
       : [...groups];
     for (const [pid, items] of ordered) {
       const sec = el("section", "hl-group");
@@ -1963,11 +1994,11 @@ async function renderHighlightsView() {
       head.append(el("span", "muted", `${items.length} highlight${items.length === 1 ? "" : "s"}`));
       sec.append(head);
       if (!searching) items.sort((x, y) => (x.page || 0) - (y.page || 0));
-      for (const h of items) { const c = highlightCard(h, { showPaper: false, score: searching ? h.score : null, selectable: true }); sec.append(c); cards.push(c); }
+      for (const h of items) { const c = highlightCard(h, { showPaper: false, match: searching ? h.match : null, selectable: true }); sec.append(c); cards.push(c); }
       list.append(sec);
     }
   } else {
-    for (const h of shown) { const c = highlightCard(h, { score: searching ? h.score : null, selectable: true }); list.append(c); cards.push(c); }
+    for (const h of shown) { const c = highlightCard(h, { match: searching ? h.match : null, selectable: true }); list.append(c); cards.push(c); }
   }
   for (const c of cards) addMoreToggle(c, c.querySelector(".hlc-text"), ".hlc-meta");
 
@@ -2099,7 +2130,11 @@ function renderPaperInfo() {
     row("Claims", box);
   }
   const c = state.cites;
-  row("References", c && c.byKey.size ? `${c.byKey.size} parsed (${c.style === "numeric" ? "numbered" : "author–year"})` : "None parsed");
+  // Two sources count references (#176): this one is the PDF's own list; the
+  // Cites tab shows what OpenAlex knows. Say which is which.
+  row("References", c && c.byKey.size
+    ? `${c.byKey.size} in the PDF's reference list (${c.style === "numeric" ? "numbered" : "author–year"})`
+    : "None found in the PDF");
   row("Paper ID", p.paper_id);
   row("Remove", removeButtons(p));
 }
@@ -5072,7 +5107,24 @@ function renderCitegraph() {
     box.append(list);
   };
   section("References", refs);
+  if (refs.length) box.querySelector(".nbr-h").after
+    ? box.querySelector(".nbr-h").after(refsSourceNote(refs.length))
+    : box.insertBefore(refsSourceNote(refs.length), box.querySelector(".nbr-list"));
   section("Cited by", cites);
+}
+
+// The Cites list comes from OpenAlex, and its count often differs from the
+// PDF's reference list (#176): OpenAlex misses references it can't match to a
+// work (books, reports, web pages) and orders by citations, not by [n].
+function refsSourceNote(n) {
+  const parsed = state.cites && state.cites.byKey ? state.cites.byKey.size : 0;
+  let say = `${plural(n, "reference")} found in OpenAlex, most cited in your library first.`;
+  if (parsed && parsed !== n) {
+    say += ` The PDF's own list has ${parsed}. They are counted differently: OpenAlex leaves out`
+      + " references it can't match to a known work, such as books, reports and web pages, and"
+      + " reading the PDF can miss or split one.";
+  }
+  return el("p", "muted nbr-note", say);
 }
 
 // A deliberately deterministic radial layout, not a force simulation: this
@@ -7443,7 +7495,13 @@ function renderHighlights() {
   const box = $("#highlights");
   box.innerHTML = "";
   const all = (state.paper && state.paper.highlights) || [];
-  const hls = all.filter(hlListed);
+  // In page order (#177), top to bottom on a page, as you read the paper: not
+  // in the order they were made.
+  // A highlight with no page (an older or imported one) goes last.
+  const at = (h) => (h.rects && h.rects[0]) || { y: 0, x: 0 };
+  const pg = (h) => (h.page > 0 ? h.page : Infinity);
+  const hls = all.filter(hlListed).sort((a, b) =>
+    (pg(a) - pg(b)) || at(a).y - at(b).y || at(a).x - at(b).x);
   $("#hl-count").textContent = hls.length ? String(hls.length) : "";
   // Ink marks kept on the page only: say they are there, and how to add one.
   const pageOnly = all.length - hls.length;
@@ -7645,6 +7703,7 @@ async function renderSettingsView() {
     setChildren(libBox);
     return;
   }
+  if (typeof st.trash_days === "number") syncTrashTip(st.trash_days);
   const o = st.ollama;
   const [say, fix] = (OLLAMA_SAY[o.state] || OLLAMA_SAY.off)(o);
   const ollama = [el("span", "st-state", say)];
@@ -7697,12 +7756,21 @@ function indexBehind(ix) {
 // Search is limited: Ollama not ready, or the index behind.
 const searchLimited = (st) => st.ollama.state !== "running" || indexBehind(st.index);
 
+// The Trash link's tooltip says the retention that is set (#175), not a
+// fixed 30 days. Called with each /api/status answer (start-up, Settings).
+function syncTrashTip(days) {
+  $("#nav-trash-link").setAttribute("title", days > 0
+    ? `Deleted papers, PDFs and highlights, kept for ${plural(days, "day")}`
+    : "Deleted papers, PDFs and highlights, kept until you empty the trash");
+}
+
 // Once at start-up, so the Settings link carries its dot before anyone opens
 // Settings or searches. Quiet: a failure here leaves the link unmarked.
 async function checkServices() {
   try {
     const st = await api("/api/status");
     if (st && st.ollama && st.index) markDegraded(searchLimited(st));
+    if (st && typeof st.trash_days === "number") syncTrashTip(st.trash_days);
   } catch (e) { /* the Settings page says what's wrong when opened */ }
 }
 
@@ -7839,6 +7907,33 @@ function syncThemePicker() {
 const cmdk = { open: false, q: "", scope: "all", items: [], active: 0, back: null, hls: null };
 const CMDK_SCOPES = [["all", "All"], ["papers", "Papers"], ["hls", "Highlights"], ["actions", "Actions"]];
 
+// ---- Keyboard shortcuts (#178) ----------------------------------------------------
+let keysReturnFocus = null;
+let keysOpen = false;
+function openKeys() {
+  keysOpen = true;
+  keysReturnFocus = document.activeElement;
+  setChildren($("#keys-list"), ...[...document.querySelector("#view-settings .st-keys").childNodes].map(copyNode));
+  $("#keys").removeAttribute("hidden");
+  $("#keys-close").focus();
+}
+// A copy of a node with its text and elements (no listeners or ids to copy).
+function copyNode(n) {
+  if (n.nodeType !== 1) return document.createTextNode(n.textContent);
+  const c = document.createElement(n.tagName.toLowerCase());
+  for (const k of n.childNodes) c.append(copyNode(k));
+  return c;
+}
+function closeKeys() {
+  keysOpen = false;
+  $("#keys").setAttribute("hidden", "");
+  if (keysReturnFocus && keysReturnFocus.isConnected && keysReturnFocus.focus) keysReturnFocus.focus();
+  keysReturnFocus = null;
+}
+$("#keys-close").addEventListener("click", closeKeys);
+// A click on the dimmed page around the box closes it too.
+$("#keys").addEventListener("click", (e) => { if (e.target === $("#keys")) closeKeys(); });
+
 function cmdkActions(q, actionsOnly) {
   const go = (hash) => () => { location.hash = hash; };
   const acts = [];
@@ -7865,6 +7960,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Rebuild the search index", hint: "Reindex", run: reindex },
     { label: "Switch theme (light, dark, night)", hint: THEME_LABEL[currentTheme()], run: cycleTheme },
     { label: "Collapse or expand the menu", hint: "L", run: toggleNav },
+    { label: "Show keyboard shortcuts", hint: "?", run: () => setTimeout(openKeys, 0) },
   );
   return acts;
 }
@@ -8896,6 +8992,12 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (cmdk.open) return; // the palette handles its own keys
+  if (keysOpen) {
+    // The shortcuts dialog: Esc closes it; Tab stays on its one button.
+    if (e.key === "Escape") { closeKeys(); e.preventDefault(); }
+    else if (e.key === "Tab") { $("#keys-close").focus(); e.preventDefault(); }
+    return;
+  }
   // Escape folds the menu laid over a narrow page, back to its toggle.
   if (e.key === "Escape" && narrowState.navOpen) { foldNarrowNav(); $("#nav-toggle").focus(); return; }
   // Markup (#121): Esc closes its menu, then goes back to text selection.
@@ -8913,6 +9015,7 @@ document.addEventListener("keydown", (e) => {
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
   // "/" jumps to search from anywhere, like most research tools.
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) { openHighlightSearch(); e.preventDefault(); return; }
+  if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) { openKeys(); e.preventDefault(); return; }
   if (currentView === "reader" && state.pdfDoc) {
     // Ctrl+Z undoes the last mark made in this session.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "z" || e.key === "Z")) {
