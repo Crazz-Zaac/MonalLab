@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import time
 from typing import Any
 
 from ..core.text import dehyphenate
@@ -98,20 +99,47 @@ def normalize(data: Any) -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "question": question, "claims": claims}
 
 
-def load(project: Any) -> dict[str, Any]:
+def _read(project: Any) -> tuple[dict[str, Any], str]:
+    """The document on disk, and why it couldn't be read ("" when it could)."""
     try:
-        return normalize(json.loads(path(project).read_text(encoding="utf-8")))
+        return normalize(json.loads(path(project).read_text(encoding="utf-8"))), ""
     except FileNotFoundError:
-        return empty()
-    except (OSError, ValueError):
-        return empty()  # a corrupt file must not take the view down
+        return empty(), ""
+    except (OSError, ValueError) as e:
+        # A corrupt file (a slip while editing it by hand) must not take the
+        # view down; the view says so, and saving keeps the file (see save).
+        return empty(), f"{CLAIMS_FILE} could not be read ({e})"
+
+
+def load(project: Any) -> dict[str, Any]:
+    return _read(project)[0]
 
 
 def save(project: Any, data: Any) -> dict[str, Any]:
+    """Write the document; returns it, with ``kept`` naming a file set aside.
+
+    The view shows an empty document when the file can't be read, so the next
+    save would replace claims you can't see. An unreadable file is therefore
+    moved aside first (``claims.json.unreadable-<time>``), never overwritten,
+    and the write goes through a temporary file, so a crash can't leave half
+    a document behind.
+    """
     clean = normalize(data)
-    text = json.dumps(clean, indent=2, ensure_ascii=False) + "\n"
-    path(project).write_text(text, encoding="utf-8")
-    return clean
+    target = path(project)
+    kept = ""
+    if target.exists() and _read(project)[1]:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        aside = target.with_name(f"{CLAIMS_FILE}.unreadable-{stamp}")
+        n = 1
+        while aside.exists():
+            n += 1
+            aside = target.with_name(f"{CLAIMS_FILE}.unreadable-{stamp}-{n}")
+        target.replace(aside)
+        kept = aside.name
+    tmp = target.with_name(f".{CLAIMS_FILE}.tmp")
+    tmp.write_text(json.dumps(clean, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(target)
+    return {**clean, "kept": kept} if kept else clean
 
 
 def _library(project: Any) -> dict[str, Any]:
@@ -139,7 +167,9 @@ def _cite(paper: Any) -> str:
 def build(project: Any) -> dict[str, Any]:
     """The claims with their evidence resolved against the library, plus the
     highlights tagged ``claim`` that aren't a claim yet (to promote)."""
-    data = load(project)
+    data, problem = _read(project)
+    if problem:
+        data["problem"] = problem
     lib = _library(project)
     promoted = {(c["from"]["paper_id"], c["from"]["highlight_id"])
                 for c in data["claims"] if c["from"]}

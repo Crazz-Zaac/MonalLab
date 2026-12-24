@@ -152,3 +152,35 @@ def test_the_endpoints_round_trip_and_export(proj):
     assert md.status_code == 200 and "outline.md" in md.headers["content-disposition"]
     assert "[@kipf2017semi]" in md.text
     assert c.get("/api/claims/export", params={"format": "docx"}).status_code == 400
+
+
+def test_an_unreadable_file_is_kept_aside_not_overwritten(proj):
+    # A slip while editing claims.json by hand: the view is empty and says why;
+    # the next save sets the file aside instead of replacing the claims in it.
+    broken = '{"claims": [{"id": "c-1", "text": "my claim",}]}'
+    claims.path(proj).write_text(broken, encoding="utf-8")
+    built = claims.build(proj)
+    assert built["claims"] == [] and "claims.json could not be read" in built["problem"]
+
+    saved = claims.save(proj, {"claims": [{"text": "a new one"}]})
+
+    aside = proj.root / saved["kept"]
+    assert saved["kept"].startswith("claims.json.unreadable-")
+    assert aside.read_text(encoding="utf-8") == broken, "kept byte for byte"
+    on_disk = json.loads(claims.path(proj).read_text(encoding="utf-8"))
+    assert [c["text"] for c in on_disk["claims"]] == ["a new one"]
+    assert "problem" not in claims.build(proj)
+    assert "kept" not in claims.save(proj, DOC), "a readable file is just replaced"
+    assert not list(proj.root.glob(".claims.json.tmp")), "no temporary file left"
+
+
+def test_the_put_endpoint_says_where_an_unreadable_file_went(proj):
+    claims.path(proj).write_text("{not json", encoding="utf-8")
+    client = _client(proj)
+    assert "problem" in client.get("/api/claims").json()
+
+    out = client.put("/api/claims", json={"claims": [{"text": "x"}]}).json()
+
+    assert out["kept"].startswith("claims.json.unreadable-")
+    assert (proj.root / out["kept"]).read_text(encoding="utf-8") == "{not json"
+    assert "problem" not in out

@@ -507,8 +507,11 @@ def create_app(project: Project | None = None) -> FastAPI:
         return it resolved. The client keeps the whole document; one user."""
         from ..storage import claims
 
-        claims.save(proj, body)
-        return claims.build(proj)
+        saved = claims.save(proj, body)
+        out = claims.build(proj)
+        if saved.get("kept"):
+            out["kept"] = saved["kept"]  # an unreadable claims.json, set aside
+        return out
 
     @app.get("/api/claims/export")
     def export_claims(format: str = "md") -> Response:

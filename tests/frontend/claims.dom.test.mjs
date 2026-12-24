@@ -219,3 +219,25 @@ test("the Matrix shows each paper's year once", async () => {
   assert.ok(text.includes("Kipf et al. · 2017"), text.slice(0, 200));
   assert.equal(text.includes("2017, 2017"), false);
 });
+
+test("an unreadable claims.json says so instead of looking empty; saving says where it was kept", async () => {
+  const broken = { schema_version: 1, question: "", claims: [], candidates: [],
+    problem: "claims.json could not be read (Expecting property name: line 1 column 40)" };
+  const { h } = await app("#/claims", { claims: broken });
+
+  const notice = h.$("#cl-list .notice");
+  assert.ok(notice, "a notice above the (empty) list");
+  assert.match(notice.textContent, /claims\.json could not be read .*Your claims there aren't shown/);
+  assert.match(notice.textContent, /saving keeps it as claims\.json\.unreadable-/);
+
+  // The fake server answers the save as the real one does when it set the file aside.
+  h.ctx.fetch = (url, opts = {}) => Promise.resolve({ ok: true, status: 200, statusText: "OK",
+    json: () => Promise.resolve(opts.method === "PUT"
+      ? { schema_version: 1, question: "", claims: [], candidates: [], kept: "claims.json.unreadable-20261224-101500" }
+      : []) });
+  await h.run("saveClaims()");
+  await h.settle(5);
+
+  assert.match(h.$("#status").textContent, /kept as claims\.json\.unreadable-20261224-101500/);
+  assert.equal(h.$$("#cl-list .notice").length, 0, "the file is readable again");
+});

@@ -169,11 +169,12 @@ async function saveClaims({ rerender = true } = {}) {
     // after a structural change, take the server's resolved one.
     if (rerender) clView.data = out;
     else clView.data.candidates = out.candidates;
+    if (out.kept) delete clView.data.problem; // the file is readable again
     syncClaimsCount();
     if (rerender && currentView === "claims") renderClaimsView();
     if (currentView === "reader") renderHighlights();
     if (state.paperId) refreshCurrentPaperMeta().catch(() => {});
-    setStatus("claims saved");
+    setStatus(out.kept ? `claims saved; the unreadable file was kept as ${out.kept}` : "claims saved");
   } catch (e) {
     setStatus("could not save claims: " + e.message, "error");
   }
@@ -205,6 +206,12 @@ async function renderClaimsView() {
   $("#cl-count").textContent = d.claims.length ? plural(d.claims.length, "claim") : "";
   renderClaimCandidates();
   list.innerHTML = "";
+  // claims.json couldn't be read (a slip editing it by hand?): nothing is lost,
+  // the next save keeps the file aside, but the page shouldn't look empty silently.
+  if (d.problem) {
+    list.append(el("p", "notice", `${d.problem}. Your claims there aren't shown. `
+      + "Fix the file and reload, or carry on: saving keeps it as claims.json.unreadable-… beside it."));
+  }
   if (!d.claims.length) {
     list.append(el("p", "muted cl-empty",
       "No claims yet. Add one above, or tag a highlight “claim” while reading and make it a claim here."));
