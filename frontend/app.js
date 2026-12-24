@@ -5132,7 +5132,7 @@ function drawMap() {
   }
   ctx.globalAlpha = 1;
 
-  ctx.font = "600 12px Inter, system-ui, sans-serif";
+  ctx.font = "600 12px \"Instrument Sans\", system-ui, sans-serif";
   ctx.textBaseline = "middle";
   if (byCluster) {
     ctx.textAlign = "center";
@@ -5142,7 +5142,7 @@ function drawMap() {
     }
   }
   // Paper names, in the text colour, muted.
-  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.font = "12px \"Instrument Sans\", system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.fillStyle = theme.muted;
   for (const lab of mapPaperLabels(ctx, scene)) ctx.fillText(lab.text, lab.x, lab.y);

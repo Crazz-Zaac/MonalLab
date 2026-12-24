@@ -15,21 +15,21 @@
       "data-theme", (t === "light" || t === "night" || t === "dark") ? t : "dark");
   } catch (e) { document.documentElement.setAttribute("data-theme", "dark"); }
 </script>
-<link rel="stylesheet" href="../vendor/inter/inter.css">
+<link rel="stylesheet" href="../vendor/instrument-sans/instrument-sans.css">
 <style>
 /* Themes. The neutral tokens (bg/panel/panel2/bd/tx/mut) mirror the reader's
    ../style.css values exactly, so a theme looks the same in both tools; the
    theme choice itself is shared through the "monal-theme" localStorage key.
-   --acc stays Vision's own (it is used as a background behind white text,
-   which the reader's yellow accent cannot do). */
-:root{--bg:#f4f5f7;--panel:#fff;--panel2:#eceef2;--bd:#d6dae1;--tx:#1b2230;--mut:#5f6676;--acc:#2563eb;--accs:#e3ecff;--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
-:root[data-theme=dark]{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--bd:#2a2f3a;--tx:#e6e8ec;--mut:#9aa3b2;--acc:#6aa5ff;--accs:#1e2f4d;--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
+   --acc is the crest green of the reader's selection, darkened enough to
+   carry white text (it is used as a background behind white text). */
+:root{--bg:#f4f5f9;--panel:#fff;--panel2:#eceef5;--bd:#d4d7e3;--tx:#191c2b;--mut:#565b72;--acc:#16805f;--accs:#d6f0e7;--warn:#e11d48;--vp:#e4e6ea;color-scheme:light}
+:root[data-theme=dark]{--bg:#12141e;--panel:#191c29;--panel2:#212536;--bd:#2d3246;--tx:#e9eaf2;--mut:#9ea3bb;--acc:#187a5e;--accs:#17352d;--warn:#fb7185;--vp:#0b0c0f;color-scheme:dark}
 /* Night: warm, low-blue dark for reviewing in the dark. */
-:root[data-theme=night]{--bg:#100b06;--panel:#1a130c;--panel2:#241a10;--bd:#342714;--tx:#ece0c8;--mut:#b09a78;--acc:#e8b23a;--accs:#3a2c12;--warn:#fb7185;--vp:#0b0805;color-scheme:dark}
+:root[data-theme=night]{--bg:#100b06;--panel:#1a130c;--panel2:#241a10;--bd:#342714;--tx:#ece0c8;--mut:#b09a78;--acc:#9c6a2e;--accs:#3a2c12;--warn:#fb7185;--vp:#0b0805;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--tx);font:13px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font:13px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
 button,select,input[type=text],input[type=number],input[type=search]{font:inherit;color:var(--tx);background:var(--panel);border:1px solid var(--bd);border-radius:6px;padding:4px 9px;height:32px}
 button{cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--acc)}
