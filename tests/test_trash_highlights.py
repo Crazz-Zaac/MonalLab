@@ -52,9 +52,10 @@ def test_a_restored_highlight_is_searchable_again(tmp_path, monkeypatch):
     _index_with(proj, [("kipf2017", "h_0001", "graph convolution"),
                        ("kipf2017", "h_0002", "renormalisation trick")]).close()
     entry = trash.delete_highlight(proj, "kipf2017", "h_0002")["entry"]
-    monkeypatch.setattr(index_mod, "embed", lambda texts: [[0.2] * config.EMBED_DIM for _ in texts])
+    monkeypatch.setattr(index_mod, "embed",
+                        lambda texts, **kw: [[0.2] * config.EMBED_DIM for _ in texts])
     out = trash.restore(proj, entry)
-    assert out["index"] == {"added": 1, "note": ""}
+    assert out["index"] == {"added": 1, "vector": True, "note": ""}
     db = connect(proj.index_db)
     try:
         assert [r[-1] for r in search_keyword(db, "renormalisation")] == ["h_0002"]
@@ -72,13 +73,16 @@ def test_without_ollama_it_comes_back_and_says_reindex(tmp_path, monkeypatch):
     _index_with(proj, [("kipf2017", "h_0001", "graph convolution")]).close()
     entry = trash.delete_highlight(proj, "kipf2017", "h_0001")["entry"]
 
-    def down(_texts):
-        raise ConnectionError("Ollama is not running")
+    from monallab.llm.embeddings import EmbeddingError
+
+    def down(_texts, **kw):
+        raise EmbeddingError("Could not reach Ollama")
 
     monkeypatch.setattr(index_mod, "embed", down)
     out = trash.restore(proj, entry)
     assert "h_0001" in _ids(proj)
-    assert out["index"]["added"] == 0
+    # Searchable by keyword straight away; by meaning after a Reindex.
+    assert out["index"]["added"] == 1 and out["index"]["vector"] is False
     assert "Reindex" in out["index"]["note"]
 
 

@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -322,11 +322,33 @@ def _purge_trash(proj: Project) -> None:
         pass
 
 
+def _sync_index_for(proj: Project, paper: Any, h: Any) -> None:
+    """Keep search current with a saved highlight, after the response: keyword
+    search always, by meaning if Ollama answers within a few seconds. A Reindex
+    fills in what this couldn't. Never raises (a save must not fail on search).
+    """
+    try:
+        from ..storage.index import connect, index_one
+
+        db = connect(proj.index_db)
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        index_one(db, paper, h, timeout=4)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        db.close()
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
     app = FastAPI(title="MonalLab", version=__version__)
     _purge_trash(proj)
+
+    def _sync_index(paper: Any, h: Any) -> None:
+        _sync_index_for(proj, paper, h)
 
     # Compress text responses (the 1.1 MB PDF.js worker and 320 KB main build
     # shrink several-fold); already-compressed PDFs/images gain little but stay
@@ -964,7 +986,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         return {"paper_id": pid, "title": title, "tier": body.tier}
 
     @app.post("/api/papers/{paper_id}/highlights")
-    def add_highlight(paper_id: str, body: HighlightIn) -> dict[str, Any]:
+    def add_highlight(
+        paper_id: str, body: HighlightIn, background: BackgroundTasks
+    ) -> dict[str, Any]:
         sc, _tier, paper = _resolve(proj, paper_id)
         if body.kind not in HIGHLIGHT_KINDS:
             raise HTTPException(status_code=400, detail="kind must be \"text\" or \"ink\"")
@@ -990,6 +1014,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             )
             paper.highlights.append(h)
             save_sidecar(paper, sc)
+            background.add_task(_sync_index, paper, h)
             return {"id": h.id, "n_highlights": _n_listed(paper),
                     "rects": h.rects, "strokes": h.strokes, "listed": h.listed}
         if body.strokes:
@@ -1017,11 +1042,12 @@ def create_app(project: Project | None = None) -> FastAPI:
         )
         paper.highlights.append(h)
         save_sidecar(paper, sc)
+        background.add_task(_sync_index, paper, h)
         return {"id": h.id, "n_highlights": _n_listed(paper)}
 
     @app.patch("/api/papers/{paper_id}/highlights/{highlight_id}")
     def update_highlight(
-        paper_id: str, highlight_id: str, body: HighlightPatch
+        paper_id: str, highlight_id: str, body: HighlightPatch, background: BackgroundTasks
     ) -> dict[str, Any]:
         """Edit a highlight's note and/or tags.
 
@@ -1061,6 +1087,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         if not h.latex:
             h.latex_source = ""
         save_sidecar(paper, sc)
+        background.add_task(_sync_index, paper, h)
         out = {"id": h.id, "note": h.note, "tags": h.tags, "latex": h.latex,
                "latex_source": h.latex_source}
         if h.kind == "ink":
@@ -1214,42 +1241,94 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.get("/api/search")
     def search(q: str, mode: str = "semantic", k: int = 8, tier: str | None = None):
+        """Search highlights. Search by meaning falls back to keyword search,
+        and says why, when it can't run: Ollama off ("ollama") or nothing
+        indexed by meaning yet ("no-vectors").
+
+        ``{"results": [...], "mode": "semantic"|"keyword", "fallback": null|str,
+        "note": str, "indexed": n}``; ``indexed`` 0 means a Reindex is due.
+        """
         from ..llm.embeddings import EmbeddingError
         from ..storage.index import connect, search_keyword, search_semantic
 
-        if not q.strip():
-            return []
         db = connect(proj.index_db)
         try:
-            if mode == "keyword":
-                rows = search_keyword(db, q, k=k, tier=tier)
-            else:
-                rows = search_semantic(db, q, k=k, tier=tier)
-        except EmbeddingError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
+            indexed = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
+            vectors = db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0]
+            used, fallback, note, rows = mode, None, "", []
+            if q.strip():
+                if mode != "keyword" and indexed and not vectors:
+                    used, fallback = "keyword", "no-vectors"
+                elif mode != "keyword":
+                    try:
+                        rows = search_semantic(db, q, k=k, tier=tier)
+                    except EmbeddingError as e:
+                        used, fallback, note = "keyword", "ollama", str(e)
+                if used == "keyword":
+                    rows = search_keyword(db, q, k=k, tier=tier)
         finally:
             db.close()
-        return [
+        results = [
             {
                 "paper_id": r[0], "title": r[1], "text": r[2], "note": r[3],
                 "page": r[4], "tags": r[5], "tier": r[6], "score": r[7], "id": r[8],
             }
             for r in rows
         ]
+        return {"results": results, "mode": "keyword" if used == "keyword" else "semantic",
+                "fallback": fallback, "note": note, "indexed": indexed}
 
     @app.post("/api/reindex")
     def reindex() -> dict[str, Any]:
-        from ..llm.embeddings import EmbeddingError
-        from ..storage.index import connect, rebuild
+        """Rebuild the index. Keyword search is built even when Ollama is off;
+        then ``vectors`` is 0 and ``note`` says why."""
+        from ..storage.index import connect, rebuild_index
 
         db = connect(proj.index_db)
         try:
-            n = rebuild(db, proj)
-        except EmbeddingError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
+            return rebuild_index(db, proj)
         finally:
             db.close()
-        return {"indexed": n}
+
+    @app.get("/api/status")
+    def service_status() -> dict[str, Any]:
+        """What the app depends on, in one place: Ollama, the search index, the
+        library on disk. Read-only and quick (Ollama is asked with a short
+        timeout)."""
+        from ..core import trash as trash_mod
+        from ..llm import embeddings
+        from ..storage.index import embed_payload
+
+        listed = 0
+        papers = 0
+        for sidecar, _tier in proj.iter_sidecars():
+            papers += 1
+            try:
+                listed += sum(1 for h in load_sidecar(sidecar).highlights
+                              if h.in_lists and embed_payload(h))
+            except (OSError, ValueError):
+                continue
+        index = {"highlights": listed, "keyword": 0, "vectors": 0, "error": ""}
+        try:
+            from ..storage.index import connect
+
+            db = connect(proj.index_db)
+            try:
+                index["keyword"] = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
+                index["vectors"] = db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0]
+            finally:
+                db.close()
+        except Exception as e:  # noqa: BLE001  (sqlite-vec missing, unreadable file)
+            index["error"] = str(e)
+        return {
+            "version": __version__,
+            "ollama": embeddings.status(),
+            "index": index,
+            "library": {"root": str(proj.root), "literature": str(proj.literature),
+                        "papers": papers, "index_file": str(proj.index_db)},
+            "trash_days": config.TRASH_DAYS,
+            "trash_items": len(trash_mod.list_trash(proj)),
+        }
 
     # Static frontend (mounted last so it doesn't shadow /api routes).
     if STATIC_DIR.exists():

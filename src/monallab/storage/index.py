@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 
 from .. import config
-from ..llm.embeddings import embed, embed_one
+from ..llm.embeddings import EmbeddingError, embed, embed_one
 from ..schemas import load_sidecar
 
 
@@ -55,10 +55,39 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
         f"CREATE VIRTUAL TABLE IF NOT EXISTS vec_highlights "
         f"USING vec0(embedding float[{config.EMBED_DIM}])"
     )
-    db.execute(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS fts_highlights USING fts5(text, note)"
-    )
+    _ensure_fts(db)
     db.commit()
+
+
+# The keyword table stems words (Porter), so "benchmark" finds "benchmarking"
+# and "benchmarks"; remove_diacritics so "naive" finds "naïve".
+FTS_TOKENIZE = "porter unicode61 remove_diacritics 2"
+
+
+def _ensure_fts(db: sqlite3.Connection) -> None:
+    """Create the keyword table, or upgrade one made before it stemmed words.
+
+    The upgrade refills it from the highlight rows already in the index, so it
+    needs no Ollama and no sidecars: the same rowids, now stemmed.
+    """
+    row = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='fts_highlights'"
+    ).fetchone()
+    if row and "porter" in (row[0] or ""):
+        return
+    if row:
+        db.execute("DROP TABLE fts_highlights")
+    db.execute(
+        "CREATE VIRTUAL TABLE fts_highlights USING fts5(text, note, "
+        f"tokenize='{FTS_TOKENIZE}')"
+    )
+    if row:
+        # An ink mark's keyword text is its tags (see fts_text).
+        db.execute(
+            "INSERT INTO fts_highlights(rowid, text, note) SELECT rowid, "
+            "CASE WHEN COALESCE(text, '') = '' THEN REPLACE(COALESCE(tags, ''), ',', ' ') "
+            "ELSE text END, COALESCE(note, '') FROM highlights"
+        )
 
 
 def embed_payload(h) -> str:
@@ -88,8 +117,16 @@ def fts_text(h) -> str:
     return h.text
 
 
-def rebuild(db: sqlite3.Connection, project) -> int:
-    """Clear and rebuild the whole index from the sidecars on disk."""
+def rebuild_index(db: sqlite3.Connection, project) -> dict:
+    """Clear and rebuild the whole index from the sidecars on disk.
+
+    Keyword search first, needing nothing but the sidecars; then search by
+    meaning, which needs Ollama to embed every highlight. Ollama being off (or
+    its model missing) leaves keyword search complete and says so in ``note``,
+    rather than leaving both empty.
+
+    Returns ``{"indexed": n, "vectors": m, "note": ""}``.
+    """
     import sqlite_vec
 
     db.execute("DELETE FROM highlights")
@@ -98,7 +135,6 @@ def rebuild(db: sqlite3.Connection, project) -> int:
     db.commit()
 
     rows: list[tuple] = []
-    texts: list[str] = []
     for sidecar, tier in project.iter_sidecars():
         paper = load_sidecar(sidecar)
         paper.access_tier = tier  # folder is the source of truth for tier
@@ -109,21 +145,36 @@ def rebuild(db: sqlite3.Connection, project) -> int:
             if not payload:
                 continue
             rows.append((paper, h, payload))
-            texts.append(payload)
 
-    if not texts:
-        return 0
-
-    vectors = embed(texts)
-    count = 0
-    for (paper, h, _payload), vec in zip(rows, vectors):
-        _insert(db, paper, h, vec, sqlite_vec)
-        count += 1
+    rowids = [_insert_row(db, paper, h) for paper, h, _payload in rows]
     db.commit()
-    return count
+    if not rows:
+        return {"indexed": 0, "vectors": 0, "note": ""}
+
+    try:
+        vectors = embed([payload for _p, _h, payload in rows])
+    except EmbeddingError as e:
+        return {"indexed": len(rows), "vectors": 0, "note": str(e)}
+    for rid, vec in zip(rowids, vectors):
+        db.execute(
+            "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
+            (rid, sqlite_vec.serialize_float32(vec)),
+        )
+    db.commit()
+    return {"indexed": len(rows), "vectors": len(vectors), "note": ""}
 
 
-def _insert(db: sqlite3.Connection, paper, h, vec, sqlite_vec) -> None:
+def rebuild(db: sqlite3.Connection, project) -> int:
+    """Rebuild everything; raises EmbeddingError if search by meaning couldn't be
+    built (keyword search is built by then all the same)."""
+    out = rebuild_index(db, project)
+    if out["note"]:
+        raise EmbeddingError(out["note"])
+    return out["indexed"]
+
+
+def _insert_row(db: sqlite3.Connection, paper, h) -> int:
+    """One highlight's row and its keyword entry; returns the rowid."""
     cur = db.execute(
         """
         INSERT INTO highlights
@@ -139,36 +190,54 @@ def _insert(db: sqlite3.Connection, paper, h, vec, sqlite_vec) -> None:
     )
     rid = cur.lastrowid
     db.execute(
-        "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
-        (rid, sqlite_vec.serialize_float32(vec)),
-    )
-    db.execute(
         "INSERT INTO fts_highlights(rowid, text, note) VALUES (?, ?, ?)",
         (rid, fts_text(h), h.note),
     )
+    return rid
 
 
-def index_one(db: sqlite3.Connection, paper, h) -> int:
-    """Add one highlight to the index (a restored one), embedding just it.
+def forget_one(db: sqlite3.Connection, paper_id: str, highlight_id: str) -> int:
+    """Drop one highlight from all three tables; returns how many rows went."""
+    old = [r[0] for r in db.execute(
+        "SELECT rowid FROM highlights WHERE paper_id = ? AND highlight_id = ?",
+        (paper_id, highlight_id))]
+    for table in ("vec_highlights", "fts_highlights", "highlights"):
+        db.executemany(f"DELETE FROM {table} WHERE rowid = ?", [(r,) for r in old])
+    return len(old)
 
-    Returns 1 when added, 0 when it has nothing to embed. Raises what the
-    embedder raises (Ollama down): the caller decides how to report that.
+
+def index_one(db: sqlite3.Connection, paper, h, *, timeout: float = 120) -> dict:
+    """Add or refresh one highlight: keyword search always, by meaning if Ollama
+    answers (within ``timeout`` seconds).
+
+    Returns ``{"added": 0|1, "vector": bool, "note": ""}``; ``note`` says why
+    there is no vector. A highlight with nothing to index, or a page-only mark,
+    is dropped from the index instead (added 0).
     """
     import sqlite_vec
 
+    forget_one(db, paper.paper_id, h.id)  # a stale row would be found twice
     payload = embed_payload(h)
     if not payload or not h.in_lists:
-        return 0
-    [vec] = embed([payload])
-    # A stale row for the same highlight would be found twice: drop it first.
-    old = [r[0] for r in db.execute(
-        "SELECT rowid FROM highlights WHERE paper_id = ? AND highlight_id = ?",
-        (paper.paper_id, h.id))]
-    for table in ("vec_highlights", "fts_highlights", "highlights"):
-        db.executemany(f"DELETE FROM {table} WHERE rowid = ?", [(r,) for r in old])
-    _insert(db, paper, h, vec, sqlite_vec)
+        db.commit()
+        return {"added": 0, "vector": False, "note": ""}
+    rid = _insert_row(db, paper, h)
     db.commit()
-    return 1
+    try:
+        [vec] = embed([payload], timeout=timeout)
+    except EmbeddingError as e:
+        return {"added": 1, "vector": False, "note": str(e)}
+    # Embedding takes a while, and another save of this highlight may have
+    # replaced its row meanwhile (a quick edit after adding it): a vector for
+    # the gone row would only linger, counted but never found.
+    if db.execute("SELECT 1 FROM highlights WHERE rowid = ?", (rid,)).fetchone() is None:
+        return {"added": 1, "vector": False, "note": "replaced by a newer save"}
+    db.execute(
+        "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
+        (rid, sqlite_vec.serialize_float32(vec)),
+    )
+    db.commit()
+    return {"added": 1, "vector": True, "note": ""}
 
 
 def index_overview(db) -> dict:

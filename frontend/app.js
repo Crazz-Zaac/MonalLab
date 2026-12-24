@@ -632,7 +632,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "trash", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "trash", "settings", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -681,7 +681,7 @@ function showView(view) {
   currentView = view;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
   if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
-  document.querySelectorAll(".navlink[data-view], #nav-trash-link").forEach((a) => {
+  document.querySelectorAll(".navlink[data-view], #nav-trash-link, #nav-settings-link").forEach((a) => {
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
     // An open paper is inside Papers: "true" marks the section, not the page.
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
@@ -699,7 +699,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", trash: "Trash", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -757,6 +757,7 @@ function renderCurrentView() {
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
   else if (currentView === "trash") renderTrashView();
+  else if (currentView === "settings") renderSettingsView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -1716,7 +1717,7 @@ async function renderPaperDetail() {
 
 const hlsView = {
   q: "", mode: "semantic", group: "paper", color: "all", kind: "all", paper: null, tag: null,
-  results: null, resultsKey: "", error: "",
+  results: null, resultsKey: "", error: "", info: null, // info: what the last search could do (fallback, index)
   // Evidence view (#58): year range narrows client-side, and `selected` holds
   // highlight keys picked for "copy as cited quotes".
   from: null, to: null, selected: new Set(),
@@ -1756,14 +1757,47 @@ const hlKey = (h) => (h.id
   ? `${h.paper_id}|${h.id}`
   : `${h.paper_id}|${h.page || ""}|${cleanHighlightText(h.text || h.note).slice(0, 80)}`);
 
+// What the search could and couldn't do, said once above the results: an
+// index not built yet, or search by meaning standing in as keyword search.
+function searchNotice(info) {
+  if (!info) return null;
+  const box = el("p", "notice search-notice");
+  const toSettings = () => { const a = el("a", null, "Settings"); a.href = "#/settings"; return a; };
+  const reindexBtn = () => {
+    const b = el("button", null, "Reindex now");
+    b.type = "button";
+    b.addEventListener("click", () => reindex());
+    return b;
+  };
+  if (info.indexed === 0) {
+    box.dataset.empty = "1";
+    box.append("Your highlights aren't indexed for search yet. ", reindexBtn());
+    return box;
+  }
+  if (info.fallback === "ollama") {
+    box.append("Search by meaning needs Ollama, which isn't running, so these are keyword matches. ", toSettings(), ".");
+    return box;
+  }
+  if (info.fallback === "no-vectors") {
+    box.append("Your highlights aren't indexed by meaning yet, so these are keyword matches. ", toSettings(), ".");
+    return box;
+  }
+  return null;
+}
+
 async function runHighlightSearch() {
   const key = hlsView.mode + ":" + hlsView.q;
-  if (!hlsView.q) { hlsView.results = null; hlsView.resultsKey = ""; hlsView.error = ""; return; }
+  if (!hlsView.q) { hlsView.results = null; hlsView.resultsKey = ""; hlsView.error = ""; hlsView.info = null; return; }
   if (key === hlsView.resultsKey) return;
   const all = await ensureHighlights();
   const byKey = new Map(all.map((h) => [hlKey(h), h]));
   try {
-    const rows = await api(`/api/search?q=${encodeURIComponent(hlsView.q)}&mode=${hlsView.mode}&k=100`);
+    const res = await api(`/api/search?q=${encodeURIComponent(hlsView.q)}&mode=${hlsView.mode}&k=100`);
+    // { results, mode, fallback, indexed }; an older server answers the list.
+    const out = Array.isArray(res) ? { results: res, mode: hlsView.mode, fallback: null, indexed: -1 } : res;
+    hlsView.info = out;
+    if (out.fallback === "ollama") markDegraded(true);
+    const rows = out.results;
     // Search returns index rows; map them back to full highlights (colour, id,
     // tags) so results render and filter like the rest of the page.
     const seen = new Set();
@@ -1779,9 +1813,8 @@ async function runHighlightSearch() {
     hlsView.error = "";
   } catch (e) {
     hlsView.results = [];
-    hlsView.error = hlsView.mode === "semantic"
-      ? `Semantic search is unavailable (${e.message}). Is Ollama running? Keyword search still works.`
-      : "Search failed: " + e.message;
+    hlsView.info = null;
+    hlsView.error = "Search failed: " + e.message;
   }
   hlsView.resultsKey = key;
 }
@@ -1898,9 +1931,11 @@ async function renderHighlightsView() {
 
   list.innerHTML = "";
   if (hlsView.error) list.append(el("p", "notice", hlsView.error));
-  if (!shown.length && !hlsView.error) {
+  const info = searching && !hlsView.error ? searchNotice(hlsView.info) : null;
+  if (info) list.append(info);
+  if (!shown.length && !hlsView.error && !(info && info.dataset.empty)) {
     list.append(el("p", "muted", all.length
-      ? (searching ? "No highlights match this search." : "No highlights match these filters.")
+      ? (searching ? `No highlights match “${hlsView.q}”.` : "No highlights match these filters.")
       : "No highlights yet. Open a paper, select text and click “+ Highlight”."));
   }
   const cards = [];
@@ -7520,15 +7555,139 @@ async function refreshCurrentPaperMeta() {
 }
 
 async function reindex() {
-  setStatus("reindexing…");
+  setStatus("Rebuilding the search index…");
   try {
     const r = await api("/api/reindex", { method: "POST" });
-    setStatus(`indexed ${r.indexed} highlight(s)`);
+    // An older server answers { indexed } only, and fails when Ollama is off.
+    const vectors = r.vectors == null ? r.indexed : r.vectors;
+    if (!r.indexed) setStatus("Nothing to index yet: highlight something first.");
+    else if (vectors) setStatus(`Indexed ${plural(r.indexed, "highlight")}, for keyword search and by meaning.`);
+    else {
+      setStatus(`Indexed ${plural(r.indexed, "highlight")} for keyword search. Search by meaning needs Ollama: see Settings.`);
+      markDegraded(true);
+    }
+    if (vectors) markDegraded(false);
     hlsView.resultsKey = ""; // re-run any search against the new index
     if (currentView === "highlights") renderHighlightsView();
+    if (currentView === "settings") renderSettingsView();
   } catch (e) {
     setStatus("reindex failed: " + e.message, "error");
   }
+}
+
+// ---- Settings: services, the search index, the library -------------------------
+// One place for what the app depends on, so a missing Ollama or a stale index
+// is said once, plainly, with the fix, rather than leaking into error messages.
+// The Settings link carries a dot (data-degraded) when search is degraded.
+
+function markDegraded(on) {
+  const link = $("#nav-settings-link");
+  if (!link) return;
+  if (on) {
+    link.setAttribute("data-degraded", "");
+    link.title = "Settings: search is limited (open for details)";
+  } else {
+    link.removeAttribute("data-degraded");
+    link.title = "Settings: services, search index, library, shortcuts";
+  }
+}
+
+const OLLAMA_SAY = {
+  running: (o) => [`Running at ${o.url}, with ${o.model}.`, ""],
+  "model-missing": (o) => [`Running at ${o.url}, but without ${o.model}, the model search by meaning uses.`,
+    `ollama pull ${o.model}`],
+  off: (o) => [`Not running at ${o.url}. Search by meaning and the topic map by meaning need it; keyword search doesn't.`,
+    "ollama serve"],
+};
+
+function stRow(label, ...value) {
+  const row = el("div", "st-row");
+  row.append(el("span", "st-k", label));
+  const v = el("div", "st-v");
+  v.append(...value);
+  row.append(v);
+  return row;
+}
+
+async function renderSettingsView() {
+  syncThemePicker();
+  const search = $("#st-search");
+  const libBox = $("#st-library");
+  let st;
+  try {
+    st = await api("/api/status");
+  } catch (e) {
+    setChildren(search, el("p", "notice", featureError(e, "Settings")));
+    setChildren(libBox);
+    return;
+  }
+  const o = st.ollama;
+  const [say, fix] = (OLLAMA_SAY[o.state] || OLLAMA_SAY.off)(o);
+  const ollama = [el("span", "st-state", say)];
+  if (fix) {
+    const how = el("span", "st-fix");
+    how.append(o.state === "off" ? "Start it with " : "Get it with ", el("code", null, fix), ", then Reindex.");
+    ollama.push(how);
+  }
+  const ix = st.index;
+  const n = ix.highlights;
+  let words;
+  if (ix.error) words = `The index can't be opened: ${ix.error}`;
+  else if (!n) words = "No highlights yet. Search covers your highlights and notes, not whole papers.";
+  else {
+    words = `${ix.keyword} of ${plural(n, "highlight")} searchable by keyword, ${ix.vectors} by meaning.`;
+  }
+  const behind = indexBehind(ix);
+  const re = el("button", behind ? "primary" : null, "Reindex");
+  re.type = "button";
+  re.addEventListener("click", async () => { re.disabled = true; await reindex(); re.disabled = false; });
+  const idx = [el("span", "st-state", words)];
+  if (behind) idx.push(el("span", "st-fix", ix.keyword < n
+    ? "Some highlights were made outside the app (an import, the command line): Reindex adds them."
+    : "Reindex once Ollama is running to search them by meaning too."));
+  setChildren(search,
+    stRow("Ollama", ...ollama),
+    stRow("Search index", ...idx, re));
+  markDegraded(searchLimited(st));
+
+  const L = st.library;
+  const trash = el("a", null, st.trash_items ? plural(st.trash_items, "item") : "Empty");
+  trash.href = "#/trash";
+  // A sentence with a link or a path in it is one item, so the row's gaps
+  // don't open up inside it.
+  const sentence = (...parts) => { const s = el("span"); s.append(...parts); return s; };
+  setChildren(libBox,
+    stRow("Folder", el("code", "st-path", L.root)),
+    stRow("Papers", sentence(`${plural(L.papers, "paper")}, as plain files in `, el("code", "st-path", L.literature))),
+    stRow("Index file", el("code", "st-path", L.index_file),
+      el("span", "st-fix", "A cache: safe to delete; Reindex rebuilds it.")),
+    stRow("Trash", sentence(trash, st.trash_days > 0 ? `, kept ${plural(st.trash_days, "day")}` : ", kept until emptied")));
+  $("#st-about").textContent = `MonalLab ${st.version}`;
+}
+
+// The index is behind the sidecars: highlights missing from keyword search, or
+// (of those in it) from search by meaning.
+function indexBehind(ix) {
+  const n = ix.highlights;
+  return !!n && (ix.keyword < n || ix.vectors < Math.min(ix.keyword, n));
+}
+
+// Search is limited: Ollama not ready, or the index behind.
+const searchLimited = (st) => st.ollama.state !== "running" || indexBehind(st.index);
+
+// Once at start-up, so the Settings link carries its dot before anyone opens
+// Settings or searches. Quiet: a failure here leaves the link unmarked.
+async function checkServices() {
+  try {
+    const st = await api("/api/status");
+    if (st && st.ollama && st.index) markDegraded(searchLimited(st));
+  } catch (e) { /* the Settings page says what's wrong when opened */ }
+}
+
+function syncThemePicker() {
+  const now = currentTheme();
+  document.querySelectorAll("[data-theme-pick]").forEach((b) =>
+    b.setAttribute("aria-checked", String(b.dataset.themePick === now)));
 }
 
 // ---- Search or jump to (Ctrl K) ------------------------------------------------
@@ -7768,6 +7927,7 @@ function setTheme(theme) {
     btn.title = `Theme: ${theme} — click to switch`;
   }
   try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
+  syncThemePicker();
 }
 
 // ---- Collapsible navigation and reader panel (#82) ---------------------------
@@ -7994,7 +8154,9 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
 });
 wireHlPicker();
 setHlColor(state.hlColor); // mark the default swatch active
-$("#reindex").addEventListener("click", reindex); // also in Ctrl K
+// Reindex lives on the Settings page and in Ctrl K.
+document.querySelectorAll("[data-theme-pick]").forEach((b) =>
+  b.addEventListener("click", () => setTheme(b.dataset.themePick)));
 
 // "/" from any page: open Highlights and put the cursor in its search box.
 // The box can only take focus once the view is shown, so a jump from another
@@ -8718,4 +8880,5 @@ loadTagVocab(); // tag suggestions; failure is non-fatal
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())
-  .catch((e) => setStatus(e.message, "error"));
+  .catch((e) => setStatus(e.message, "error"))
+  .then(() => checkServices());

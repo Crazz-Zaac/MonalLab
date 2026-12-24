@@ -133,13 +133,16 @@
       <!-- Collapse to an icon rail (#82). The visible text is the accessible
            name; app.js swaps it between "Collapse" and "Expand menu". -->
       <div class="nav-foot">
+        <a id="nav-trash-link" class="nav-toggle navlink-trash" href="#/trash" data-view="trash"
+           title="Deleted papers, PDFs and highlights, kept for 30 days"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
+        <!-- Settings: Ollama, the search index (and Reindex), the library on disk,
+             theme and shortcuts. Marked (data-degraded) when search is degraded. -->
+        <a id="nav-settings-link" class="nav-toggle navlink-trash" href="#/settings" data-view="settings"
+           title="Settings: services, search index, library, shortcuts"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span> <span class="nt-label">Settings</span></a>
         <!-- No aria-label: the visible text ("Dark") is the accessible name, and
              setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
              leaves the screen but stays the name. -->
-        <a id="nav-trash-link" class="nav-toggle navlink-trash" href="#/trash" data-view="trash"
-           title="Deleted papers, PDFs and highlights, kept for 30 days"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
         <button id="theme" class="nav-toggle" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span> <span class="nt-label">Dark</span></button>
-        <button id="reindex" class="nav-toggle" type="button" title="Rebuild the semantic index from sidecars (also in Ctrl K)"><span class="nt-glyph" aria-hidden="true">↻</span> <span class="nt-label">Reindex</span></button>
         <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
                 aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
       </div>
@@ -426,6 +429,49 @@
           </form>
           <div id="cl-candidates" class="cl-candidates"></div>
           <div id="cl-list" class="cl-list"></div>
+        </div>
+      </section>
+
+      <!-- Settings: what the app depends on, in one place. -->
+      <section id="view-settings" class="view page-view" aria-labelledby="st-h" hidden>
+        <div class="page-inner">
+          <div class="page-head"><h1 id="st-h">Settings</h1></div>
+          <section class="st-sec" aria-labelledby="st-search-h">
+            <h2 id="st-search-h">Search</h2>
+            <div id="st-search" class="st-rows"></div>
+          </section>
+          <section class="st-sec" aria-labelledby="st-lib-h">
+            <h2 id="st-lib-h">Library</h2>
+            <div id="st-library" class="st-rows"></div>
+          </section>
+          <section class="st-sec" aria-labelledby="st-look-h">
+            <h2 id="st-look-h">Appearance</h2>
+            <div class="st-rows">
+              <div class="st-row"><span class="st-k" id="st-theme-l">Theme</span>
+                <div class="seg" role="radiogroup" aria-labelledby="st-theme-l" id="st-theme">
+                  <button type="button" role="radio" data-theme-pick="light">Light</button>
+                  <button type="button" role="radio" data-theme-pick="dark">Dark</button>
+                  <button type="button" role="radio" data-theme-pick="night">Night</button>
+                </div></div>
+            </div>
+          </section>
+          <section class="st-sec" aria-labelledby="st-keys-h">
+            <h2 id="st-keys-h">Keyboard shortcuts</h2>
+            <dl class="st-keys">
+              <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Search or jump to: papers, highlights, actions</dd>
+              <dt><kbd>/</kbd></dt><dd>Search your highlights</dd>
+              <dt><kbd>L</kbd></dt><dd>Collapse or expand the menu</dd>
+              <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next page, in the reader (also Page Up and Page Down)</dd>
+              <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom in and out</dd>
+              <dt><kbd>P</kbd></dt><dd>Fold the reader's side panel</dd>
+              <dt><kbd>N</kbd></dt><dd>A note on the highlight you are on</dd>
+              <dt><kbd>E</kbd></dt><dd>Equation as LaTeX: pick one or drag a box</dd>
+              <dt><kbd>H</kbd> <kbd>M</kbd></dt><dd>The Highlight tool and Annotate PDF; while drawing, <kbd>P</kbd> pen, <kbd>H</kbd> highlighter, <kbd>E</kbd> eraser</dd>
+              <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo the last mark you drew</dd>
+              <dt><kbd>Esc</kbd></dt><dd>Close a menu or dialog; stop drawing</dd>
+            </dl>
+          </section>
+          <p class="muted st-about" id="st-about"></p>
         </div>
       </section>
 
