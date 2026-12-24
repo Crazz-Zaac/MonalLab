@@ -1634,12 +1634,14 @@ const PANEL_TABS = [
 ];
 
 function selectTab(which) {
+  if (panelFolded()) unfoldPanel(); // showing a tab shows its content
   for (const [tab, panel] of PANEL_TABS) {
     const on = tab === which;
     $(tab).setAttribute("aria-selected", String(on));
     $(tab).tabIndex = on ? 0 : -1;
     $(panel).hidden = !on;
   }
+  syncLayoutControls();
 }
 
 // ---- Open a paper ----------------------------------------------------------
@@ -6811,6 +6813,16 @@ const PANEL_KEY = "monal-panel";
 
 const navCollapsed = () => document.documentElement.getAttribute("data-nav") === "rail";
 const panelCollapsed = () => document.documentElement.getAttribute("data-panel") === "closed";
+// Folded: the icon strip stays, the open tab's content is put away. Click the
+// open tab to fold it; click any tab to unfold to it.
+const panelFolded = () => document.documentElement.getAttribute("data-panel") === "folded";
+
+function foldPanel() {
+  setLayout("data-panel", PANEL_KEY, true, "folded");
+}
+function unfoldPanel() {
+  setLayout("data-panel", PANEL_KEY, false);
+}
 
 // Keep each toggle's state and accessible name in step with the layout. The
 // visible text is the name (WCAG 2.5.3); in the icon rail it is the glyph,
@@ -6825,6 +6837,15 @@ function syncLayoutControls() {
   nt.title = nav ? "Expand the menu (L)" : "Collapse the menu to icons (L)";
   $("#panel-hide").setAttribute("aria-expanded", String(!panel));
   $("#panel-rail").setAttribute("aria-expanded", String(!panel));
+  // Each tab says whether its content shows, and what a click on it does.
+  const folded = panelFolded();
+  for (const [tab] of PANEL_TABS) {
+    const b = $(tab);
+    const on = b.getAttribute("aria-selected") === "true";
+    const name = b.querySelector(".tab-label").textContent;
+    b.setAttribute("aria-expanded", String(on && !folded));
+    b.title = on && !folded ? `${name} (click to fold)` : name;
+  }
 }
 
 function setLayout(attr, key, collapsed, value) {
@@ -7486,7 +7507,11 @@ $("#hls-selnone").addEventListener("click", () => {
 // left them reachable by arrow key only.
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const tab = e.target && e.target.closest('[role="tab"]');
-  if (tab && tab.id) selectTab("#" + tab.id);
+  if (!tab || !tab.id) return;
+  // The open tab folds back into the strip; any tab brings it out again.
+  if (tab.getAttribute("aria-selected") === "true" && !panelFolded()) foldPanel();
+  else selectTab("#" + tab.id);
+  syncLayoutControls();
 });
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;

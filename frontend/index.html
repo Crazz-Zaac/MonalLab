@@ -22,8 +22,9 @@
       if (reading ? localStorage.getItem("monal-nav-reader") !== "open"
                   : localStorage.getItem("monal-nav") === "rail")
         document.documentElement.setAttribute("data-nav", "rail");
-      if (localStorage.getItem("monal-panel") === "closed")
-        document.documentElement.setAttribute("data-panel", "closed");
+      var panel = localStorage.getItem("monal-panel");
+      if (panel === "closed" || panel === "folded")
+        document.documentElement.setAttribute("data-panel", panel);
     } catch (e) { /* storage blocked — fall back to the default dark theme */ }
   </script>
   <!-- Inter, vendored (no network needed). -->
