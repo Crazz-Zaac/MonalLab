@@ -7825,6 +7825,10 @@ const NARROW_MENU = "(max-width: 999px)";
 const NARROW_READER = "(max-width: 899px)";
 const isNarrow = (q) => typeof matchMedia === "function" && matchMedia(q).matches;
 const narrowState = { navOpen: false, panelFolded: false };
+function foldNarrowNav() {
+  narrowState.navOpen = false;
+  applyNavLayout();
+}
 
 function toggleNav() {
   if (isNarrow(NARROW_MENU)) {
@@ -7922,8 +7926,14 @@ if (typeof matchMedia === "function") {
 }
 document.addEventListener("click", (e) => {
   if (!narrowState.navOpen || !e.target.closest || e.target.closest("#app-nav")) return;
-  narrowState.navOpen = false;
-  applyNavLayout();
+  foldNarrowNav();
+});
+// The keyboard too: focus moving to the page beside the laid-over menu folds
+// it, so nothing focused is hidden under it (WCAG 2.4.11); Escape folds it
+// (in the keydown handler below).
+document.addEventListener("focusin", (e) => {
+  if (!narrowState.navOpen || !e.target || !e.target.closest || e.target.closest("#app-nav")) return;
+  foldNarrowNav();
 });
 $("#panel-hide").addEventListener("click", togglePanel);
 $("#panel-rail").addEventListener("click", togglePanel);
@@ -8577,6 +8587,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (cmdk.open) return; // the palette handles its own keys
+  // Escape folds the menu laid over a narrow page, back to its toggle.
+  if (e.key === "Escape" && narrowState.navOpen) { foldNarrowNav(); $("#nav-toggle").focus(); return; }
   // Markup (#121): Esc closes its menu, then goes back to text selection.
   if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
   if (e.key === "Escape" && ink.tool) { const m = ink.mode; setInkTool(null); inkFab(m).focus(); return; }

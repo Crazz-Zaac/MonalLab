@@ -50,6 +50,27 @@ test("expanded there, it lies over the page, saves nothing, and folds again on t
   assert.equal(attr(h, "data-nav-over"), null);
 });
 
+test("the laid-over menu folds for the keyboard too: Escape, or focus moving to the page", async () => {
+  const h = await app({ width: 390 });
+  const focusin = (node) => {
+    node.focus(); // the fake DOM fires nothing on focus: hand the document what a browser would
+    h.document.dispatchEvent(h.makeEvent("focusin", { target: node, bubbles: true }));
+  };
+  h.run('showView("papers")');
+  h.run("toggleNav()");
+  focusin(h.$("#app-nav .navlink"));
+  assert.equal(attr(h, "data-nav-over"), "", "moving within the menu keeps it open");
+  h.document.dispatchEvent(h.makeEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(attr(h, "data-nav-over"), null, "Escape folds it");
+  assert.equal(attr(h, "data-nav"), "rail");
+  assert.equal(h.document.activeElement.id, "nav-toggle", "focus goes back to the toggle");
+
+  h.run("toggleNav()");
+  focusin(h.$("#papers-q"));
+  assert.equal(attr(h, "data-nav-over"), null, "focus on the page beside it folds it");
+  assert.equal(h.ctx.localStorage.getItem("monal-nav"), null, "and nothing is saved");
+});
+
 test("on a wide screen the saved menu applies as before", async () => {
   const h = await app({ width: 1440 });
   h.run('showView("papers")');
