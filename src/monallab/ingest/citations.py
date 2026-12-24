@@ -112,11 +112,15 @@ def _page_text(page: Any) -> str:
         return ""
 
 
-def references_text(pdf_path: Path, max_tail_pages: int = 12) -> str:
+def references_text(pdf_path: Path, max_tail_pages: int = 80) -> str:
     """Return the text after the last References heading, or "" if not found.
 
     Walks pages from the back and stops at the first page containing a
     references heading, so we extract a handful of pages instead of all of them.
+    The limit is generous: a thesis or report can put ten or more pages of
+    appendices after its references (a 73-page thesis had its list on page 58,
+    out of reach of the old 12). The text stops at the first appendix heading
+    after the list.
     """
     from pypdf import PdfReader
 
@@ -137,7 +141,39 @@ def references_text(pdf_path: Path, max_tail_pages: int = 12) -> str:
     last = None
     for last in _HEADING.finditer(full):  # noqa: B007 — we want the final match
         pass
-    return full[last.end():] if last else ""
+    return _before_appendix(full[last.end():]) if last else ""
+
+
+# An appendix after the references: "Appendix B", "Appendices", or a lettered
+# heading such as "A Supplementary figures": a short line with no year and no
+# closing full stop, unlike any line of a reference.
+_APPENDIX = re.compile(
+    r"(?m)^[ \t]*(?:(?i:appendix|appendices)\b[^\n]{0,60}"
+    r"|[A-H][ \t]+[A-Z][a-z]+(?:[ \t]+[\w()/-]+){0,6})[ \t]*$"
+)
+
+
+# How a reference's last line ends: a full stop, a DOI or URL, or page numbers.
+_ENDS_ENTRY = re.compile(r"(?:[.)\]]|\d|doi:\s*\S+|https?://\S+)\s*$", re.I)
+
+
+def _before_appendix(text: str) -> str:
+    """Cut the references block at the first appendix heading after its start.
+
+    The heading must follow the end of a reference, so a title that wraps onto
+    a line of its own ("LitLLM:" / "A Toolkit for Scientific …") is not one.
+    """
+    for m in _APPENDIX.finditer(text):
+        line = m.group(0).strip()
+        if _YEAR.search(line) or line.endswith("."):
+            continue
+        before = text[: m.start()].rstrip().splitlines()
+        if not before or not _ENDS_ENTRY.search(before[-1]):
+            continue
+        # Only once there is a list before it: never cut the list itself off.
+        if len(text[: m.start()].strip()) >= 200:
+            return text[: m.start()]
+    return text
 
 
 # --- 2. splitting into entries (pure) ----------------------------------------
@@ -182,8 +218,30 @@ def _entry(key: str, raw: str) -> BibEntry:
     return BibEntry(key=key, raw=raw, year=year, authors=authors)
 
 
+# How far a numbered list may skip (an entry whose marker extraction mangled).
+_MAX_SKIP = 3
+
+
+def _in_sequence(matches: list[re.Match[str]]) -> list[re.Match[str]]:
+    """Keep the markers that continue the list's numbering (1, 2, 3, …).
+
+    A number at the start of a line that doesn't come next is text, not a new
+    entry: a numbered list in an appendix ("1. Model correct", "4. …") after
+    reference 51, or "2. Auflage" inside an entry. Kept, those started bogus
+    entries that overwrote the real 1–4.
+    """
+    kept: list[re.Match[str]] = []
+    last = 0
+    for m in matches:
+        n = int(m.group(1))
+        if not kept or last < n <= last + _MAX_SKIP:
+            kept.append(m)
+            last = n
+    return kept
+
+
 def _split_on(marker: re.Pattern[str], text: str) -> list[BibEntry]:
-    matches = list(marker.finditer(text))
+    matches = _in_sequence(list(marker.finditer(text)))
     if len(matches) < MIN_ENTRIES:
         return []
     out: list[BibEntry] = []
@@ -336,7 +394,7 @@ def _write_cache(path: Path, payload: dict[str, Any]) -> None:
 # Bump whenever parsing changes what it returns: cached parses carry this and
 # are re-done when it differs. (Keyed on the PDF's mtime alone, fixes to the
 # parser never reached papers parsed before them.)
-BIB_PARSER_VERSION = 2
+BIB_PARSER_VERSION = 3  # v3: references further from the end; numbering kept in sequence
 
 
 def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:

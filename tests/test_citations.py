@@ -493,3 +493,95 @@ def test_bibliography_cache_is_redone_when_the_parser_changes(tmp_path, monkeypa
     monkeypatch.setattr(citations, "BIB_PARSER_VERSION", citations.BIB_PARSER_VERSION + 1)
     citations.bibliography(proj, "p", pdf)
     assert len(calls) == 2  # re-parsed after the version bump
+
+
+# --- a thesis: references far from the end, appendices after them -------------
+
+THESIS_TAIL = """References
+1. Johnson AEW, Bulgarelli L, Shen L, Gayles A, Shammout A, Horng S, Pollard TJ,
+Moody B, Gow B, Lehman LWH, Celi LA, and Mark RG. MIMIC-IV, a freely accessible
+electronic health record dataset. Scientific Data 2023; 10:1. doi: 10.1038/s41597-022-01899-x
+2. Lewis P, Perez E, Piktus A, et al. Retrieval-augmented generation for knowledge-intensive
+NLP tasks. Advances in Neural Information Processing Systems 2020; 33:9459-74.
+3. Agarwal S, Sahu G, Puri A, Laradji IH, Dvijotham KD, Stanley J, and Charlin L. LitLLM:
+A Toolkit for Scientific Literature Review
+with large language models. arXiv 2024. doi: 10.48550/arXiv.2402.01788
+4. Brown LD, Cai TT, and DasGupta A. Interval estimation for a binomial proportion.
+Statistical Science 2001; 16:101-33. doi: 10.1214/ss/1009213286
+A Supplementary figures
+Correct answers by question
+Llama 3.2 (3B) MedLlama 2 (7B)
+1. Model wrong: the generated answer contradicts the reference answer.
+4. Model actually correct (model ok): the generated answer was right.
+E Declaration of academic integrity
+"""
+
+
+def test_an_appendix_after_the_references_is_not_part_of_them():
+    text = citations._before_appendix(THESIS_TAIL.split("\n", 1)[1])
+    out = citations.parse_entries(text)
+    assert out["style"] == "numeric"
+    assert [e["key"] for e in out["entries"]] == ["1", "2", "3", "4"]
+    by_key = {e["key"]: e["raw"] for e in out["entries"]}
+    assert by_key["1"].startswith("Johnson AEW"), "not overwritten by the appendix's own '1.'"
+    assert by_key["4"].endswith("doi: 10.1214/ss/1009213286"), "the last one ends with its DOI"
+    assert "Supplementary" not in by_key["4"]
+    # A title that wraps onto a line of its own is not taken for an appendix.
+    assert "A Toolkit for Scientific Literature Review with large language models" in by_key["3"]
+
+
+def test_numbering_out_of_sequence_is_text_not_a_new_entry():
+    # Without the appendix cut, a later numbered list still can't restart the entries.
+    no_heading = THESIS_TAIL.split("\n", 1)[1].replace("A Supplementary figures\n", "")
+    out = citations.parse_entries(no_heading)
+    keys = [e["key"] for e in out["entries"]]
+    assert keys == ["1", "2", "3", "4"]
+    assert out["entries"][0]["raw"].startswith("Johnson AEW")
+
+
+def _many_page_pdf(pages):
+    """A PDF with one text block per page (each a list of lines), no dependency."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for lines in pages:
+        content = ["BT", "/F1 10 Tf", "1 0 0 1 72 740 Tm", "12 TL"]
+        for ln in lines:
+            safe = ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            content.append(f"({safe}) Tj T*")
+        content.append("ET")
+        stream = "\n".join(content).encode("latin-1")
+        length = str(len(stream)).encode()
+        objs.append(b"<< /Length " + length + b" >>\nstream\n" + stream + b"\nendstream")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    f"/Resources << /Font << /F1 3 0 R >> >> /Contents {len(objs)} 0 R >>".encode())
+        kids.append(len(objs))
+    objs[1] = (f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] "
+               f"/Count {len(kids)} >>").encode()
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for n, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+def test_references_sixteen_pages_from_the_end_are_found(tmp_path):
+    pytest.importorskip("pypdf")
+    body = [[f"Some chapter text, page {i}."] for i in range(1, 58)]
+    refs = [THESIS_TAIL.split("A Supplementary figures")[0].splitlines()]
+    appendix = [["A Supplementary figures", "Correct answers by question"]] + \
+        [["1. Model wrong: an appendix list.", "4. Model actually correct."] for _ in range(14)]
+    pdf = tmp_path / "thesis.pdf"
+    pdf.write_bytes(_many_page_pdf(body + refs + appendix))
+
+    out = citations.parse_pdf(pdf)
+
+    assert out["style"] == "numeric"
+    assert [e["key"] for e in out["entries"]] == ["1", "2", "3", "4"]
+    assert out["entries"][0]["raw"].startswith("Johnson AEW")
