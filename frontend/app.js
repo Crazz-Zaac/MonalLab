@@ -107,6 +107,16 @@ function setStatus(msg, kind) {
   statusTimer = setTimeout(clear, shown);
 }
 
+// The toast clears the drawing tools' pill by the pill's real height (its 20 px
+// off the foot plus a 12 px gap): on a narrow page a sideways scrollbar makes
+// it taller than the 54 px the CSS fallback assumes.
+if (typeof ResizeObserver !== "undefined" && $("#ink-bar")) {
+  new ResizeObserver(() => {
+    const h = $("#ink-bar").offsetHeight;
+    if (h) document.documentElement.style.setProperty("--toast-clear", `${h + 32}px`);
+  }).observe($("#ink-bar"));
+}
+
 async function api(path, opts) {
   const res = await fetch(path, opts);
   if (!res.ok) {

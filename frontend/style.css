@@ -161,6 +161,11 @@ code { font-family: var(--font-code); font-size: var(--fs-s); }
   display: flex; align-items: center; gap: 8px;
 }
 .toast:empty { display: none; }
+/* In the reader with the drawing tools open, their pill holds the foot of the
+   page (54 px high, 20 px up): the message sits above it, not over it.
+   --toast-clear is the pill's measured height plus 32 px (app.js): taller when a
+   narrow page gives it a sideways scrollbar; 86 px until it is measured. */
+:root:has(#view-reader:not([hidden]) #ink-bar:not([hidden])) .toast { inset-block-end: var(--toast-clear, 86px); }
 .toast[data-kind="error"] { background: var(--danger-solid); color: var(--on-danger); }
 .toast .status-undo { background: transparent; color: inherit; border-color: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
