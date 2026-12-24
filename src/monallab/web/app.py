@@ -491,6 +491,39 @@ def create_app(project: Project | None = None) -> FastAPI:
             headers={"Content-Disposition": f'attachment; filename="matrix.{fmt}"'},
         )
 
+    # --- claims (#102) ---------------------------------------------------------
+
+    @app.get("/api/claims")
+    def get_claims() -> dict[str, Any]:
+        """Claims with their evidence resolved, and highlights tagged ``claim``
+        that aren't a claim yet."""
+        from ..storage import claims
+
+        return claims.build(proj)
+
+    @app.put("/api/claims")
+    def put_claims(body: dict[str, Any]) -> dict[str, Any]:
+        """Replace the claims document (question, claims in order, links), then
+        return it resolved. The client keeps the whole document; one user."""
+        from ..storage import claims
+
+        claims.save(proj, body)
+        return claims.build(proj)
+
+    @app.get("/api/claims/export")
+    def export_claims(format: str = "md") -> Response:
+        """The review outline as Markdown (pandoc citations) or LaTeX (\\cite)."""
+        from ..storage import claims
+
+        fmt = format.lower()
+        if fmt not in claims.EXPORTERS:
+            known = ", ".join(claims.EXPORTERS)
+            raise HTTPException(status_code=400,
+                                detail=f"unknown format: {format} (use {known})")
+        text = claims.EXPORTERS[fmt](claims.build(proj))
+        return Response(content=text, media_type=claims.MEDIA_TYPES[fmt],
+                        headers={"Content-Disposition": f'attachment; filename="outline.{fmt}"'})
+
     @app.get("/api/papers/{paper_id}")
     def get_paper(paper_id: str) -> dict[str, Any]:
         sc, tier, paper = _resolve(proj, paper_id)
@@ -498,6 +531,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         data = paper.to_dict()
         data["tier"] = tier
         data["has_pdf"] = pdf.exists()
+        from ..storage import claims as claims_mod
+
+        data["claims"] = claims_mod.for_paper(proj, paper.paper_id)  # #102
         # Tells the client to load the repaired copy up front (one fetch) when we
         # already know this PDF needed repairing on a previous open.
         data["pdf_repaired"] = _has_fresh_repair(proj, paper_id, pdf)

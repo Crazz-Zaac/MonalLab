@@ -111,6 +111,387 @@ function featureError(e, what) {
   return looksLikeOldServer(e) ? `${what} needs a newer server: ${STALE_SERVER}` : e.message;
 }
 
+
+// ---- Claims (#102) ------------------------------------------------------------
+// The literature by idea: each claim lists the highlights (or whole papers)
+// that support, challenge or extend it, why their findings differ and the gap
+// left; the gaps lead to the research question. Stored in claims.json; the
+// client holds the whole document and saves it back. Text edits save after a
+// pause without re-rendering (so typing isn't interrupted); structural changes
+// save at once and re-render from the server's resolved copy.
+
+const clView = { data: null, saveTimer: null, focus: null, loading: null, unavailable: false };
+const CL_RELATIONS = [["supports", "Supports"], ["challenges", "Challenges"], ["extends", "Extends"]];
+const clRelLabel = (r) => (CL_RELATIONS.find((x) => x[0] === r) || [r, r])[1];
+const clShort = (t, n = 60) => (t && t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t || "Untitled claim");
+const clNewId = () => "c-" + Math.random().toString(16).slice(2, 10);
+
+async function loadClaims(force = false) {
+  if (clView.data && !force) return clView.data;
+  if (clView.loading && !force) return clView.loading;
+  clView.loading = api("/api/claims").then((d) => {
+    clView.data = d;
+    clView.unavailable = false;
+    syncClaimsCount();
+    return d;
+  }).finally(() => { clView.loading = null; });
+  return clView.loading;
+}
+
+function syncClaimsCount() {
+  const n = clView.data ? clView.data.claims.length : 0;
+  $("#nav-claims").textContent = n || "";
+}
+
+// What is stored: the document without what the server resolved.
+function claimsDoc() {
+  const d = clView.data;
+  return {
+    question: d.question || "",
+    claims: d.claims.map((c) => ({
+      id: c.id, text: c.text || "", differ: c.differ || "", gap: c.gap || "", from: c.from || null,
+      links: c.links.map((l) => ({
+        paper_id: l.paper_id, highlight_id: l.highlight_id || "", relation: l.relation, note: l.note || "",
+      })),
+    })),
+  };
+}
+
+async function saveClaims({ rerender = true } = {}) {
+  clearTimeout(clView.saveTimer);
+  clView.saveTimer = null;
+  if (!clView.data) return;
+  try {
+    const out = await api("/api/claims", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(claimsDoc()),
+    });
+    // After typing, keep the local copy (the page's fields are bound to it);
+    // after a structural change, take the server's resolved one.
+    if (rerender) clView.data = out;
+    else clView.data.candidates = out.candidates;
+    syncClaimsCount();
+    if (rerender && currentView === "claims") renderClaimsView();
+    if (currentView === "reader") renderHighlights();
+    if (state.paperId) refreshCurrentPaperMeta().catch(() => {});
+    setStatus("claims saved");
+  } catch (e) {
+    setStatus("could not save claims: " + e.message, "error");
+  }
+}
+
+function saveClaimsSoon() {
+  clearTimeout(clView.saveTimer);
+  clView.saveTimer = setTimeout(() => saveClaims({ rerender: false }), 600);
+}
+
+async function renderClaimsView() {
+  const list = $("#cl-list");
+  if (!clView.data) {
+    list.innerHTML = "";
+    list.append(el("p", "muted", "Loading…"));
+    try {
+      await loadClaims();
+    } catch (e) {
+      list.innerHTML = "";
+      list.append(el("p", "addp-msg error",
+        looksLikeOldServer(e) ? `Claims need a newer server: ${STALE_SERVER}` : "could not load claims: " + e.message));
+      return;
+    }
+    if (currentView !== "claims") return;
+  }
+  const d = clView.data;
+  const q = $("#cl-question");
+  if (document.activeElement !== q) q.value = d.question || "";
+  $("#cl-count").textContent = d.claims.length ? plural(d.claims.length, "claim") : "";
+  renderClaimCandidates();
+  list.innerHTML = "";
+  if (!d.claims.length) {
+    list.append(el("p", "muted cl-empty",
+      "No claims yet. Add one above, or tag a highlight “claim” while reading and make it a claim here."));
+  }
+  d.claims.forEach((c, i) => list.append(claimCard(c, i)));
+  if (clView.focus) {
+    const card = list.querySelector(`[data-claim="${CSS && CSS.escape ? CSS.escape(clView.focus) : clView.focus}"]`);
+    clView.focus = null;
+    if (card) {
+      if (card.scrollIntoView) card.scrollIntoView({ block: "center" });
+      card.classList.add("flash");
+      setTimeout(() => card.classList.remove("flash"), 1600);
+    }
+  }
+}
+
+// Highlights tagged "claim" that aren't a claim yet: one click makes each one.
+function renderClaimCandidates() {
+  const box = $("#cl-candidates");
+  box.innerHTML = "";
+  const cands = (clView.data && clView.data.candidates) || [];
+  if (!cands.length) return;
+  box.append(el("h2", "cl-cand-head", `Highlights tagged “claim” (${cands.length})`));
+  for (const c of cands) {
+    const row = el("div", "cl-cand");
+    row.append(el("span", "cl-cand-text", `“${clShort(c.text, 160)}”`), el("span", "muted", `${c.cite}, p. ${c.page || "?"}`));
+    const b = el("button", null, "Make it a claim");
+    b.type = "button";
+    b.addEventListener("click", () => {
+      clView.data.claims.push({
+        id: clNewId(), text: clShort(c.text, 300), differ: "", gap: "",
+        from: { paper_id: c.paper_id, highlight_id: c.highlight_id },
+        links: [{ paper_id: c.paper_id, highlight_id: c.highlight_id, relation: "supports", note: "" }],
+      });
+      saveClaims();
+    });
+    row.append(b);
+    box.append(row);
+  }
+}
+
+function claimCard(c, i) {
+  const d = clView.data;
+  const card = el("article", "cl-card");
+  card.dataset.claim = c.id;
+  const head = el("div", "cl-head");
+  head.append(el("span", "cl-num", `${i + 1}.`));
+  const text = el("input", "cl-text");
+  text.type = "text";
+  text.value = c.text || "";
+  text.placeholder = "The claim";
+  text.setAttribute("aria-label", `Claim ${i + 1}`);
+  text.addEventListener("input", () => { c.text = text.value; saveClaimsSoon(); });
+  head.append(text);
+  const move = (by, label, glyph) => {
+    const b = el("button", "cl-move", glyph);
+    b.type = "button";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.disabled = i + by < 0 || i + by >= d.claims.length;
+    b.addEventListener("click", () => {
+      const [it] = d.claims.splice(i, 1);
+      d.claims.splice(i + by, 0, it);
+      saveClaims();
+    });
+    return b;
+  };
+  head.append(move(-1, "Move up", "↑"), move(1, "Move down", "↓"));
+  const del = el("button", "del", "delete");
+  del.type = "button";
+  del.title = "Delete this claim (its evidence stays in the library)";
+  del.addEventListener("click", () => {
+    if (!del.classList.contains("confirm")) {
+      del.classList.add("confirm");
+      del.textContent = "Delete?";
+      setTimeout(() => { del.classList.remove("confirm"); del.textContent = "delete"; }, 4000);
+      return;
+    }
+    d.claims.splice(i, 1);
+    saveClaims();
+  });
+  head.append(del);
+  card.append(head);
+
+  const groups = el("div", "cl-groups");
+  for (const [rel, label] of CL_RELATIONS) {
+    const links = c.links.filter((l) => l.relation === rel);
+    const g = el("section", "cl-group");
+    g.dataset.rel = rel;
+    g.append(el("h3", "cl-rel", `${label} (${links.length})`));
+    if (!links.length) g.append(el("p", "muted cl-none", "—"));
+    for (const l of links) g.append(claimEvidence(c, l));
+    groups.append(g);
+  }
+  card.append(groups);
+
+  const add = el("button", "cl-add", "+ Add evidence");
+  add.type = "button";
+  add.addEventListener("click", () => openEvidencePicker(card, c, add));
+  card.append(add);
+
+  for (const [key, label, hint] of [
+    ["differ", "Why findings differ", "Design, sample, measures…"],
+    ["gap", "Gap: what this leaves open", "What no paper here answers yet"],
+  ]) {
+    const lab = el("label", "cl-field", label);
+    const ta = el("textarea");
+    ta.rows = 2;
+    ta.dataset.field = key;
+    ta.placeholder = hint;
+    ta.value = c[key] || "";
+    ta.addEventListener("input", () => { c[key] = ta.value; saveClaimsSoon(); });
+    lab.append(ta);
+    card.append(lab);
+  }
+  return card;
+}
+
+function claimEvidence(c, l) {
+  const item = el("div", "cl-ev");
+  if (l.missing) item.classList.add("missing");
+  const href = `#/paper/${encodeURIComponent(l.paper_id)}` + (l.highlight_id ? `?hl=${encodeURIComponent(l.highlight_id)}` : "");
+  const a = el("a", "cl-ev-link");
+  a.setAttribute("href", href);
+  a.append(el("span", "cl-ev-cite", l.cite || l.paper_id));
+  const what = l.missing
+    ? (l.highlight_id ? "highlight deleted" : "paper not in the library")
+    : l.text ? `“${clShort(l.text, 180)}”${l.page ? ` p. ${l.page}` : ""}` : l.title || "whole paper";
+  a.append(el("span", "cl-ev-text", what));
+  item.append(a);
+  const sel = el("select", "cl-ev-rel");
+  sel.setAttribute("aria-label", "Relation");
+  for (const [rel, label] of CL_RELATIONS) {
+    const o = el("option", null, label);
+    o.value = rel;
+    o.selected = l.relation === rel;
+    sel.append(o);
+  }
+  sel.addEventListener("change", () => { l.relation = sel.value; saveClaims(); });
+  const rm = el("button", "cl-ev-rm", "×");
+  rm.type = "button";
+  rm.setAttribute("aria-label", "Remove this evidence from the claim");
+  rm.addEventListener("click", () => { c.links.splice(c.links.indexOf(l), 1); saveClaims(); });
+  item.append(sel, rm);
+  return item;
+}
+
+// Search the library's highlights and papers; add one with its relation.
+async function openEvidencePicker(card, c, button) {
+  const old = card.querySelector(".cl-picker");
+  if (old) { old.remove(); return; }
+  const box = el("div", "cl-picker");
+  const input = el("input", "filter-input");
+  input.type = "search";
+  input.placeholder = "Search your highlights and papers";
+  input.setAttribute("aria-label", "Search your highlights and papers");
+  const results = el("div", "cl-results");
+  box.append(input, results);
+  button.parentNode.insertBefore(box, button.nextSibling);
+  input.focus();
+  let hls = [];
+  try { hls = await ensureHighlights(); } catch (e) { /* papers only */ }
+  const has = (pid, hid) => c.links.some((l) => l.paper_id === pid && (l.highlight_id || "") === (hid || ""));
+  const show = () => {
+    const q = (input.value || "").trim().toLowerCase();
+    results.innerHTML = "";
+    const pool = [
+      ...hls.filter((h) => h.kind !== "ink").map((h) => ({
+        paper_id: h.paper_id, highlight_id: h.id, label: `“${clShort(cleanHighlightText(h.text || h.note), 140)}”`,
+        cite: byline(h), hay: `${h.text || ""} ${h.note || ""} ${h.title || ""}`.toLowerCase(),
+      })),
+      ...lib.papers.map((p) => ({
+        paper_id: p.paper_id, highlight_id: "", label: `${p.title || p.paper_id} (whole paper)`,
+        cite: byline(p), hay: `${p.title || ""} ${(p.authors || []).join(" ")}`.toLowerCase(),
+      })),
+    ].filter((x) => !has(x.paper_id, x.highlight_id) && (!q || x.hay.includes(q))).slice(0, 8);
+    if (!pool.length) results.append(el("p", "muted", q ? "Nothing matches." : "No highlights or papers yet."));
+    for (const x of pool) {
+      const row = el("div", "cl-result");
+      row.append(el("span", "cl-ev-cite", x.cite), el("span", "cl-ev-text", x.label));
+      const acts = el("span", "cl-result-acts");
+      for (const [rel, label] of CL_RELATIONS) {
+        const b = el("button", null, label);
+        b.type = "button";
+        b.dataset.rel = rel;
+        b.addEventListener("click", () => {
+          c.links.push({ paper_id: x.paper_id, highlight_id: x.highlight_id, relation: rel, note: "" });
+          saveClaims();
+        });
+        acts.append(b);
+      }
+      row.append(acts);
+      results.append(row);
+    }
+  };
+  input.addEventListener("input", show);
+  input.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); box.remove(); button.focus(); } });
+  show();
+}
+
+// --- from the Reader: which claims a highlight is evidence for, and linking it
+
+// From the claims document once loaded, else from the open paper, which the
+// server sends with the claims it is evidence for.
+function claimsFor(paperId, highlightId) {
+  if (!clView.data) {
+    const p = state.paper;
+    if (!p || p.paper_id !== paperId) return [];
+    return (p.claims || [])
+      .filter((x) => highlightId === undefined || (x.highlight_id || "") === highlightId)
+      .map((x) => ({ claim: { id: x.id, text: x.text }, relation: x.relation }));
+  }
+  const out = [];
+  for (const c of clView.data.claims) {
+    for (const l of c.links) {
+      if (l.paper_id === paperId && (highlightId === undefined || (l.highlight_id || "") === highlightId)) {
+        out.push({ claim: c, relation: l.relation });
+      }
+    }
+  }
+  return out;
+}
+
+function claimChips(paperId, highlightId) {
+  const found = claimsFor(paperId, highlightId);
+  if (!found.length) return null;
+  const row = el("div", "hl-claims");
+  for (const { claim, relation } of found) {
+    const a = el("a", "hl-claim", `${clRelLabel(relation)}: ${clShort(claim.text, 48)}`);
+    a.setAttribute("href", `#/claims?c=${encodeURIComponent(claim.id)}`);
+    a.setAttribute("title", claim.text);
+    a.addEventListener("click", (e) => e.stopPropagation());
+    row.append(a);
+  }
+  return row;
+}
+
+async function toggleClaimLinker(card, h) {
+  const old = card.querySelector(".hl-claim-form");
+  if (old) { old.remove(); return; }
+  // The claims to choose from (the Claims page may not have been opened yet).
+  if (!clView.data) { try { await loadClaims(); } catch (e) { /* only "new claim" */ } }
+  if (card.querySelector(".hl-claim-form")) return; // a second click while loading
+  const form = el("div", "hl-claim-form");
+  form.addEventListener("click", (e) => e.stopPropagation());
+  const which = el("select");
+  which.setAttribute("aria-label", "Claim");
+  const fresh = el("option", null, "＋ New claim from this highlight");
+  fresh.value = "";
+  which.append(fresh);
+  const known = (clView.data && clView.data.claims) || [];
+  for (const c of known) {
+    const o = el("option", null, clShort(c.text, 70));
+    o.value = c.id;
+    which.append(o);
+  }
+  which.value = known.length ? known[0].id : ""; // an existing claim, if there is one
+  const rel = el("select");
+  rel.setAttribute("aria-label", "Relation");
+  for (const [r, label] of CL_RELATIONS) {
+    const o = el("option", null, label);
+    o.value = r;
+    rel.append(o);
+  }
+  const go = el("button", "primary", "Link");
+  go.type = "button";
+  go.addEventListener("click", async () => {
+    try { await loadClaims(); } catch (e) { setStatus("claims need a newer server: " + STALE_SERVER, "error"); return; }
+    const link = { paper_id: state.paperId, highlight_id: h.id, relation: rel.value, note: "" };
+    let claim = clView.data.claims.find((c) => c.id === which.value);
+    if (!claim) {
+      claim = { id: clNewId(), text: clShort(cleanHighlightText(h.text || h.note), 300), differ: "", gap: "",
+        from: { paper_id: state.paperId, highlight_id: h.id }, links: [] };
+      clView.data.claims.push(claim);
+    }
+    if (!claim.links.some((l) => l.paper_id === link.paper_id && l.highlight_id === link.highlight_id)) {
+      claim.links.push(link);
+    }
+    await saveClaims();
+    setStatus(`linked to “${clShort(claim.text, 40)}” as ${clRelLabel(link.relation).toLowerCase()}`);
+  });
+  form.append(which, rel, go);
+  const meta = card.querySelector(".hmeta");
+  meta.parentNode.insertBefore(form, meta.nextSibling);
+  which.focus();
+}
+
 // ---- Library data (shared by Home, Papers, Highlights) ---------------------
 
 const lib = {
@@ -204,7 +585,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "reader"];
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -253,7 +634,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Map", matrix: "Matrix", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Map", matrix: "Matrix", claims: "Claims", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -285,6 +666,11 @@ async function route() {
   } else if (r.view === "map") {
     // Status and tags change elsewhere; the server's layout cache makes this cheap.
     mapView.data = null;
+  } else if (r.view === "claims") {
+    // Evidence is resolved against highlights that may have changed: refetch,
+    // unless an edit is still waiting to be saved.
+    if (!clView.saveTimer) clView.data = null;
+    clView.focus = r.params.get("c") || null;
   }
   if (r.view === "reader") {
     if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
@@ -301,6 +687,7 @@ function renderCurrentView() {
   else if (currentView === "highlights") renderHighlightsView();
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
+  else if (currentView === "claims") renderClaimsView();
 }
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
@@ -580,7 +967,7 @@ async function renderMatrixView() {
     const link = el("a", null, row.title || row.paper_id);
     link.href = `#/paper/${encodeURIComponent(row.paper_id)}`;
     th.append(link);
-    const by = [byline(row), row.year].filter(Boolean).join(", ");
+    const by = byline(row); // already "Ying et al. · 2018"
     if (by) th.append(el("div", "muted", by));
     tr.append(th);
     for (const col of columns) tr.append(matrixCell(row, col));
@@ -1442,6 +1829,16 @@ function renderPaperInfo() {
   row("Library", p.tier === "private" ? "Private" : "Open access");
   row("PDF", p.has_pdf ? "On disk" : "Missing");
   row("Highlights", String((p.highlights || []).filter(hlListed).length));
+  const inClaims = [...new Map(claimsFor(p.paper_id).map((x) => [x.claim.id, x.claim])).values()];
+  if (inClaims.length) {
+    const box = el("span", "info-claims");
+    for (const cl of inClaims) {
+      const a = el("a", "hl-claim", clShort(cl.text, 48));
+      a.setAttribute("href", `#/claims?c=${encodeURIComponent(cl.id)}`);
+      box.append(a);
+    }
+    row("Claims", box);
+  }
   const c = state.cites;
   row("References", c && c.byKey.size ? `${c.byKey.size} parsed (${c.style === "numeric" ? "numbered" : "author–year"})` : "None parsed");
   row("Paper ID", p.paper_id);
@@ -6656,6 +7053,8 @@ function renderHighlights() {
       card.append(tagRow);
     }
     if (h.latex) card.append(highlightEquation(h, state.paperId));
+    const chips = claimChips(state.paperId, h.id);
+    if (chips) card.append(chips);
     const meta = el("div", "hmeta");
     meta.append(el("span", null, isInk ? inkMeta(h) : h.page ? "p." + h.page : "p.?"));
     const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
@@ -6666,6 +7065,11 @@ function renderHighlights() {
       toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta());
     });
     meta.append(edit);
+    const toClaim = el("button", "hl-edit-btn hl-claim-btn", "+ claim");
+    toClaim.type = "button";
+    toClaim.title = "Link this highlight to a claim: supports, challenges or extends it (#102)";
+    toClaim.addEventListener("click", (ev) => { ev.stopPropagation(); toggleClaimLinker(card, h); });
+    meta.append(toClaim);
     if (isInk) {
       // Off the lists, back to page markup only (it stays on the page).
       const off = el("button", "hl-edit-btn hl-pageonly-btn", "page only");
@@ -7262,6 +7666,27 @@ $("#mx-addcol").addEventListener("submit", async (e) => {
 });
 document.querySelectorAll("[data-export]").forEach((b) =>
   b.addEventListener("click", () => exportMatrix(b.dataset.export)));
+
+// --- Claims (#102)
+$("#cl-new").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("#cl-newtext");
+  const text = input.value.trim();
+  if (!text) return;
+  try { await loadClaims(); } catch (err) { setStatus("claims need a newer server: " + STALE_SERVER, "error"); return; }
+  clView.data.claims.push({ id: clNewId(), text, differ: "", gap: "", from: null, links: [] });
+  input.value = "";
+  await saveClaims();
+});
+$("#cl-question").addEventListener("input", () => {
+  if (!clView.data) return;
+  clView.data.question = $("#cl-question").value;
+  saveClaimsSoon();
+});
+document.querySelectorAll("[data-cl-export]").forEach((b) => b.addEventListener("click", async () => {
+  if (clView.saveTimer) await saveClaims({ rerender: false }); // export what is on screen
+  window.location.href = `/api/claims/export?format=${b.dataset.clExport}`;
+}));
 
 // --- BibTeX export / import (#59)
 $("#papers-checkarxiv").addEventListener("click", (e) => checkAllArxiv(e.currentTarget));

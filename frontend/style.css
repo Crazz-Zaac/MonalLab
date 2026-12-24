@@ -1269,3 +1269,62 @@ button.primary:disabled { opacity: .6; }
 .eq-crop { display: block; max-width: 100%; max-height: 84px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
 .eq-reread[hidden] { display: none; }
 .eq-reread { font-size: 12px; margin-right: auto; }
+
+/* Claims (#102). */
+.cl-q-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 0 4px; }
+.cl-question, .cl-field textarea, .cl-text {
+  width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.cl-question { font-size: 15px; resize: vertical; }
+.cl-new { margin: 12px 0; }
+.cl-new input { flex: 1; }
+.cl-candidates { margin: 8px 0 14px; }
+.cl-cand-head { margin: 0 0 6px; }
+.cl-cand { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 8px; font-size: 13px; }
+.cl-cand:hover { background: var(--panel-2); }
+.cl-cand-text { flex: 1; min-width: 0; }
+.cl-list { display: flex; flex-direction: column; gap: 14px; }
+.cl-empty { margin: 16px 0; }
+.cl-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.cl-card.flash { outline: 2px solid var(--accent); }
+.cl-head { display: flex; align-items: center; gap: 8px; }
+.cl-num { font-weight: 700; color: var(--muted); }
+.cl-text { flex: 1; font-size: 15px; font-weight: 600; border-color: transparent; background: none; padding: 4px 6px; }
+.cl-text:hover, .cl-text:focus { border-color: var(--line); background: var(--panel-2); }
+.cl-move { padding: 2px 8px; }
+.cl-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .cl-groups { grid-template-columns: 1fr; } }
+.cl-group { border-radius: 8px; padding: 8px; background: var(--panel-2); border-top: 3px solid var(--line); min-width: 0; }
+.cl-group[data-rel="supports"] { border-top-color: #4fae6b; }
+.cl-group[data-rel="challenges"] { border-top-color: #d9634c; }
+.cl-group[data-rel="extends"] { border-top-color: #5a8fd8; }
+.cl-rel { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.cl-none { margin: 0; font-size: 12px; }
+.cl-ev { display: flex; gap: 6px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.cl-ev:first-of-type { border-top: 0; }
+.cl-ev.missing { opacity: .6; }
+.cl-ev-link { flex: 1; min-width: 0; color: inherit; text-decoration: none; display: flex; flex-direction: column; gap: 2px; }
+.cl-ev-link:hover .cl-ev-text { text-decoration: underline; }
+.cl-ev-cite { font-weight: 600; font-size: 12px; }
+.cl-ev-text { color: var(--muted); }
+.cl-ev-rel { font-size: 11px; }
+.cl-ev-rm { padding: 0 6px; }
+.cl-add { align-self: flex-start; font-size: 12px; }
+.cl-picker { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.cl-results { display: flex; flex-direction: column; gap: 2px; }
+.cl-result { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; }
+.cl-result:hover { background: var(--panel-2); }
+.cl-result .cl-ev-cite { flex: none; }
+.cl-result .cl-ev-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-result-acts { display: flex; gap: 4px; flex: none; }
+.cl-result-acts button { font-size: 11px; padding: 2px 8px; }
+.cl-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.cl-field textarea { font-size: 13px; resize: vertical; }
+/* On highlight cards in the Reader, and in the Info tab. */
+.hl-claims, .info-claims { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.hl-claim { font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; }
+.hl-claim:hover { color: var(--text); border-color: var(--accent); }
+.hl-claim-form { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }
+.hl-claim-form select { font-size: 12px; max-width: 100%; }
+.hl .hl-claim-btn { opacity: .9; }

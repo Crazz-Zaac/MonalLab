@@ -73,6 +73,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></svg>
           <span>Matrix</span><span class="navcount" id="nav-matrix"></span>
         </a>
+        <a class="navlink" href="#/claims" data-view="claims" title="The literature by claim: what supports, challenges or extends each idea">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
+          <span>Claims</span><span class="navcount" id="nav-claims"></span>
+        </a>
       </nav>
 
       <!-- Vision is its own tool (image/video review), so it gets its own
@@ -352,6 +356,39 @@
             <button type="submit">Add column</button>
           </form>
           <div id="mx-wrap" class="mx-wrap"></div>
+        </div>
+      </section>
+
+      <!-- Claims (#102): the literature by idea. Each card is a claim with the
+           evidence that supports, challenges or extends it, why findings
+           differ and the gap left; the gaps lead to the research question. -->
+      <section id="view-claims" class="view page-view" aria-labelledby="cl-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="cl-h">Claims</h1>
+            <span class="muted" id="cl-count"></span>
+            <span class="spacer"></span>
+            <div class="seg" role="group" aria-label="Export the outline">
+              <button type="button" data-cl-export="md" title="A review outline in Markdown, with pandoc citations [@key]">Markdown</button>
+              <button type="button" data-cl-export="tex" title="A review outline in LaTeX, with \cite{key}">LaTeX</button>
+            </div>
+          </div>
+          <p class="muted mx-intro">
+            Organise the review by idea, not by paper: link highlights or whole papers
+            to a claim as supporting, challenging or extending it, say why findings
+            differ, and note the gap each claim leaves.
+          </p>
+          <label class="cl-q-label" for="cl-question">Research question</label>
+          <textarea id="cl-question" class="cl-question" rows="2"
+                    placeholder="What the gaps below lead to, e.g. When do GNNs beat simple baselines on large graphs?"></textarea>
+          <form class="filters cl-new" id="cl-new">
+            <label for="cl-newtext" class="visually-hidden">New claim</label>
+            <input id="cl-newtext" class="filter-input" type="text" autocomplete="off"
+                   placeholder="A new claim, e.g. GCNs beat classical baselines on citation graphs" />
+            <button type="submit" class="primary">Add claim</button>
+          </form>
+          <div id="cl-candidates" class="cl-candidates"></div>
+          <div id="cl-list" class="cl-list"></div>
         </div>
       </section>
 
