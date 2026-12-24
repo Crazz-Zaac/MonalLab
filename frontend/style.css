@@ -989,6 +989,11 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: va
 .reader { grid-template-columns: minmax(0, 1fr) 360px; }
 .panel { flex-direction: row-reverse; overflow: hidden; }
 .panel-body { flex: 1; min-width: 0; overflow-y: auto; }
+/* Folded: just the icon strip; the page takes the room. */
+:root[data-panel="folded"] .reader { grid-template-columns: minmax(0, 1fr) 57px; }
+:root[data-panel="folded"] .reader > .panel .panel-body { display: none; }
+:root[data-panel="folded"] .panel-head .tabs [role=tab][aria-selected="true"] { background: none; color: var(--muted); }
+:root[data-panel="folded"] .panel-head .tabs [role=tab][aria-selected="true"]:hover { background: var(--panel-2); color: var(--text); }
 .panel-head {
   position: static; flex: 0 0 56px; flex-direction: column; align-items: center;
   border-bottom: 0; border-left: 1px solid var(--line); padding: 8px 0;
