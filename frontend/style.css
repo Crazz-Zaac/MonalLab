@@ -351,7 +351,9 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
 .ptable .ptitle { font-weight: 600; color: var(--text); text-decoration: none; }
 .ptable .ptitle:hover { color: var(--sel-text); text-decoration: underline; }
 .ptable tr.nopdf .ptitle { color: var(--muted); font-weight: 500; }
-.ptable .pauthors { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.ptable .pauthors { font-size: var(--fs-s); color: var(--muted); margin-top: 3px; }
+.ptable .pvenue { font-family: var(--font-read); font-size: var(--fs-m); }
+.ptable .ptitle { font-size: 15.5px; }
 .ptable .num { font-variant-numeric: tabular-nums; }
 .th-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .th-sort:hover, .ptable th[aria-sort] { color: var(--text); }
@@ -379,17 +381,30 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
 .hl-group-h a { color: var(--text); text-decoration: none; }
 .hl-group-h a:hover { color: var(--sel-text); text-decoration: underline; }
 .hl-group-h .muted { font-size: 12px; font-weight: 400; }
+/* Highlight cards (Highlights page, Home): margin notes, as in the reader,
+   separated by hairlines rather than boxed one by one. */
 .hl-list { display: flex; flex-direction: column; gap: 8px; }
+#home-highlights { gap: 0; }
 .hlc {
-  position: relative; background: var(--panel); border: 1px solid var(--line);
-  border-left: 4px solid var(--mark); border-radius: 8px; padding: 10px 12px;
+  --hl-c: var(--mark);
+  position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px;
+  padding: 12px 14px 10px 6px; border-top: 1px solid var(--line);
 }
-.hl-list .hlc { background: var(--panel-2); }
-.hlc-text { margin: 0; }
+.hlc:first-child { border-top: 0; }
+.hlc > * { grid-column: 2; }
+.hlc > .hlc-page {
+  grid-column: 1; grid-row: 1 / span 30; align-self: stretch;
+  padding: 3px 9px 0 0; border-right: 3px solid var(--hl-c);
+  font-size: var(--fs-s); font-weight: 600; color: var(--muted); white-space: nowrap; text-align: right;
+}
+.hlc:hover { background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
+.hlc-text { margin: 0; font-family: var(--font-read); font-size: 15px; line-height: 1.5; }
+.hlc:not(.ink) > .hlc-text::before { content: "“"; }
+.hlc:not(.ink) > .hlc-text::after { content: "”"; }
 .hlc-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.hlc.compact .hlc-text.clamped { -webkit-line-clamp: 2; font-size: 13px; }
-.hlc-note { margin: 6px 0 0; font-size: 13px; font-style: italic; color: var(--muted); }
-.hlc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.hlc.compact .hlc-text.clamped { -webkit-line-clamp: 2; font-size: 14px; }
+.hlc-note { margin: 6px 0 0; font-size: var(--fs-m); font-style: italic; color: var(--muted); }
+.hlc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; font-size: var(--fs-s); color: var(--muted); min-height: 26px; }
 .hlc-paper { color: var(--text); }
 .hlc .tag, .tag {
   padding: 0 7px; border-radius: 9px; background: var(--panel-2);
@@ -440,15 +455,22 @@ h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; 
 }
 .hl:focus-visible { outline: 2px solid var(--sel-text); outline-offset: 1px; }
 .hlc .score { font-variant-numeric: tabular-nums; color: var(--sel-text); }
-.hlc-actions { margin-left: auto; display: flex; gap: 6px; }
-.hlc-actions button, .hlc-actions .open { font-size: 12px; padding: 3px 9px; border-radius: 6px; }
-.hlc-actions .open {
-  text-decoration: none; background: var(--sel-dim); color: var(--text);
-  border: 1px solid var(--sel-dim); font-weight: 600;
+/* The card's buttons: shown on hover and keyboard focus, their space kept so
+   nothing moves; always shown where there is no hover (touch). */
+.hlc-actions { margin-left: auto; display: flex; gap: 4px; }
+.hlc-actions button, .hlc-actions .open {
+  font-size: var(--fs-s); padding: 3px 9px; border-radius: var(--radius-s);
+  background: none; border: 1px solid transparent; color: var(--muted); text-decoration: none;
+}
+.hlc-actions button:hover, .hlc-actions .open:hover { background: var(--panel-2); color: var(--text); }
+.hlc-actions .open { color: var(--sel-text); font-weight: 600; }
+@media (hover: hover) {
+  .hlc-actions { opacity: 0; }
+  .hlc:hover .hlc-actions, .hlc:focus-within .hlc-actions { opacity: 1; }
 }
 .hlc .more { margin-top: 4px; padding: 0 4px; font-size: 12px; background: none; border: none; color: var(--sel-text); cursor: pointer; }
-.hlc .stretched { position: absolute; inset: 0; border-radius: 8px; }
-.hlc.compact:hover { border-color: var(--sel-dim); }
+.hlc .stretched { position: absolute; inset: 0; }
+.hlc .stretched:focus-visible { outline-offset: -2px; }
 
 /* ---- Reader ---------------------------------------------------------------- */
 /* minmax(0, 1fr) clamps the single row to the viewport instead of letting it
@@ -670,7 +692,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 .hlc-pick { position: absolute; top: 10px; right: 10px; margin: 0; width: 16px; height: 16px; cursor: pointer; }
 /* Keep the text clear of the checkbox in the top-right corner. */
 .hlc.selectable > .hlc-text, .hlc.selectable > .hlc-note { padding-right: 26px; }
-.hlc.picked { border-color: var(--sel-dim); background: var(--panel-2); }
+.hlc.picked { background: color-mix(in srgb, var(--sel) 10%, transparent); }
 
 /* A saved highlight, briefly outlined after the evidence view jumps to it. */
 .hl-flash {
@@ -748,15 +770,26 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 
 /* --- Reading status (#62) --- */
 .status-cell { white-space: nowrap; }
+/* A pill in the status's colour; unset is a dashed outline that steps back, so
+   a set status stands out in a long list. The chevron is drawn in currentColor. */
 .status-select {
-  font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 6px;
-  background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+  --st: var(--muted);
+  appearance: none; -webkit-appearance: none;
+  font: inherit; font-size: var(--fs-s); font-weight: 600; line-height: 1.2;
+  padding: 3px 22px 3px 10px; border-radius: 999px; cursor: pointer;
+  color: var(--st); border: 1px solid color-mix(in srgb, var(--st) 45%, transparent);
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 12px) 50% / 4px 4px no-repeat,
+    linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 8px) 50% / 4px 4px no-repeat,
+    color-mix(in srgb, var(--st) 12%, transparent);
 }
-.status-select:hover { border-color: var(--sel-dim); }
-/* Unset reads as muted, so a set status stands out in a long list. */
-.status-select[data-status=""] { color: var(--muted); }
-.status-select[data-status="read"],
-.status-select[data-status="cited"] { color: var(--sel-text); }
+.status-select:hover { border-color: var(--st); }
+.status-select[data-status=""] { border-style: dashed; background-color: transparent; font-weight: 500; }
+.status-select[data-status="to-read"] { --st: var(--info); }
+.status-select[data-status="skimmed"] { --st: var(--notice); }
+.status-select[data-status="read"] { --st: var(--ok); }
+.status-select[data-status="cited"] { --st: var(--link); }
+.status-select option { color: var(--text); background: var(--panel); }
 
 /* --- Section outline (#65) --- */
 .cur-section {
@@ -1520,3 +1553,12 @@ button.primary:disabled { opacity: .6; }
 .hl-claim-form { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }
 .hl-claim-form select { font-size: 12px; max-width: 100%; }
 .hl .hl-claim-btn { opacity: .9; }
+
+/* Papers: Add paper is the page's main action; the library tools beside it
+   are outlined, so one button leads. */
+.ptab-acts > button:not(.primary), .ptab-acts > .fbtn { background: transparent; }
+.ptab-acts > button:not(.primary):hover, .ptab-acts > .fbtn:hover { background: var(--panel-2); }
+.ptable .pauthors .pill { margin-left: 4px; }
+/* The highlight count: a number that leads to the paper's highlights. */
+.ptable .num a { color: var(--text); font-weight: 600; text-decoration: none; }
+.ptable .num a:hover { color: var(--sel-text); text-decoration: underline; }

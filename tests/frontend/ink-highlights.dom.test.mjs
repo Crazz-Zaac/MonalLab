@@ -99,11 +99,12 @@ test("an ink card reads its note and 'p.4 · ink · circled'", async () => {
   const c = cardFor(h, "h_2");
   assert.equal(c.classList.contains("ink"), true);
   assert.equal(c.querySelector(".hlc-text").textContent, "✎ the weak result");
-  assert.match(c.querySelector(".hlc-meta").textContent, /p\.4 · ink · circled/);
+  assert.equal(c.querySelector(".hlc-page").textContent, "p. 4");
+  assert.match(c.querySelector(".hlc-meta").textContent, /ink · circled/);
   assert.equal(c.querySelectorAll(".hlc-note").length, 0, "the note isn't shown twice");
   const bare = cardFor(h, "h_3");
   assert.equal(bare.querySelector(".hlc-text").textContent, "✎ Pen mark", "no note: what kind of mark");
-  assert.match(bare.querySelector(".hlc-meta").textContent, /p\.4 · ink · drawn/);
+  assert.match(bare.querySelector(".hlc-meta").textContent, /ink · drawn/);
   assert.equal(cardFor(h, "h_1").classList.contains("ink"), false);
   assert.equal(cardFor(h, "h_1").querySelectorAll(".ink-preview").length, 0);
 });
