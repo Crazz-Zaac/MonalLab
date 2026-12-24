@@ -78,12 +78,13 @@ function fillsOf(h) {
 test("the map fetches /api/map, counts what it shows, and lists clusters as links", async () => {
   const h = await openMap();
   assert.deepEqual(sent(h), ["GET /api/map"]);
-  assert.equal(text(h, "#map-count"), "3 papers · 2 clusters · 1 suggested");
+  assert.equal(text(h, "#map-count"), "3 papers in 2 clusters, 1 suggested");
   assert.equal(h.$("#map-note").hidden, true);
   assert.equal(h.document.title, "Topic map · MonalLab");
 
   const clusters = [...h.$$(".map-cluster summary")].map((s) => s.textContent);
-  assert.deepEqual(clusters, ["graph · node · message 2", "speech · audio · phoneme 1"]);
+  // Maps saved before labels became comma lists read the new way too.
+  assert.deepEqual(clusters, ["graph, node, message 2", "speech, audio, phoneme 1"]);
   const links = [...h.$$(".map-paper")].map((a) => a.href);
   assert.deepEqual(links, ["#/paper/gcn", "#/paper/gat", "#/paper/wav"]);
   // The suggestion sits under the cluster whose papers cite it.
@@ -94,7 +95,7 @@ test("the map fetches /api/map, counts what it shows, and lists clusters as link
   const draws = h.$("#map-canvas").draws;
   assert.equal(draws.filter((d) => d.op === "arc").length, 2 + 1 + 3);
   assert.deepEqual(draws.filter((d) => d.op === "fillText").map((d) => d.text),
-    ["graph · node · message", "speech · audio · phoneme", "GCN", "WaveNet", "GAT"]);
+    ["graph, node, message", "speech, audio, phoneme", "GCN", "WaveNet", "GAT"]);
 });
 
 test("without Ollama the server's explanation is shown; an empty library says how to start", async () => {
@@ -184,7 +185,7 @@ test("hover names the dot under the pointer", async () => {
   const h = await openMap();
   pointer(h, "pointermove", at(h, MAP.papers[2]));
   assert.equal(h.$("#map-tip").hidden, false);
-  assert.match(text(h, "#map-tip"), /^WaveNet2016 · speech · audio · phoneme$/);
+  assert.match(text(h, "#map-tip"), /^WaveNet2016\. Topic: speech, audio, phoneme$/);
   pointer(h, "pointermove", [5, 5]);
   assert.equal(h.$("#map-tip").hidden, true);
 });

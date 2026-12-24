@@ -550,7 +550,7 @@ def compute_layout(
         members = [p for p, lab in zip(points, labels) if lab == c]
         clusters.append({
             "id": c,
-            "label": " · ".join(words) or f"cluster {c + 1}",
+            "label": ", ".join(words) or f"cluster {c + 1}",
             "terms": words,
             "size": len(members),
             "x": math.fsum(p[0] for p in members) / len(members),

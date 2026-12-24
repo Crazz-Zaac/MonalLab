@@ -233,8 +233,16 @@ async function renderClaimsView() {
       + "Fix the file and reload, or carry on: saving keeps it as claims.json.unreadable-… beside it."));
   }
   if (!d.claims.length) {
-    list.append(el("p", "muted cl-empty",
-      "No claims yet. Add one above, or tag a highlight “claim” while reading and make it a claim here."));
+    // What the page is for, and two ways to begin.
+    const empty = el("div", "cl-empty");
+    empty.append(el("p", "cl-empty-h", "No claims yet"));
+    const steps = el("ol", "cl-empty-steps");
+    steps.append(
+      el("li", null, "Write a claim your review makes in the box above, e.g. “Hyperbolic embeddings suit tree-like graphs”."),
+      el("li", null, "Or tag a highlight “claim” while reading: it shows up here, ready to make a claim of."),
+      el("li", null, "Then link highlights or whole papers to it as supporting, challenging or extending it."));
+    empty.append(steps);
+    list.append(empty);
   }
   d.claims.forEach((c, i) => list.append(claimCard(c, i)));
   if (clView.focus) {
@@ -559,7 +567,7 @@ async function ensureHighlights() {
 const byline = (p) => {
   const a = (p && p.authors) || [];
   const who = a.length ? a[0].split(/\s+/).pop() + (a.length > 1 ? " et al." : "") : "Unknown authors";
-  return who + (p && p.year ? " · " + p.year : "");
+  return who + (p && p.year ? ` (${p.year})` : "");
 };
 
 function timeAgo(ms) {
@@ -1203,18 +1211,27 @@ async function renderHome() {
   const notStarted = papers.filter((p) => !p.n_highlights && !mem[p.paper_id]).length;
   const missing = papers.filter((p) => !p.has_pdf).length;
 
+  // The library in a sentence, and what needs doing, only when something does.
   const stats = $("#home-stats");
   stats.innerHTML = "";
-  const tile = (n, label, sub, href) => {
-    const a = el("a", "stat");
+  const link = (text, href) => {
+    const a = el("a", null, text);
     a.href = href;
-    a.append(el("span", "stat-n", String(n)), el("span", "stat-l", label), el("span", "stat-s", sub));
-    stats.append(a);
+    return a;
   };
-  tile(papers.length, "Papers", "in your library", "#/papers");
-  tile(total, "Highlights", `across ${papers.filter((p) => p.n_highlights).length} papers`, "#/highlights");
-  tile(notStarted, "Not started", "no highlights, never opened", "#/papers?show=nohl");
-  tile(missing, "Missing PDF", "metadata only", "#/papers?show=nopdf");
+  const withHl = papers.filter((p) => p.n_highlights).length;
+  const summary = el("p", "home-summary");
+  if (!papers.length) summary.append("Your library is empty.");
+  else {
+    summary.append(link(plural(papers.length, "paper"), "#/papers"), " and ",
+      link(plural(total, "highlight"), "#/highlights"), " in your library");
+    summary.append(total ? `, across ${plural(withHl, "paper")}.` : ".");
+  }
+  stats.append(summary);
+  const todo = el("p", "home-todo");
+  if (notStarted) todo.append(link(`${plural(notStarted, "paper")} not started`, "#/papers?show=nohl"));
+  if (missing) todo.append(link(`${plural(missing, "paper")} without a PDF`, "#/papers?show=nopdf"));
+  if (todo.childNodes.length) stats.append(todo);
 
   // Resume reading: where you stopped, most recent first.
   const cont = $("#home-continue");
@@ -1238,7 +1255,7 @@ async function renderHome() {
     fill.style.width = r.pages ? Math.max(3, Math.round((100 * r.page) / r.pages)) + "%" : "3%";
     bar.append(fill);
     a.append(bar, el("span", "cont-foot",
-      `${r.pages ? `Page ${r.page} of ${r.pages}` : `Page ${r.page}`} · ${timeAgo(r.t)}`));
+      `${r.pages ? `Page ${r.page} of ${r.pages}` : `Page ${r.page}`}, ${timeAgo(r.t).toLowerCase()}`));
     cont.append(a);
   }
 
@@ -1255,7 +1272,7 @@ async function renderHome() {
       const a = el("a", "mini" + (p.has_pdf ? "" : " nopdf"));
       a.href = `#/paper/${encodeURIComponent(p.paper_id)}`;
       a.append(el("span", "mini-title", p.title || p.paper_id),
-        el("span", "mini-meta", `${byline(p)} · ${p.n_highlights} highlight${p.n_highlights === 1 ? "" : "s"}${p.has_pdf ? "" : " · no PDF"}`));
+        el("span", "mini-meta", `${byline(p)}, ${plural(p.n_highlights, "highlight")}${p.has_pdf ? "" : ", no PDF"}`));
       pbox.append(a);
     }
   } catch (e) {
@@ -5379,12 +5396,13 @@ function showMapTip(hit) {
   const tip = $("#map-tip");
   if (!hit) { tip.hidden = true; return; }
   const p = hit.p;
-  const bits = [p.year, hit.kind === "suggested"
-    ? `suggested · cited by ${p.cited_by_library} of your papers`
-    : (mapView.data.clusters[p.cluster] || {}).label].filter(Boolean);
+  const where = hit.kind === "suggested"
+    ? `Suggested: cited by ${p.cited_by_library} of your papers`
+    : (mapView.data.clusters[p.cluster] || {}).label;
+  const bits = [p.year, where ? (hit.kind === "suggested" ? where : `Topic: ${where}`) : ""].filter(Boolean);
   tip.textContent = "";
   tip.append(el("strong", null, p.title || p.paper_id || p.openalex_id));
-  if (bits.length) tip.append(el("span", "muted", bits.join(" · ")));
+  if (bits.length) tip.append(el("span", "muted", bits.join(". ")));
   tip.hidden = false;
   const { w, h } = mapView.size;
   const tw = tip.offsetWidth || 260, th = tip.offsetHeight || 48;
@@ -5650,6 +5668,8 @@ async function renderMapView(refresh) {
     count.textContent = refresh ? "recomputing…" : "loading…";
     try {
       mapView.data = await api("/api/map" + (refresh ? "?refresh=true" : ""));
+      // Maps computed before cluster labels became comma lists ("graph · node").
+      for (const c of mapView.data.clusters || []) c.label = String(c.label || "").split(" · ").join(", ");
       mapView.error = "";
     } catch (e) {
       mapView.data = null;
@@ -5671,8 +5691,8 @@ async function renderMapView(refresh) {
     note.textContent = "No papers yet. Add some (or run `monal seed`) and they will appear here.";
     note.hidden = false;
   } else {
-    count.textContent = `${d.papers.length} papers · ${d.clusters.length} clusters`
-      + ((d.suggested || []).length ? ` · ${d.suggested.length} suggested` : "");
+    count.textContent = `${plural(d.papers.length, "paper")} in ${plural(d.clusters.length, "cluster")}`
+      + ((d.suggested || []).length ? `, ${d.suggested.length} suggested` : "");
     if (d.message) { note.textContent = d.message; note.hidden = false; }
   }
   renderMapTagOptions();
@@ -6954,7 +6974,7 @@ async function offerLatexFor(h, meta) {
 // so the caption pastes into a document that \input's that file.
 function figureCaptionText(fig) {
   const p = state.paper || {};
-  const who = [byline(p), p.venue].filter(Boolean).join(" · ");
+  const who = [byline(p), p.venue].filter(Boolean).join(", ");
   return `${fig.label}: ${fig.caption}\n— ${p.title || p.paper_id}${who ? ", " + who : ""}`
     + `, p. ${fig.page}. \\cite{${p.paper_id}}`;
 }
