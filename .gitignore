@@ -237,6 +237,10 @@ literature/
 # CAN be committed in a research project — but this repo is MonalLab's source,
 # where it would just be local library data, like literature/ above.
 /matrix.json
+# The same goes for the argument map and the app's settings (trash retention),
+# written at the project root when this checkout is used as a library.
+/claims.json
+/settings.json
 
 # Local Docker workspace mount
 /workspace/
