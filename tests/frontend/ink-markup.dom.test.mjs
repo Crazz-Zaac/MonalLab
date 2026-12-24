@@ -699,7 +699,7 @@ test("the Highlight tool's eraser takes text highlights too, but not saved figur
   await drawOn(h, 1, [[r.x + r.w / 2, r.y + r.h / 2], [r.x + r.w / 2 + 0.01, r.y + r.h / 2]]);
 
   assert.deepEqual(deletes(asked), ["h_text"]);
-  assert.match(h.$("#status").textContent, /highlight erased/);
+  assert.match(h.$("#status").textContent, /Highlight erased, to the trash\./);
 });
 
 // --- your own highlight colour, for text highlights too -------------------------------

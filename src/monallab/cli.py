@@ -553,9 +553,18 @@ def cmd_trash_list(args) -> None:
         print("the trash is empty")
         return
     for m in entries:
+        when = f"deleted {m['deleted_at'][:16].replace('T', ' ')}"
+        if m.get("expires_at"):
+            when += f", gone for good after {m['expires_at'][:10]}"
+        if m["kind"] == "highlight":
+            h = m.get("highlight", {})
+            text = (h.get("text") or h.get("note") or "a mark").replace("\n", " ")
+            page = f", p. {h['page']}" if h.get("page") else ""
+            print(f"{m['entry']}\n  highlight from {m['title']}{page}: “{text[:60]}”  ({when})")
+            continue
         what = "PDF of" if m["kind"] == "pdf" else "paper"
         print(f"{m['entry']}\n  {what} {m['title']}  ({_size(m['bytes'])}, "
-              f"{len(m['files'])} file(s), deleted {m['deleted_at'][:16].replace('T', ' ')})")
+              f"{len(m['files'])} file(s), {when})")
 
 
 def cmd_trash_restore(args) -> None:
@@ -567,6 +576,11 @@ def cmd_trash_restore(args) -> None:
         raise SystemExit(f"no trash entry: {args.entry} (see `monal trash list`)") from None
     except trash.TrashError as e:
         raise SystemExit(f"not restored: {e}") from None
+    if out["kind"] == "highlight":
+        print(f"restored highlight {out['restored'][0]} to {out['title']}")
+        if out["index"]["note"]:
+            print(f"  {out['index']['note']}")
+        return
     for path in out["restored"]:
         print(f"restored {path}")
     if out["kind"] == "paper" and out["n_highlights"]:

@@ -117,31 +117,58 @@ def rebuild(db: sqlite3.Connection, project) -> int:
     vectors = embed(texts)
     count = 0
     for (paper, h, _payload), vec in zip(rows, vectors):
-        cur = db.execute(
-            """
-            INSERT INTO highlights
-                (paper_id, highlight_id, text, note, page, color, tags,
-                 title, authors, year, venue, doi, access_tier, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """,
-            (
-                paper.paper_id, h.id, h.text, h.note, h.page, h.color,
-                ",".join(h.tags), paper.title, ", ".join(paper.authors),
-                paper.year, paper.venue, paper.doi, paper.access_tier, h.created_at,
-            ),
-        )
-        rid = cur.lastrowid
-        db.execute(
-            "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
-            (rid, sqlite_vec.serialize_float32(vec)),
-        )
-        db.execute(
-            "INSERT INTO fts_highlights(rowid, text, note) VALUES (?, ?, ?)",
-            (rid, fts_text(h), h.note),
-        )
+        _insert(db, paper, h, vec, sqlite_vec)
         count += 1
     db.commit()
     return count
+
+
+def _insert(db: sqlite3.Connection, paper, h, vec, sqlite_vec) -> None:
+    cur = db.execute(
+        """
+        INSERT INTO highlights
+            (paper_id, highlight_id, text, note, page, color, tags,
+             title, authors, year, venue, doi, access_tier, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            paper.paper_id, h.id, h.text, h.note, h.page, h.color,
+            ",".join(h.tags), paper.title, ", ".join(paper.authors),
+            paper.year, paper.venue, paper.doi, paper.access_tier, h.created_at,
+        ),
+    )
+    rid = cur.lastrowid
+    db.execute(
+        "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
+        (rid, sqlite_vec.serialize_float32(vec)),
+    )
+    db.execute(
+        "INSERT INTO fts_highlights(rowid, text, note) VALUES (?, ?, ?)",
+        (rid, fts_text(h), h.note),
+    )
+
+
+def index_one(db: sqlite3.Connection, paper, h) -> int:
+    """Add one highlight to the index (a restored one), embedding just it.
+
+    Returns 1 when added, 0 when it has nothing to embed. Raises what the
+    embedder raises (Ollama down): the caller decides how to report that.
+    """
+    import sqlite_vec
+
+    payload = embed_payload(h)
+    if not payload or not h.in_lists:
+        return 0
+    [vec] = embed([payload])
+    # A stale row for the same highlight would be found twice: drop it first.
+    old = [r[0] for r in db.execute(
+        "SELECT rowid FROM highlights WHERE paper_id = ? AND highlight_id = ?",
+        (paper.paper_id, h.id))]
+    for table in ("vec_highlights", "fts_highlights", "highlights"):
+        db.executemany(f"DELETE FROM {table} WHERE rowid = ?", [(r,) for r in old])
+    _insert(db, paper, h, vec, sqlite_vec)
+    db.commit()
+    return 1
 
 
 def index_overview(db) -> dict:

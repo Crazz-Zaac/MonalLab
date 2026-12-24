@@ -308,10 +308,24 @@ def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
     return cached
 
 
+def _purge_trash(proj: Project) -> None:
+    """Delete for good what has been in the trash longer than TRASH_DAYS.
+
+    Never stops the app from starting: the trash listing purges again anyway.
+    """
+    from ..core import trash
+
+    try:
+        trash.purge_expired(proj)
+    except OSError:
+        pass
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
     app = FastAPI(title="MonalLab", version=__version__)
+    _purge_trash(proj)
 
     # Compress text responses (the 1.1 MB PDF.js worker and 320 KB main build
     # shrink several-fold); already-compressed PDFs/images gain little but stay
@@ -611,6 +625,11 @@ def create_app(project: Project | None = None) -> FastAPI:
     def delete_paper(paper_id: str) -> dict[str, Any]:
         """Move the paper (PDFs and sidecar) to the trash; drop it from the index."""
         return _trash_delete(paper_id, pdf_only=False)
+
+    @app.get("/api/trash/settings")
+    def trash_settings() -> dict[str, Any]:
+        """How long the trash keeps things (0: until emptied by hand)."""
+        return {"days": config.TRASH_DAYS}
 
     @app.get("/api/trash")
     def list_trash() -> list[dict[str, Any]]:
@@ -1176,19 +1195,21 @@ def create_app(project: Project | None = None) -> FastAPI:
         return {"vocabulary": list(config.RESEARCH_TAGS), "used": used}
 
     @app.delete("/api/papers/{paper_id}/highlights/{highlight_id}")
-    def delete_highlight(paper_id: str, highlight_id: str) -> dict[str, Any]:
-        sc, _tier, paper = _resolve(proj, paper_id)
-        before = len(paper.highlights)
-        paper.highlights = [h for h in paper.highlights if h.id != highlight_id]
-        if len(paper.highlights) == before:
-            raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}")
-        save_sidecar(paper, sc)
-        # Out of search too, straight away: otherwise a deleted highlight keeps
-        # turning up in results until the next Reindex.
-        from ..core.trash import remove_from_index
+    def delete_highlight(
+        paper_id: str, highlight_id: str, permanent: bool = False
+    ) -> dict[str, Any]:
+        """Move a highlight to the trash (30 days, then gone) and out of search.
 
-        index = remove_from_index(proj, paper.paper_id, highlight_id)
-        return {"n_highlights": _n_listed(paper), "index": index}
+        Returns the trash entry, so the page can offer Undo, and the paper's
+        new count. ``permanent`` skips the trash: Ctrl+Z on a mark just made.
+        """
+        from ..core import trash
+
+        _sc, _tier, paper = _resolve(proj, paper_id)
+        try:
+            return trash.delete_highlight(proj, paper.paper_id, highlight_id, keep=not permanent)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"unknown highlight: {highlight_id}") from e
 
     @app.get("/api/search")
     def search(q: str, mode: str = "semantic", k: int = 8, tier: str | None = None):

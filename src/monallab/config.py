@@ -11,6 +11,9 @@ import os
 # Pull the model once with:  ollama pull nomic-embed-text
 EMBED_MODEL = os.environ.get("MONAL_EMBED_MODEL", "nomic-embed-text")
 EMBED_DIM = int(os.environ.get("MONAL_EMBED_DIM", "768"))  # nomic-embed-text -> 768
+# Days a deleted paper, PDF or highlight stays in the trash before it is
+# deleted for good (on the next listing of the trash, or the next start).
+TRASH_DAYS = int(os.environ.get("MONAL_TRASH_DAYS", "30"))
 OLLAMA_URL = os.environ.get("MONAL_OLLAMA_URL", "http://localhost:11434").rstrip("/")
 
 # --- Equations as LaTeX (#64) ------------------------------------------------

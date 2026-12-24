@@ -1,4 +1,4 @@
-"""Deleting a paper's PDF, or the whole paper, into a recoverable trash (#81).
+"""Deleting a paper's PDF, the whole paper, or one highlight into a recoverable trash (#81).
 
 Two operations, kept apart on purpose, because the JSON sidecar is the durable
 asset and the PDF is replaceable:
@@ -8,10 +8,15 @@ asset and the PDF is replaceable:
   opens the paper and shows them.
 * **delete the paper** — the PDFs *and* the sidecar go, so its highlights and
   notes go with it, and they leave the search index.
+* **delete a highlight** — it leaves the paper's sidecar and the search index;
+  the trash entry holds the highlight itself (no files), and restoring puts it
+  back in its place, searchable again when Ollama is up.
 
 Nothing is unlinked: files are moved to ``.monal/trash/<entry>/`` with a
 ``manifest.json`` saying where each came from, and :func:`restore` puts them
-back. Only :func:`empty` deletes for good, and only the CLI offers it.
+back. Entries older than ``config.TRASH_DAYS`` (30) are deleted for good by
+:func:`purge_expired`, run whenever the trash is listed and when the app
+starts; otherwise only :func:`empty` deletes for good, and only the CLI offers it.
 
 Derived data for the paper is removed, not trashed, because it is rebuilt on
 demand: the repaired-PDF copy, the parsed bibliography, figures, outline and
@@ -26,12 +31,12 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .. import config
-from ..schemas import load_sidecar
+from ..schemas import Highlight, load_sidecar, save_sidecar
 
 TRASH_DIR = "trash"
 MANIFEST = "manifest.json"
@@ -230,8 +235,15 @@ def _manifest(d: Path) -> dict[str, Any]:
     return json.loads((d / MANIFEST).read_text(encoding="utf-8"))
 
 
-def list_trash(project: Any) -> list[dict[str, Any]]:
-    """Every trash entry's manifest, newest first."""
+def _deleted_at(m: dict[str, Any]) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(m["deleted_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _entries(project: Any) -> list[tuple[Path, dict[str, Any]]]:
     root = trash_root(project)
     if not root.exists():
         return []
@@ -239,20 +251,136 @@ def list_trash(project: Any) -> list[dict[str, Any]]:
     for d in root.iterdir():
         if d.is_dir() and (d / MANIFEST).is_file():
             try:
-                out.append(_manifest(d))
+                out.append((d, _manifest(d)))
             except (OSError, ValueError):
                 continue
+    return out
+
+
+def purge_expired(project: Any, days: int | None = None, now: datetime | None = None) -> list[str]:
+    """Delete for good the entries older than ``days`` (``config.TRASH_DAYS``).
+
+    An entry whose date can't be read is kept: only a known age expires.
+    Returns the names of the entries deleted.
+    """
+    days = config.TRASH_DAYS if days is None else days
+    if days <= 0:
+        return []  # 0 or less: keep everything until emptied by hand
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    gone = []
+    for d, m in _entries(project):
+        t = _deleted_at(m)
+        if t is not None and t < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d.name)
+    return gone
+
+
+def list_trash(project: Any, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every trash entry's manifest, newest first, after purging expired ones.
+
+    Each carries ``expires_at``: when it will be deleted for good.
+    """
+    purge_expired(project, now=now)
+    out = []
+    for _d, m in _entries(project):
+        t = _deleted_at(m)
+        if t is not None and config.TRASH_DAYS > 0:
+            m["expires_at"] = (t + timedelta(days=config.TRASH_DAYS)).isoformat()
+        out.append(m)
     return sorted(out, key=lambda m: m.get("deleted_at", ""), reverse=True)
+
+
+def delete_highlight(
+    project: Any, paper_id: str, highlight_id: str, *, keep: bool = True
+) -> dict[str, Any]:
+    """Move one highlight out of its paper into the trash; drop it from search.
+
+    ``keep=False`` skips the trash: for taking back a mark just made (Ctrl+Z),
+    which nobody means to keep. Raises KeyError for an unknown paper or
+    highlight.
+    """
+    found = locate(project, paper_id)
+    if found is None:
+        raise KeyError(paper_id)
+    sidecar, tier = found
+    paper = load_sidecar(sidecar)
+    at = next((i for i, h in enumerate(paper.highlights) if h.id == highlight_id), None)
+    if at is None:
+        raise KeyError(highlight_id)
+    h = paper.highlights[at]
+    now = datetime.now(timezone.utc)
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{paper_id}-highlight-{highlight_id}"
+    dest = trash_root(project) / entry
+    manifest = {
+        "entry": entry, "kind": "highlight", "paper_id": paper_id, "title": paper.title,
+        "tier": tier, "deleted_at": now.isoformat(), "files": [],
+        "highlight": h.to_dict(), "position": at,
+    }
+    # The manifest holds the highlight, so it is written before the sidecar
+    # changes: an interrupted delete loses nothing.
+    if keep:
+        dest.mkdir(parents=True)
+        (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    else:
+        manifest["entry"] = None
+    del paper.highlights[at]
+    save_sidecar(paper, sidecar)
+    manifest["index"] = remove_from_index(project, paper_id, highlight_id)
+    manifest["n_highlights"] = sum(1 for x in paper.highlights if x.in_lists)
+    return manifest
+
+
+def _restore_highlight(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    found = locate(project, m["paper_id"])
+    if found is None:
+        raise TrashError(
+            f"its paper “{m.get('title') or m['paper_id']}” is not in the library; "
+            "restore it first")
+    sidecar, _tier = found
+    paper = load_sidecar(sidecar)
+    h = Highlight.from_dict(m["highlight"])
+    if any(x.id == h.id for x in paper.highlights):
+        raise RestoreConflict(f"{m['paper_id']} already has a highlight {h.id}")
+    at = min(int(m.get("position", len(paper.highlights))), len(paper.highlights))
+    paper.highlights.insert(at, h)
+    save_sidecar(paper, sidecar)
+    shutil.rmtree(d)
+    return {**m, "restored": [h.id], "index": add_to_index(project, paper, h)}
+
+
+def add_to_index(project: Any, paper: Any, h: Any) -> dict[str, Any]:
+    """Put one restored highlight back in search. Needs Ollama to embed it.
+
+    Never raises: when it can't, the note says a Reindex will.
+    """
+    if not h.in_lists:
+        return {"added": 0, "note": ""}
+    try:
+        from ..storage.index import connect, index_one
+
+        db = connect(project.index_db)
+    except Exception as e:  # noqa: BLE001
+        return {"added": 0, "note": f"not searchable yet ({e}); Reindex to add it"}
+    try:
+        return {"added": index_one(db, paper, h), "note": ""}
+    except Exception as e:  # noqa: BLE001  (Ollama down, model missing)
+        return {"added": 0, "note": f"not searchable yet ({e}); Reindex to add it"}
+    finally:
+        db.close()
 
 
 def restore(project: Any, entry: str) -> dict[str, Any]:
     """Move an entry's files back where they were, and drop the entry.
 
     Refuses, moving nothing, if any destination already exists or a manifest
-    path would land outside the literature folder.
+    path would land outside the literature folder. A highlight goes back into
+    its paper, where it was in the list.
     """
     d = _entry_dir(project, entry)
     m = _manifest(d)
+    if m.get("kind") == "highlight":
+        return _restore_highlight(project, d, m)
     literature = project.literature.resolve()
     pairs = []
     for f in m["files"]:
