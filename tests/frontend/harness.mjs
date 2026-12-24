@@ -69,6 +69,7 @@ export function load({ pdf = fakePdf() } = {}) {
     clipboard: [],      // strings
     observed: [],       // elements handed to IntersectionObserver.observe
     observers: [],
+    resizeObservers: [], // ResizeObservers, with the elements they watch
   };
   /** Queue of responses for api(); each entry is { ok, status, json }. */
   const responses = [];
@@ -126,6 +127,13 @@ export function load({ pdf = fakePdf() } = {}) {
       getDocument: () => ({ promise: Promise.resolve(pdf) }),
       renderTextLayer: () => ({ promise: Promise.resolve() }),
     },
+    // Never fires by itself; a test calls ro.cb([{ contentRect: { width } }]).
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; this.elements = []; calls.resizeObservers.push(this); }
+      observe(el) { this.elements.push(el); }
+      unobserve(el) { this.elements = this.elements.filter((e) => e !== el); }
+      disconnect() { this.elements = []; }
+    },
     IntersectionObserver: class {
       constructor(cb, opts) {
         this.cb = cb;
@@ -142,7 +150,6 @@ export function load({ pdf = fakePdf() } = {}) {
         this.cb(targets.map((target) => ({ target, isIntersecting: true })), this);
       }
     },
-    ResizeObserver: class { observe() {} disconnect() {} },
     // Frames run on the next tick; await h.settle() to let them draw.
     requestAnimationFrame: (fn) => setTimeout(() => fn(0), 0),
     // For `v instanceof Node` (renderPaperInfo); minidom's elements are the nodes.

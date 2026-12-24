@@ -18,19 +18,21 @@ const MAX_SCALE = 4.0;
 const MAX_FIT_WIDTH = 900;
 const clampScale = (s) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
 
-// Translucent fills for drawing saved highlights back onto the page.
-const HL_COLORS = {
-  yellow: "rgba(255, 213, 74, 0.38)",
-  green: "rgba(120, 220, 120, 0.38)",
-  blue: "rgba(120, 180, 255, 0.38)",
-  pink: "rgba(255, 140, 190, 0.38)",
-  orange: "rgba(255, 170, 90, 0.40)",
-};
-// Solid versions (panel card accents), matching the CSS swatch colors.
+// The five highlight colours: the one place they are defined. The same in every
+// theme (a highlight is data, not chrome). The CSS swatches read them as
+// --swatch-<name>, set on the page at startup below.
 const HL_SOLID = {
   yellow: "#ffd54a", green: "#78dc78", blue: "#78b4ff",
   pink: "#ff8cbe", orange: "#ffaa5a",
 };
+const hexRgba = (hex, a) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")}, ${a})`;
+// Translucent fills for drawing saved highlights back onto the page (orange a
+// touch stronger, as it always was).
+const HL_COLORS = Object.fromEntries(Object.entries(HL_SOLID)
+  .map(([name, hex]) => [name, hexRgba(hex, name === "orange" ? "0.40" : "0.38")]));
+for (const [name, hex] of Object.entries(HL_SOLID)) {
+  document.documentElement.style.setProperty(`--swatch-${name}`, hex);
+}
 // A highlight's colour is one of the names above, or "#rrggbb" you picked.
 const isHexColor = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
 const hlSolid = (c) => (isHexColor(c) ? c.toLowerCase() : HL_SOLID[c] || HL_SOLID.yellow);
@@ -7813,7 +7815,7 @@ function setLayout(attr, key, collapsed, value) {
   else root.removeAttribute(attr);
   try { localStorage.setItem(key, collapsed ? value : "open"); } catch (e) { /* storage blocked */ }
   syncLayoutControls();
-  refitReader(); // the page column changed width
+  refitReader(); // the page column changed width (debounced: one fit with the observer's)
 }
 
 // ---- Narrow screens ------------------------------------------------------------
@@ -7922,7 +7924,7 @@ $("#nav-toggle").addEventListener("click", toggleNav);
 // layout; a click on the page beside the laid-over menu folds it.
 if (typeof matchMedia === "function") {
   const mq = matchMedia(NARROW_MENU);
-  if (mq.addEventListener) mq.addEventListener("change", () => { narrowState.navOpen = false; applyNavLayout(); refitReader(); });
+  if (mq.addEventListener) mq.addEventListener("change", () => { narrowState.navOpen = false; applyNavLayout(); });
 }
 document.addEventListener("click", (e) => {
   if (!narrowState.navOpen || !e.target.closest || e.target.closest("#app-nav")) return;
@@ -8685,7 +8687,21 @@ function refitReader() {
     else fitToWidth();
   }, 150);
 }
-window.addEventListener("resize", refitReader);
+// The page column's own width decides the fit: a window resize, the menu or
+// the side panel folding all change it. Watched with a ResizeObserver (no
+// measuring on resize events); same-width callbacks are skipped.
+function observesPages() { return typeof ResizeObserver !== "undefined"; }
+if (observesPages()) {
+  let lastWidth = -1;
+  new ResizeObserver(([entry]) => {
+    const w = Math.round(entry.contentRect.width);
+    if (w === lastWidth) return;
+    lastWidth = w;
+    refitReader();
+  }).observe($("#pages"));
+} else {
+  window.addEventListener("resize", refitReader);
+}
 
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
 loadTagVocab(); // tag suggestions; failure is non-fatal

@@ -66,7 +66,9 @@
       </div>
 
       <div class="navmenu">
-      <a class="brand" href="#/home" aria-label="MonalLab home"><span>MonalLab</span></a>
+      <!-- The same link as the logo beside it: clickable, but not a second tab
+           stop or a second "MonalLab home" for a screen reader. -->
+      <a class="brand" href="#/home" tabindex="-1" aria-hidden="true"><span>MonalLab</span></a>
       <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
       <div class="navsec" id="navsec-lit">Library</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
