@@ -754,8 +754,12 @@ function paperHref(h) {
 }
 
 function highlightCard(h, { showPaper = true, compact = false, score = null, selectable = false } = {}) {
+  // A margin note, like the reader's: the page leads, a rule in the highlight's
+  // colour (--hl-c), the paper's words in the paper serif. Its buttons show on
+  // hover and on keyboard focus, so 30 cards don't repeat 120 buttons.
   const card = el("article", "hlc" + (compact ? " compact" : ""));
-  card.style.borderLeftColor = hlSolid(h.color);
+  card.style.setProperty("--hl-c", hlSolid(h.color));
+  card.append(el("span", "hlc-page", h.page ? `p. ${h.page}` : "p. ?"));
   if (selectable) {
     // Pick hits to copy as cited quotes. Keyed by hlKey so a selection survives
     // re-renders (filtering, grouping) without holding on to DOM nodes.
@@ -783,9 +787,9 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
   const meta = el("div", "hlc-meta");
   if (showPaper) {
     const p = lib.byId.get(h.paper_id);
-    meta.append(el("span", "hlc-paper", (p && p.title) || h.title || h.paper_id), el("span", null, "·"));
+    meta.append(el("span", "hlc-paper", (p && p.title) || h.title || h.paper_id));
   }
-  meta.append(el("span", null, ink ? inkMeta(h) : h.page ? "p." + h.page : "p.?"));
+  if (ink) meta.append(el("span", null, `ink · ${inkVerb(h)}`));
   for (const t of h.tags || []) {
     // Clickable: jump straight to "only highlights tagged X".
     const chip = el("button", "tag", t);
@@ -824,8 +828,9 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
         setTimeout(() => { cite.textContent = "Copy as citation"; }, 1200);
       } catch (e) { setStatus("clipboard blocked", "error"); }
     });
-    const open = el("a", "open", h.page ? `Open at p.${h.page}` : "Open");
+    const open = el("a", "open", "Open");
     open.href = paperHref(h);
+    open.setAttribute("aria-label", h.page ? `Open at page ${h.page}` : "Open in the reader");
     // Edit notes/tags without leaving the library-wide view.
     const note = el("button", null, h.note || (h.tags || []).length ? "Note ✎" : "+ Note");
     note.type = "button";
@@ -838,7 +843,7 @@ function highlightCard(h, { showPaper = true, compact = false, score = null, sel
         loadTagVocab();
       });
     });
-    actions.append(copy, cite, note, open);
+    actions.append(open, copy, cite, note);
     meta.append(actions);
     card.append(meta);
   } else {
@@ -1410,8 +1415,9 @@ function renderPapers() {
     const sub = el("div", "pauthors", (p.authors || []).length > 4
       ? p.authors.slice(0, 3).join(", ") + ", … " + p.authors[p.authors.length - 1]
       : (p.authors || []).join(", ") || "Unknown authors");
-    const where = [p.year, p.venue].filter(Boolean).join(" · ");
-    if (where) sub.append(" · " + where);
+    // Set like a reference: authors (year). Venue, in italics.
+    if (p.year) sub.append(` (${p.year})`);
+    if (p.venue) sub.append(". ", el("em", "pvenue", displayVenue(p.venue)));
     if (!p.has_pdf) sub.append(" ", el("span", "pill warn", "No PDF"));
     if (p.tier === "private") sub.append(" ", el("span", "pill private", "private"));
     const badge = arxivBadge(p.paper_id);
@@ -1430,6 +1436,15 @@ function renderPapers() {
     body.append(tr);
   }
   renderPaperDetail();
+}
+
+// Venues from metadata are often all lower case ("neural information processing
+// systems"); shown like a journal name, in title case. Anything with capitals
+// of its own (NeurIPS, ACM SIGKDD) is left as it is.
+const VENUE_SMALL = new Set(["a", "an", "and", "at", "for", "in", "of", "on", "the", "to"]);
+function displayVenue(v) {
+  if (v !== v.toLowerCase()) return v;
+  return v.split(" ").map((w, i) => (i && VENUE_SMALL.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
 }
 
 // ---- Papers: row menu and detail panel ------------------------------------------

@@ -93,7 +93,7 @@ test("a header sorts by its column, and reverses on a second click", async () =>
 test("year, venue and a missing PDF show under the title", async () => {
   const h = await app();
   assert.deepEqual([...h.$$("#papers-rows .pauthors")].map((d) => d.textContent.trim()),
-    ["A. One · 2017 · ICLR", "B. Two · 2019 No PDF", "Unknown authors No PDF"]);
+    ["A. One (2017). ICLR", "B. Two (2019) No PDF", "Unknown authors No PDF"]);
 });
 
 test("one ⋯ menu is open at a time; Escape closes it and returns focus", async () => {
