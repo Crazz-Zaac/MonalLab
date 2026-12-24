@@ -161,6 +161,9 @@ code { font-family: var(--font-code); font-size: var(--fs-s); }
   display: flex; align-items: center; gap: 8px;
 }
 .toast:empty { display: none; }
+/* In the reader with the drawing tools open, their pill holds the foot of the
+   page (54 px high, 20 px up): the message sits above it, not over it. */
+:root:has(#view-reader:not([hidden]) #ink-bar:not([hidden])) .toast { inset-block-end: 86px; }
 .toast[data-kind="error"] { background: var(--danger-solid); color: var(--on-danger); }
 .toast .status-undo { background: transparent; color: inherit; border-color: currentColor; }
 @media (prefers-reduced-motion: no-preference) {

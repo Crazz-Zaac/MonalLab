@@ -105,3 +105,10 @@ test("a message clears itself; one offering Undo, like an error, stays up longer
     mock.timers.reset();
   }
 });
+
+test("with the drawing tools open, the message sits above their pill, not over it", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../../frontend/style.css", import.meta.url), "utf8");
+  // CSS draws it from the page's own state: the reader shown and #ink-bar open.
+  assert.match(css, /:root:has\(#view-reader:not\(\[hidden\]\) #ink-bar:not\(\[hidden\]\)\) \.toast \{ inset-block-end: 86px; \}/);
+});
