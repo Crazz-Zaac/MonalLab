@@ -21,7 +21,7 @@ viewer instead of each one guessing from the bare annotation.
 
 Coordinates: the sidecar keeps every point as a fraction of the page *as the
 reader shows it* (PDF.js's viewport: the crop box, turned by the page's
-``/Rotate``), from its top-left corner. ``_Frame`` turns those back into PDF
+``/Rotate``), from its top-left corner. ``PageFrame`` turns those back into PDF
 user space.
 """
 from __future__ import annotations
@@ -79,7 +79,7 @@ def _pdf_date(iso: str | None) -> str:
     return d.strftime("D:%Y%m%d%H%M%S") + ("Z" if d.utcoffset() is not None else "")
 
 
-class _Frame:
+class PageFrame:
     """A page as the reader shows it: fractions of that view -> PDF points."""
 
     def __init__(self, page: Any) -> None:
@@ -99,6 +99,18 @@ class _Frame:
         # The width of the page as shown: a stroke's width is a fraction of it.
         self.view_width = h if self.rotation in (90, 270) else w
         self.view_height = w if self.rotation in (90, 270) else h
+
+    def fraction(self, x: float, y: float) -> tuple[float, float]:
+        """A point in PDF user space as fractions of the page as shown: the
+        inverse of :meth:`point` (Zotero keeps annotations in PDF points)."""
+        w, h = self.x1 - self.x0, self.y1 - self.y0
+        if self.rotation == 90:
+            return (y - self.y0) / h, (x - self.x0) / w
+        if self.rotation == 180:
+            return (self.x1 - x) / w, (y - self.y0) / h
+        if self.rotation == 270:
+            return (self.y1 - y) / h, (self.x1 - x) / w
+        return (x - self.x0) / w, (self.y1 - y) / h
 
     def point(self, fx: float, fy: float) -> tuple[float, float]:
         w, h = self.x1 - self.x0, self.y1 - self.y0
@@ -169,7 +181,7 @@ def _base(subtype: str, rect: list[float], rgb: tuple[float, float, float],
     return a
 
 
-def _text_highlight(writer: PdfWriter, frame: _Frame, h: Any) -> DictionaryObject | None:
+def _text_highlight(writer: PdfWriter, frame: PageFrame, h: Any) -> DictionaryObject | None:
     quads: list[list[tuple[float, float]]] = []
     for r in h.rects or []:
         try:
@@ -207,7 +219,7 @@ class _Margin:
 
     GAP = 0.004
 
-    def __init__(self, frame: _Frame) -> None:
+    def __init__(self, frame: PageFrame) -> None:
         self.frame = frame
         self.taken: dict[str, list[tuple[float, float]]] = {"left": [], "right": []}
 
@@ -242,7 +254,7 @@ def _icon_color(h: Any) -> str | None:
     return h.color
 
 
-def _note_icon(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any, contents: str,
+def _note_icon(writer: PdfWriter, frame: PageFrame, margin: _Margin, h: Any, contents: str,
                side: str, fy: float) -> DictionaryObject:
     """A note as a sticky-note icon in the margin, level with what it's about:
     a highlight's comment only shows on hover in most viewers, and an icon says
@@ -266,7 +278,8 @@ def _note_icon(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any, conten
     return a
 
 
-def _unplaced(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any) -> DictionaryObject | None:
+def _unplaced(writer: PdfWriter, frame: PageFrame, margin: _Margin,
+              h: Any) -> DictionaryObject | None:
     """A highlight that has no place on the page (imported, or its text not
     found) as a note icon down the left margin, with its words and its note,
     so they still reach whoever opens the PDF."""
@@ -311,7 +324,7 @@ def _ellipse_ops(x0: float, y0: float, x1: float, y1: float) -> str:
     return f"{_f(cx + rx)} {_f(cy)} m {curves} S"
 
 
-def _stroke(writer: PdfWriter, frame: _Frame, h: Any, stroke: dict[str, Any],
+def _stroke(writer: PdfWriter, frame: PageFrame, h: Any, stroke: dict[str, Any],
             note: str) -> DictionaryObject | None:
     raw = [p for p in stroke.get("points") or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
     if not raw:
@@ -418,7 +431,7 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
             counts["skipped"] += 1
             continue
         page = writer.pages[page_no - 1]
-        frame = _Frame(page)
+        frame = PageFrame(page)
         margin = margins.setdefault(page_no, _Margin(frame))
         annots: list[DictionaryObject] = []
         if h.kind == "ink":

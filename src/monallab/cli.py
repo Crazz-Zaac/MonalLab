@@ -455,6 +455,34 @@ def cmd_import_bib(args) -> None:
     print("Run `monal index` to make the new papers searchable.")
 
 
+def cmd_import_zotero(args) -> None:
+    """Items, PDFs and annotations from Zotero 7's local API (#106)."""
+    from .ingest import zotero
+
+    proj = Project.find()
+    try:
+        if args.list:
+            for c in zotero.collections():
+                n = f" ({c['items']})" if c.get("items") is not None else ""
+                print(f"{'  ' * c['depth']}{c['name']}{n}  [{c['key']}]")
+            return
+        keys = []
+        if args.collection:
+            cols = zotero.collections()
+            for want in args.collection:
+                hit = [c for c in cols if want in (c["key"], c["name"])]
+                if not hit:
+                    raise SystemExit(f"no Zotero collection {want!r} (see --list)")
+                keys += [c["key"] for c in hit]
+        out = zotero.import_items(proj, keys or None, tier=args.tier)
+    except zotero.ZoteroError as e:
+        raise SystemExit(str(e)) from e
+    print(f"{out['items']} item(s): {out['created']} added, {out['updated']} already here; "
+          f"{out['pdfs']} PDF(s) copied; {out['highlights_added']} annotation(s) added, "
+          f"{out['highlights_updated']} updated")
+    print("Run `monal index` to make the new highlights searchable.")
+
+
 def cmd_list(args) -> None:
     proj = Project.find()
     rows = []
@@ -773,6 +801,13 @@ def build_parser() -> argparse.ArgumentParser:
     s_ib.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE],
                       default=config.TIER_OPEN, help="where to file the papers")
     s_ib.set_defaults(func=cmd_import_bib)
+    s_iz = isub2.add_parser("zotero", help="items, PDFs and annotations from Zotero 7 (local API)")
+    s_iz.add_argument("-c", "--collection", action="append",
+                      help="a collection's name or key (repeatable; default: the whole library)")
+    s_iz.add_argument("--list", action="store_true", help="list the collections and stop")
+    s_iz.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE],
+                      default=config.TIER_OPEN, help="where to file new papers")
+    s_iz.set_defaults(func=cmd_import_zotero)
     return p
 
 

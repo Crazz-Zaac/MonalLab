@@ -222,6 +222,8 @@
                     title="Copy the papers shown as a reference list, in your citation style (Settings)">Copy bibliography</button>
             <button type="button" id="papers-exportbib"
                     title="Download every paper as a .bib file">Export .bib</button>
+            <button type="button" id="papers-zotero"
+                    title="Items, PDFs and your highlights and notes, from Zotero on this computer">Import from Zotero</button>
             <label class="fbtn" title="Import a .bib or CSL-JSON export from Zotero or another manager">
               Import .bib
               <input type="file" id="papers-importbib" accept=".bib,.json,text/plain,application/json" />
@@ -626,6 +628,25 @@
 
   <!-- Add a paper (#143): find it on OpenAlex, paste BibTeX (Google Scholar's
        Cite → BibTeX), or bring its PDF. -->
+  <!-- Import from Zotero (#106): Zotero 7's local API, on this computer only. -->
+  <div id="zot" class="cmdk addp" hidden>
+    <div class="cmdk-box addp-box zot-box" role="dialog" aria-modal="true" aria-labelledby="zot-title">
+      <div class="addp-head">
+        <h2 id="zot-title">Import from Zotero</h2>
+        <button type="button" id="zot-close" class="addp-x" aria-label="Close">×</button>
+      </div>
+      <p class="addp-hint muted">Items, their PDFs, and your highlights and notes on them, read from
+        Zotero on this computer. Importing again updates them without duplicates.</p>
+      <div id="zot-body" class="addp-results" aria-live="polite"></div>
+      <div id="zot-foot" class="zot-foot" hidden>
+        <label class="addp-private" title="New papers go to literature/private/">
+          <input type="checkbox" id="zot-private" /> keep new papers private
+        </label>
+        <button type="button" id="zot-go" class="primary">Import</button>
+      </div>
+    </div>
+  </div>
+
   <div id="addp" class="cmdk addp" hidden>
     <div class="cmdk-box addp-box" role="dialog" aria-modal="true" aria-labelledby="addp-title">
       <div class="addp-head">
