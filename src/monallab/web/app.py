@@ -729,6 +729,30 @@ def create_app(project: Project | None = None) -> FastAPI:
         save_sidecar(paper, sc)
         return _paper_summary(paper, tier, sc.with_suffix(".pdf").exists())
 
+    @app.put("/api/papers/{paper_id}/digitized")
+    def put_digitized(paper_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Save one figure's digitized data (#101): its calibration and series."""
+        from ..core import digitize
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        try:
+            entry = digitize.clean(body)
+            paper.digitized = digitize.upsert(paper.digitized, entry)
+        except digitize.DigitizeError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        save_sidecar(paper, sc)
+        return entry
+
+    @app.delete("/api/papers/{paper_id}/digitized")
+    def delete_digitized(paper_id: str, figure: str) -> dict[str, Any]:
+        sc, _tier, paper = _resolve(proj, paper_id)
+        kept = [e for e in paper.digitized if e.get("figure") != figure]
+        if len(kept) == len(paper.digitized):
+            raise HTTPException(status_code=404, detail=f"nothing digitized for {figure}")
+        paper.digitized = kept
+        save_sidecar(paper, sc)
+        return {"deleted": figure}
+
     # --- deleting, into a recoverable trash (#81) ---------------------------
     # Ids go through _resolve (only papers found on disk); trash entries are
     # found by listing the trash. Deleting for good (emptying it, one entry,

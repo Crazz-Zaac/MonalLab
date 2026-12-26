@@ -1766,3 +1766,29 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .mx-chart-actions { display: flex; gap: 6px; margin-left: auto; }
 .mx-chart-img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
 .mx-chart-note { margin: 8px 0 0; font-size: var(--fs-s); color: var(--muted); }
+
+/* Digitize a figure (#101): the figure on the left, the steps on the right. */
+.dg-box { max-width: min(1320px, 96vw); }
+.dg-status { margin-left: auto; margin-right: 8px; font-size: var(--fs-s); }
+.dg-warn { margin: 0 18px 10px; padding: 6px 10px; font-size: var(--fs-s); color: var(--text); background: var(--panel-2); border-left: 3px solid var(--warn, var(--sel)); border-radius: 4px; }
+.dg-body { display: flex; gap: 16px; padding: 0 18px; align-items: flex-start; }
+.dg-stage { flex: none; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+#dg-canvas { display: block; cursor: crosshair; touch-action: none; }
+.dg-side { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-m); }
+.dg-modes { align-self: flex-start; }
+.dg-hint { margin: 0; font-size: var(--fs-s); color: var(--muted); }
+.dg-marks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.dg-mark { display: flex; gap: 6px; align-items: center; }
+.dg-mark.on button { border-color: var(--sel); }
+.dg-value { width: 90px; padding: 4px 6px; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; }
+.dg-logs, .dg-series, .dg-curve, .dg-matrix, .dg-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dg-check { display: flex; gap: 5px; align-items: center; }
+.dg-series-pick { max-width: 160px; }
+.dg-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); background: var(--panel-2); flex: none; }
+.dg-table { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.dg-points { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dg-points th, .dg-points td { padding: 3px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.dg-points tr.on td { background: var(--panel-2); }
+.dg-points tr { cursor: pointer; }
+.dg-del { border: 0; background: none; color: var(--muted); padding: 0 4px; }
+.dg-foot { justify-content: flex-end; margin-bottom: 4px; }

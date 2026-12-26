@@ -628,6 +628,23 @@
 
   <!-- Add a paper (#143): find it on OpenAlex, paste BibTeX (Google Scholar's
        Cite → BibTeX), or bring its PDF. -->
+  <!-- Digitize a figure (#101): read data points off a plot, as estimates. -->
+  <div id="dg" class="cmdk addp" hidden>
+    <div class="cmdk-box addp-box dg-box" role="dialog" aria-modal="true" aria-labelledby="dg-title">
+      <div class="addp-head">
+        <h2 id="dg-title">Digitize</h2>
+        <span id="dg-status" class="dg-status muted" aria-live="polite"></span>
+        <button type="button" id="dg-close" class="addp-x" aria-label="Close">×</button>
+      </div>
+      <p class="dg-warn">Values read off a picture are digitized estimates, not the authors' data:
+        they are marked ≈ here and labelled in every export.</p>
+      <div class="dg-body">
+        <div class="dg-stage"><canvas id="dg-canvas" aria-label="The figure: click to place ticks and points"></canvas></div>
+        <div class="dg-side" id="dg-side"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Import from Zotero (#106): Zotero 7's local API, on this computer only. -->
   <div id="zot" class="cmdk addp" hidden>
     <div class="cmdk-box addp-box zot-box" role="dialog" aria-modal="true" aria-labelledby="zot-title">
