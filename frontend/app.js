@@ -989,7 +989,7 @@ function quoteFor(h) {
 
 // ---- Literature matrix (#60) -------------------------------------------------
 
-const mxView = { data: null, error: "" };
+const mxView = { data: null, error: "", chart: null };
 
 async function loadMatrix() {
   mxView.data = await api("/api/matrix");
@@ -1084,7 +1084,12 @@ async function renderMatrixView() {
       next.splice(i + delta, 0, moved);
       applyMatrix(await putColumns(next));
     };
+    const chartable = chartValues(rows, col, parseNumber).points.length >= 2
+      || chartValues(rows, col, parseEstimate).points.length >= 1;
+    const chartBtn = mk("Chart", "Chart", () => openMatrixChart(col), !chartable);
+    chartBtn.title = chartable ? `Chart ${col.name}` : "Needs numbers (or estimates with a CI) in at least two papers";
     tools.append(
+      chartBtn,
       mk("←", "Move left", () => move(-1), i === 0),
       mk("→", "Move right", () => move(1), i === columns.length - 1),
       mk("✎", "Rename", async () => {
@@ -1119,6 +1124,7 @@ async function renderMatrixView() {
   }
   table.append(tbody);
   wrap.append(table);
+  renderMatrixChart();
 }
 
 // Which tag fills a column, and how much of the table it fills: a column
@@ -1232,6 +1238,429 @@ function matrixCell(row, col) {
 function exportMatrix(fmt) {
   // A plain navigation: the endpoint sets Content-Disposition.
   window.location.href = `/api/matrix/export?format=${encodeURIComponent(fmt)}`;
+}
+
+// ---- Matrix charts (#107) --------------------------------------------------------
+
+// A numeric column read as a chart, to judge effect sizes, accuracies or
+// sample sizes at a glance: a bar or dot plot per paper, a scatter of two
+// columns, or a forest plot of estimates with their CIs and an optional pooled
+// estimate (inverse-variance fixed effect, or DerSimonian–Laird random
+// effects), labelled as exploratory. The chart is plain SVG text with every
+// label escaped, shown through an <img> so no cell ever becomes markup; the
+// same text is the SVG download, and the PNG is it drawn on a canvas.
+
+// Okabe–Ito: distinguishable with every common colour-vision deficiency.
+const CHART_COLORS = { main: "#0072b2", accent: "#d55e00", pooled: "#000000", ink: "#222222",
+  muted: "#6b6b6b", grid: "#e4e4e4", bg: "#ffffff" };
+const CHART_FONT = "Inter, 'Helvetica Neue', Arial, sans-serif";
+const NUM = String.raw`[-+\u2212]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?`;
+
+const toNum = (s) => Number(String(s).replace(/\u2212/g, "-").replace(/,(?=\d{3}\b)/g, "").replace(/,/g, "."));
+
+// "0.82", "82%", "n = 1,204", "−0.3": one number, nothing else (so a cell
+// like "ResNet-50" or "ImageNet; CIFAR" isn't read as a number).
+function parseNumber(text) {
+  const m = String(text || "").trim().match(new RegExp(`^(?:[a-zA-Z]\\w{0,3}\\s*=\\s*)?(${NUM})\\s*(%?)$`, "i"));
+  if (!m) return null;
+  const v = toNum(m[1]);
+  return Number.isFinite(v) ? v : null;
+}
+
+// An estimate with its CI, as papers write it: "0.45 [0.30, 0.60]",
+// "0.45 (0.30–0.60)", "0.45 (95% CI 0.30 to 0.60)", "OR 1.8, 95% CI: 1.2-2.7",
+// or an estimate with a standard error, "0.45 ± 0.07" (CI = ± 1.96 SE).
+function parseEstimate(text) {
+  const s = String(text || "").replace(/\u2212/g, "-").replace(/\b9[05]\s*%\s*(?:CI|confidence interval)\s*:?/ig, " ")
+    .replace(/\bCI\s*:?/ig, " ").replace(/^\s*[A-Za-z]{1,6}\s*[=:]?\s*(?=[-+.\d])/, "");
+  const n = `(${NUM})`;
+  let m = s.match(new RegExp(`^\\s*${n}\\s*[\\[(,;]?\\s*${n}\\s*(?:,|;|to|–|—|-(?=\\s*[-+.\\d]))\\s*${n}\\s*[\\])]?\\s*$`, "i"));
+  if (m) {
+    const [est, a, b] = [m[1], m[2], m[3]].map(toNum);
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if ([est, lo, hi].every(Number.isFinite) && lo <= est && est <= hi && hi > lo) return { est, lo, hi, se: null };
+    return null;
+  }
+  m = s.match(new RegExp(`^\\s*${n}\\s*(?:±|\\+/-|\\+-)\\s*${n}\\s*$`));
+  if (m) {
+    const est = toNum(m[1]), se = toNum(m[2]);
+    if (Number.isFinite(est) && se > 0) return { est, lo: est - 1.96 * se, hi: est + 1.96 * se, se };
+  }
+  return null;
+}
+
+// "Vaswani 2017": short enough for a chart's axis.
+function chartLabel(row) {
+  const a = row.authors || [];
+  const who = a.length ? a[0].split(/\s+/).pop() + (a.length > 1 ? " et al." : "") : (row.title || row.paper_id).slice(0, 28);
+  return who + (row.year ? ` ${row.year}` : "");
+}
+
+// One column's cells as numbers (or estimates), and the papers left out.
+function chartValues(rows, col, parse) {
+  const points = [], left = [];
+  for (const row of rows) {
+    const raw = ((row.cells[col.id] || {}).value || "").trim();
+    const v = raw ? parse(raw) : null;
+    if (v == null) left.push({ label: chartLabel(row), empty: !raw });
+    else points.push({ label: chartLabel(row), paper_id: row.paper_id, title: row.title || "", value: v, raw });
+  }
+  return { points, left };
+}
+
+// Inverse-variance pooling. Ratios (OR, RR, HR) are pooled on the log scale.
+// Returns the estimate and CI on the original scale, Q, I² and τ².
+function poolEstimates(items, { model = "random", log = false } = {}) {
+  const tr = log ? Math.log : (x) => x;
+  const k = items.length;
+  if (k < 2) return null;
+  const ys = [], vs = [];
+  for (const it of items) {
+    if (log && !(it.est > 0 && it.lo > 0 && it.hi > 0)) return null;
+    const y = tr(it.est);
+    const se = it.se != null && !log ? it.se : (tr(it.hi) - tr(it.lo)) / (2 * 1.959964);
+    if (!(se > 0)) return null;
+    ys.push(y); vs.push(se * se);
+  }
+  const w = vs.map((v) => 1 / v);
+  const sw = w.reduce((a, b) => a + b, 0);
+  const fixed = w.reduce((a, wi, i) => a + wi * ys[i], 0) / sw;
+  const Q = w.reduce((a, wi, i) => a + wi * (ys[i] - fixed) ** 2, 0);
+  const df = k - 1;
+  const I2 = Q > df ? (Q - df) / Q : 0;
+  const c = sw - w.reduce((a, wi) => a + wi * wi, 0) / sw;
+  const tau2 = model === "random" ? Math.max(0, (Q - df) / c) : 0;
+  const ws = vs.map((v) => 1 / (v + tau2));
+  const sws = ws.reduce((a, b) => a + b, 0);
+  const est = ws.reduce((a, wi, i) => a + wi * ys[i], 0) / sws;
+  const se = Math.sqrt(1 / sws);
+  const back = log ? Math.exp : (x) => x;
+  return { model, k, est: back(est), lo: back(est - 1.959964 * se), hi: back(est + 1.959964 * se),
+    Q, I2, tau2, weights: ws.map((x) => x / sws) };
+}
+
+const fmtNum = (v) => {
+  if (!Number.isFinite(v)) return "";
+  const a = Math.abs(v);
+  const s = a !== 0 && (a < 0.001 || a >= 1e6) ? v.toExponential(2) : String(Number(v.toPrecision(3)));
+  return s.replace("-", "\u2212");
+};
+const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const approxWidth = (s, size = 12) => String(s).length * size * 0.56;
+
+// Tick values for an axis from lo to hi: 1, 2 or 5 times a power of ten.
+function niceTicks(lo, hi, n = 5) {
+  if (!(hi > lo)) { hi = lo + 1; lo -= 1; }
+  const raw = (hi - lo) / n;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * p).find((s) => s >= raw) || p * 10;
+  const out = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-9; t += step) out.push(Number(t.toPrecision(12)));
+  return out;
+}
+
+function logTicks(lo, hi) {
+  const out = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) {
+    for (const m of [1, 2, 5]) {
+      const t = m * 10 ** e;
+      if (t >= lo * 0.999 && t <= hi * 1.001) out.push(Number(t.toPrecision(6)));
+    }
+  }
+  if (out.length >= 4) return out;
+  // A narrow range (0.8 to 3.3, say): evenly spaced values read better.
+  const lin = niceTicks(lo, hi).filter((t) => t > 0);
+  return lin.length >= 2 ? lin : [lo, hi].map((v) => Number(v.toPrecision(2)));
+}
+
+function svgDoc(w, h, body, title) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" `
+    + `font-family="${xmlEsc(CHART_FONT)}" font-size="12" role="img" aria-label="${xmlEsc(title)}">`
+    + `<title>${xmlEsc(title)}</title><rect width="${w}" height="${h}" fill="${CHART_COLORS.bg}"/>${body}</svg>`;
+}
+const f1 = (v) => Math.round(v * 10) / 10;
+const txt = (x, y, s, attrs = "") => `<text x="${f1(x)}" y="${f1(y)}"`
+  + `${/\bfill=/.test(attrs) ? "" : ` fill="${CHART_COLORS.ink}"`} ${attrs}>${xmlEsc(s)}</text>`;
+const line = (x1, y1, x2, y2, color, w = 1, extra = "") =>
+  `<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${f1(x2)}" y2="${f1(y2)}" stroke="${color}" stroke-width="${w}" ${extra}/>`;
+
+// Bars or dots, one row per paper.
+function barChartSVG(points, { title, kind = "bar", unit = "" }) {
+  const rowH = 24, top = 44, labelW = Math.min(240, Math.max(...points.map((p) => approxWidth(p.label)), 40) + 16);
+  const W = 720, plotL = labelW, plotR = W - 70, H = top + points.length * rowH + 40;
+  const vals = points.map((p) => p.value);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const ticks = niceTicks(lo, hi);
+  const t0 = Math.min(ticks[0], lo), t1 = Math.max(ticks[ticks.length - 1], hi);
+  const X = (v) => plotL + ((v - t0) / (t1 - t0 || 1)) * (plotR - plotL);
+  let b = txt(16, 24, title, `font-size="14" font-weight="600"`);
+  for (const t of ticks) {
+    b += line(X(t), top - 6, X(t), H - 34, CHART_COLORS.grid);
+    b += txt(X(t), H - 18, fmtNum(t) + unit, `text-anchor="middle" fill="${CHART_COLORS.muted}"`);
+  }
+  b += line(X(0), top - 6, X(0), H - 34, CHART_COLORS.muted);
+  points.forEach((p, i) => {
+    const y = top + i * rowH + rowH / 2;
+    b += txt(plotL - 10, y + 4, p.label, `text-anchor="end"`);
+    if (kind === "dot") {
+      b += line(plotL, y, plotR, y, CHART_COLORS.grid, 1, `stroke-dasharray="2 3"`);
+      b += `<circle cx="${f1(X(p.value))}" cy="${f1(y)}" r="5" fill="${CHART_COLORS.main}"/>`;
+    } else {
+      const x0 = X(Math.min(0, p.value)), x1 = X(Math.max(0, p.value));
+      b += `<rect x="${f1(x0)}" y="${f1(y - 8)}" width="${f1(Math.max(x1 - x0, 1))}" height="16" fill="${CHART_COLORS.main}"/>`;
+    }
+    b += txt(X(p.value) + (p.value < 0 ? -6 : 6), y + 4, fmtNum(p.value) + unit,
+      `text-anchor="${p.value < 0 ? "end" : "start"}" fill="${CHART_COLORS.muted}"`);
+  });
+  return svgDoc(W, H, b, title);
+}
+
+// Two columns against each other, a point per paper that has both.
+function scatterSVG(points, { title, xName, yName }) {
+  const W = 640, H = 440, L = 70, R = W - 24, T = 44, B = H - 56;
+  const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+  const pad = (a, b) => (b - a || Math.abs(a) || 1) * 0.08;
+  const [x0, x1] = [Math.min(...xs) - pad(Math.min(...xs), Math.max(...xs)), Math.max(...xs) + pad(Math.min(...xs), Math.max(...xs))];
+  const [y0, y1] = [Math.min(...ys) - pad(Math.min(...ys), Math.max(...ys)), Math.max(...ys) + pad(Math.min(...ys), Math.max(...ys))];
+  const X = (v) => L + ((v - x0) / (x1 - x0)) * (R - L), Y = (v) => B - ((v - y0) / (y1 - y0)) * (B - T);
+  let b = txt(16, 24, title, `font-size="14" font-weight="600"`);
+  for (const t of niceTicks(x0, x1)) {
+    if (t < x0 || t > x1) continue;
+    b += line(X(t), T, X(t), B, CHART_COLORS.grid) + txt(X(t), B + 18, fmtNum(t), `text-anchor="middle" fill="${CHART_COLORS.muted}"`);
+  }
+  for (const t of niceTicks(y0, y1)) {
+    if (t < y0 || t > y1) continue;
+    b += line(L, Y(t), R, Y(t), CHART_COLORS.grid) + txt(L - 8, Y(t) + 4, fmtNum(t), `text-anchor="end" fill="${CHART_COLORS.muted}"`);
+  }
+  b += line(L, B, R, B, CHART_COLORS.muted) + line(L, T, L, B, CHART_COLORS.muted);
+  b += txt((L + R) / 2, H - 14, xName, `text-anchor="middle" font-weight="600"`);
+  b += txt(18, (T + B) / 2, yName, `text-anchor="middle" font-weight="600" transform="rotate(-90 18 ${f1((T + B) / 2)})"`);
+  const labelled = points.length <= 15;
+  for (const p of points) {
+    b += `<circle cx="${f1(X(p.x))}" cy="${f1(Y(p.y))}" r="5" fill="${CHART_COLORS.main}" fill-opacity="0.85"><title>${xmlEsc(`${p.label}: ${fmtNum(p.x)}, ${fmtNum(p.y)}`)}</title></circle>`;
+    if (labelled) {
+      const right = X(p.x) + 8 + approxWidth(p.label, 11) <= W - 4;
+      b += txt(right ? X(p.x) + 8 : X(p.x) - 8, Y(p.y) + 4, p.label,
+        `font-size="11" fill="${CHART_COLORS.muted}"${right ? "" : ` text-anchor="end"`}`);
+    }
+  }
+  return svgDoc(W, H, b, title);
+}
+
+// Estimates and CIs, a row per paper, with the pooled estimate as a diamond.
+function forestSVG(points, { title, log = false, pooled = null }) {
+  const rowH = 24, top = 62;
+  const pooledName = pooled ? `${pooled.model === "random" ? "Random effects" : "Fixed effect"} (pooled)` : "";
+  const labelW = Math.min(240, Math.max(...points.map((p) => approxWidth(p.label)),
+    approxWidth(pooledName) * 1.08, 60) + 16);
+  const textW = 150, W = 760, plotL = labelW, plotR = W - textW - 16;
+  const n = points.length + (pooled ? 2 : 0);
+  const H = top + n * rowH + (pooled ? 66 : 36);
+  const all = points.flatMap((p) => [p.value.lo, p.value.hi]).concat(pooled ? [pooled.lo, pooled.hi] : []);
+  const nul = log ? 1 : 0;
+  let lo = Math.min(nul, ...all), hi = Math.max(nul, ...all);
+  const tr = log ? Math.log : (x) => x;
+  const ticks = log ? logTicks(lo, hi) : niceTicks(lo, hi);
+  lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+  const X = (v) => plotL + ((tr(v) - tr(lo)) / (tr(hi) - tr(lo) || 1)) * (plotR - plotL);
+  const bottom = top + n * rowH;
+  let b = txt(16, 24, title, `font-size="14" font-weight="600"`);
+  b += txt(plotR + 16, top - 14, "Estimate [95% CI]", `font-weight="600"`);
+  for (const t of ticks) {
+    b += line(X(t), top - 6, X(t), bottom, CHART_COLORS.grid);
+    b += txt(X(t), bottom + 18, fmtNum(t), `text-anchor="middle" fill="${CHART_COLORS.muted}"`);
+  }
+  b += line(X(nul), top - 6, X(nul), bottom, CHART_COLORS.muted, 1, `stroke-dasharray="4 3"`);
+  const wmax = pooled ? Math.max(...pooled.weights) : 1;
+  points.forEach((p, i) => {
+    const y = top + i * rowH + rowH / 2, v = p.value;
+    b += txt(plotL - 10, y + 4, p.label, `text-anchor="end"`);
+    b += line(X(v.lo), y, X(v.hi), y, CHART_COLORS.ink, 1.4);
+    const s = pooled ? 5 + 6 * Math.sqrt(pooled.weights[i] / wmax) : 8;
+    b += `<rect x="${f1(X(v.est) - s / 2)}" y="${f1(y - s / 2)}" width="${f1(s)}" height="${f1(s)}" fill="${CHART_COLORS.main}"/>`;
+    b += txt(plotR + 16, y + 4, `${fmtNum(v.est)} [${fmtNum(v.lo)}, ${fmtNum(v.hi)}]`);
+  });
+  if (pooled) {
+    const y = top + (points.length + 1) * rowH + rowH / 2;
+    b += line(plotL - 4, y - rowH, plotR, y - rowH, CHART_COLORS.grid);
+    b += txt(plotL - 10, y + 4, pooledName, `text-anchor="end" font-weight="600"`);
+    b += `<polygon points="${[[X(pooled.lo), y], [X(pooled.est), y - 7], [X(pooled.hi), y], [X(pooled.est), y + 7]]
+      .map(([px, py]) => `${f1(px)},${f1(py)}`).join(" ")}" fill="${CHART_COLORS.accent}"/>`;
+    b += txt(plotR + 16, y + 4, `${fmtNum(pooled.est)} [${fmtNum(pooled.lo)}, ${fmtNum(pooled.hi)}]`, `font-weight="600"`);
+    const het = `k = ${pooled.k}, I² = ${Math.round(pooled.I2 * 100)}%`
+      + (pooled.model === "random" ? `, τ² = ${fmtNum(pooled.tau2)}` : "") + (log ? ", pooled on the log scale" : "");
+    const how = pooled.model === "random" ? "DerSimonian–Laird random effects" : "Inverse-variance fixed effect";
+    b += txt(16, H - 28, `Exploratory: ${how} pooling of the values in this table, not a systematic review.`,
+      `font-size="11" fill="${CHART_COLORS.muted}"`);
+    b += txt(16, H - 12, `${het}.`, `font-size="11" fill="${CHART_COLORS.muted}"`);
+  }
+  return svgDoc(W, H, b, title);
+}
+
+// --- the chart panel above the table ---
+
+function chartableColumns(rows, columns) {
+  return columns.filter((c) => chartValues(rows, c, parseNumber).points.length >= 2
+    || chartValues(rows, c, parseEstimate).points.length >= 2);
+}
+
+function openMatrixChart(col) {
+  const { rows } = mxView.data;
+  const est = chartValues(rows, col, parseEstimate).points.length;
+  const num = chartValues(rows, col, parseNumber).points.length;
+  mxView.chart = { col: col.id, kind: est >= 2 && est >= num ? "forest" : "bar", against: "",
+    pooled: "none", log: /\b(OR|RR|HR|odds|risk ratio|hazard)\b/i.test(col.name) };
+  renderMatrixChart();
+  const panel = $("#mx-chart");
+  if (panel.scrollIntoView) panel.scrollIntoView({ block: "nearest" });
+}
+
+function closeMatrixChart() {
+  mxView.chart = null;
+  renderMatrixChart();
+}
+
+// What to draw for the panel's settings: {svg, title, csv, note} or {note} alone.
+function matrixChart(ch, rows, columns) {
+  const col = columns.find((c) => c.id === ch.col);
+  if (!col) return null;
+  const leftNote = (left) => {
+    if (!left.length) return "";
+    const empty = left.filter((l) => l.empty).length, other = left.length - empty;
+    const bits = [];
+    if (empty) bits.push(`${empty} empty`);
+    if (other) bits.push(`${other} not ${ch.kind === "forest" ? "an estimate with a CI" : "a number"} (${left.filter((l) => !l.empty).map((l) => l.label).slice(0, 4).join(", ")}${other > 4 ? ", …" : ""})`);
+    return `Left out: ${bits.join("; ")}.`;
+  };
+  const csvRow = (cells) => cells.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : String(c))).join(",");
+  if (ch.kind === "forest") {
+    const { points, left } = chartValues(rows, col, parseEstimate);
+    if (points.length < 1) return { note: `No cell in “${col.name}” reads as an estimate with a CI, such as 0.45 [0.30, 0.60] or 0.45 ± 0.07.` };
+    const usable = ch.log ? points.filter((p) => p.value.lo > 0) : points;
+    const pooled = ch.pooled !== "none" && usable.length >= 2
+      ? poolEstimates(usable.map((p) => p.value), { model: ch.pooled, log: ch.log }) : null;
+    const title = `${col.name}: estimates with 95% CIs`;
+    let note = leftNote(left);
+    if (ch.log && usable.length < points.length) note += ` ${points.length - usable.length} not above zero, so not on a log scale.`;
+    if (ch.pooled !== "none" && !pooled) note += " Pooling needs at least two estimates with a CI.";
+    return { title, svg: forestSVG(usable, { title, log: ch.log, pooled }), note: note.trim(),
+      csv: [csvRow(["paper_id", "paper", "estimate", "ci_low", "ci_high"]),
+        ...usable.map((p) => csvRow([p.paper_id, p.label, p.value.est, p.value.lo, p.value.hi])),
+        ...(pooled ? [csvRow(["", `pooled (${pooled.model})`, pooled.est, pooled.lo, pooled.hi])] : [])].join("\n") };
+  }
+  if (ch.kind === "scatter") {
+    const other = columns.find((c) => c.id === ch.against);
+    if (!other) return { note: "Pick a second column to plot against." };
+    const xs = new Map(chartValues(rows, other, parseNumber).points.map((p) => [p.paper_id, p.value]));
+    const { points: ys } = chartValues(rows, col, parseNumber);
+    const points = ys.filter((p) => xs.has(p.paper_id)).map((p) => ({ ...p, x: xs.get(p.paper_id), y: p.value }));
+    if (points.length < 2) return { note: `Fewer than two papers have a number in both “${other.name}” and “${col.name}”.` };
+    const title = `${col.name} against ${other.name}`;
+    const left = rows.length - points.length;
+    return { title, svg: scatterSVG(points, { title, xName: other.name, yName: col.name }),
+      note: left ? `Left out: ${plural(left, "paper")} without a number in both columns.` : "",
+      csv: [csvRow(["paper_id", "paper", other.name, col.name]), ...points.map((p) => csvRow([p.paper_id, p.label, p.x, p.y]))].join("\n") };
+  }
+  const { points, left } = chartValues(rows, col, parseNumber);
+  if (points.length < 1) return { note: `No cell in “${col.name}” is a single number.` };
+  const unit = points.every((p) => /%\s*$/.test(p.raw)) ? "%" : "";
+  const title = col.name;
+  return { title, svg: barChartSVG(points, { title, kind: ch.kind === "dot" ? "dot" : "bar", unit }), note: leftNote(left),
+    csv: [csvRow(["paper_id", "paper", col.name]), ...points.map((p) => csvRow([p.paper_id, p.label, p.value]))].join("\n") };
+}
+
+function chartFileName(title) {
+  return "monallab-" + (title || "chart").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+}
+
+function svgToPng(svg, filename) {
+  const img = new Image();
+  img.onload = () => {
+    const scale = 2; // sharp in a document
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width * scale; canvas.height = img.height * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.drawImage(img, 0, 0);
+    canvas.toBlob((blob) => { if (blob) downloadBlob(blob, filename); }, "image/png");
+  };
+  img.onerror = () => setStatus("Couldn't draw the chart as PNG; the SVG works in any editor.", "error");
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+function renderMatrixChart() {
+  const panel = $("#mx-chart");
+  if (!panel) return;
+  const ch = mxView.chart;
+  const data = mxView.data;
+  panel.innerHTML = "";
+  if (!ch || !data) { panel.hidden = true; return; }
+  const { columns, rows } = data;
+  const col = columns.find((c) => c.id === ch.col);
+  if (!col) { mxView.chart = null; panel.hidden = true; return; }
+  panel.hidden = false;
+
+  const head = el("div", "mx-chart-head");
+  head.append(el("h2", null, `Chart: ${col.name}`));
+  const controls = el("div", "mx-chart-controls");
+  const pick = (label, options, value, onChange) => {
+    const l = el("label", "mx-chart-pick");
+    const s = el("select");
+    for (const [v, t] of options) {
+      const o = el("option", null, t);
+      o.value = v;
+      if (v === value) o.selected = true;
+      s.append(o);
+    }
+    s.value = value;
+    s.addEventListener("change", () => { onChange(s.value); renderMatrixChart(); });
+    l.append(el("span", null, label), s);
+    controls.append(l);
+    return s;
+  };
+  pick("Chart", [["bar", "Bars"], ["dot", "Dots"], ["scatter", "Scatter against…"], ["forest", "Forest plot"]],
+    ch.kind, (v) => { ch.kind = v; });
+  if (ch.kind === "scatter") {
+    const others = columns.filter((c) => c.id !== col.id);
+    if (!ch.against && others.length) ch.against = (chartableColumns(rows, others)[0] || others[0]).id;
+    pick("against", others.map((c) => [c.id, c.name]), ch.against, (v) => { ch.against = v; });
+  }
+  if (ch.kind === "forest") {
+    pick("Pooled", [["none", "None"], ["fixed", "Fixed effect"], ["random", "Random effects (DerSimonian–Laird)"]],
+      ch.pooled, (v) => { ch.pooled = v; });
+    const l = el("label", "mx-chart-pick");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = !!ch.log;
+    box.addEventListener("change", () => { ch.log = box.checked; renderMatrixChart(); });
+    l.title = "For odds, risk and hazard ratios: drawn and pooled on the log scale, with 1 as no effect";
+    l.append(box, el("span", null, "Ratios (log scale)"));
+    controls.append(l);
+  }
+  head.append(controls);
+  const out = matrixChart(ch, rows, columns);
+  const actions = el("div", "mx-chart-actions");
+  const act = (label, fn, disabled) => {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.disabled = !!disabled;
+    b.addEventListener("click", fn);
+    actions.append(b);
+  };
+  const has = out && out.svg;
+  act("SVG", () => downloadBlob(new Blob([out.svg], { type: "image/svg+xml" }), chartFileName(out.title) + ".svg"), !has);
+  act("PNG", () => svgToPng(out.svg, chartFileName(out.title) + ".png"), !has);
+  act("CSV", () => downloadBlob(new Blob([out.csv + "\n"], { type: "text/csv" }), chartFileName(out.title) + ".csv"), !has);
+  act("Close", closeMatrixChart);
+  head.append(actions);
+  panel.append(head);
+  if (has) {
+    const img = el("img", "mx-chart-img");
+    img.alt = out.title;
+    img.setAttribute("src", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(out.svg));
+    panel.append(img);
+  }
+  if (out && out.note) panel.append(el("p", "mx-chart-note", out.note));
 }
 
 // ---- Home ---------------------------------------------------------------------

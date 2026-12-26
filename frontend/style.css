@@ -1745,3 +1745,14 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 /* Settings → Citations (#156): the style picker and a preview of it. */
 .st-style { max-width: 100%; }
 .st-preview { margin: 0; font-family: var(--font-read); font-size: var(--fs-m); line-height: 1.5; }
+
+/* Matrix charts (#107): the chart is a figure on white, as it will be exported. */
+.mx-chart { margin: 0 0 14px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.mx-chart[hidden] { display: none; }
+.mx-chart-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 10px; }
+.mx-chart-head h2 { margin: 0; font-size: var(--fs-l); text-transform: none; letter-spacing: 0; color: var(--text); }
+.mx-chart-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.mx-chart-pick { display: flex; gap: 6px; align-items: center; font-size: var(--fs-m); color: var(--muted); }
+.mx-chart-actions { display: flex; gap: 6px; margin-left: auto; }
+.mx-chart-img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.mx-chart-note { margin: 8px 0 0; font-size: var(--fs-s); color: var(--muted); }
