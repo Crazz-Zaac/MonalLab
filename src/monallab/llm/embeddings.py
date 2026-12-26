@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
@@ -26,6 +27,9 @@ _NOMIC = {"query": "search_query: ", "document": "search_document: ",
 _E5 = {"query": "query: ", "document": "passage: ", "clustering": "query: "}
 _ASK = "Represent this sentence for searching relevant passages: "
 _QUERY_ONLY = {"query": _ASK, "document": "", "clustering": ""}
+# Arctic Embed 2.0 (Ollama: snowflake-arctic-embed2) changed its query prefix
+# to "query: ", still on queries only; v1 keeps the sentence above.
+_ARCTIC2 = {"query": "query: ", "document": "", "clustering": ""}
 TASKS = ("query", "document", "clustering")
 
 
@@ -37,6 +41,9 @@ def task_prefixes(model: str | None = None) -> dict[str, str]:
         out = dict(_NOMIC)
     elif "e5" in base.split("-"):
         out = dict(_E5)
+    elif base.startswith("snowflake-arctic-embed") and (
+            base.startswith("snowflake-arctic-embed2") or re.search(r"-v2(\.\d+)?$", base)):
+        out = dict(_ARCTIC2)
     elif base.startswith(("mxbai-embed", "snowflake-arctic-embed")):
         out = dict(_QUERY_ONLY)
     else:

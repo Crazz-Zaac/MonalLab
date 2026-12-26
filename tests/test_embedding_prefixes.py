@@ -23,6 +23,11 @@ from monallab.storage import index as index_mod
     ("nomic-embed-text-v2-moe", "search_query: ", "search_document: "),
     ("jeffh/intfloat-multilingual-e5-large:f16", "query: ", "passage: "),
     ("mxbai-embed-large", "Represent this sentence for searching relevant passages: ", ""),
+    ("snowflake-arctic-embed:335m", embeddings._ASK, ""),
+    # Arctic Embed 2.0 asks for "query: " instead (still on queries only).
+    ("snowflake-arctic-embed2", "query: ", ""),
+    ("snowflake-arctic-embed2:568m", "query: ", ""),
+    ("Snowflake/snowflake-arctic-embed-l-v2.0", "query: ", ""),
     ("all-minilm", "", ""),
 ])
 def test_each_model_family_gets_its_prefixes(model, query, doc, monkeypatch):
