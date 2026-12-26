@@ -1292,10 +1292,20 @@ function parseEstimate(text) {
   return null;
 }
 
+// A title cut to fit a chart's axis: at a word, with an ellipsis.
+function shortTitle(t, max = 28) {
+  t = String(t).replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  // A cut that ends a word ("… Scientific| Papers") keeps that word.
+  const word = t[max - 1] === " " ? cut.length : cut.lastIndexOf(" ");
+  return (word > max / 2 ? cut.slice(0, word) : cut).replace(/[\s,;:.\-–—]+$/, "") + "…";
+}
+
 // "Vaswani 2017": short enough for a chart's axis.
 function chartLabel(row) {
   const a = row.authors || [];
-  const who = a.length ? a[0].split(/\s+/).pop() + (a.length > 1 ? " et al." : "") : (row.title || row.paper_id).slice(0, 28);
+  const who = a.length ? a[0].split(/\s+/).pop() + (a.length > 1 ? " et al." : "") : shortTitle(row.title || row.paper_id);
   return who + (row.year ? ` ${row.year}` : "");
 }
 
