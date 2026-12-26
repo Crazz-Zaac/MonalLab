@@ -13,6 +13,7 @@ Design notes:
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -329,6 +330,15 @@ def _has_fresh_repair(project: Project, paper_id: str, src: Path) -> bool:
     return cached.exists() and src.exists() and cached.stat().st_mtime >= src.stat().st_mtime
 
 
+def _readable_pdf(project: Project, paper_id: str, src: Path) -> Path:
+    """The PDF to read on the server: the repaired copy when there is a fresh
+    one, else the original. Read as is, a PDF with a broken xref table is
+    repaired again by pypdf on every read, with a warning per object (about
+    2,000 lines for one paper); its repaired copy reads clean."""
+    return _repaired_cache_path(project, paper_id) if _has_fresh_repair(project, paper_id, src) \
+        else src
+
+
 def _repaired_pdf(project: Project, paper_id: str, src: Path) -> Path:
     """Return a path to a PDF.js-friendly copy of ``src``.
 
@@ -394,6 +404,11 @@ def create_app(project: Project | None = None) -> FastAPI:
     proj = project or Project.find()
     app = FastAPI(title="MonalLab", version=__version__)
     _purge_trash(proj)
+    # pypdf logs a warning for every quirk it works around in a damaged PDF
+    # (a broken xref table: "Ignoring wrong pointing object", "Object N found",
+    # "Token exceeds maximum length", thousands of lines for one file). The
+    # reader handles them; only its errors are worth showing.
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
 
     def _sync_index(paper: Any, h: Any) -> None:
         _sync_index_for(proj, paper, h)
@@ -793,7 +808,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
             return {"style": "none", "entries": []}
-        return citations.bibliography(proj, paper_id, pdf)
+        return citations.bibliography(proj, paper_id, _readable_pdf(proj, paper_id, pdf))
 
     @app.get("/api/papers/{paper_id}/outline")
     def get_outline(paper_id: str) -> dict[str, Any]:
@@ -807,7 +822,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
             return {"source": "none", "sections": []}
-        return outline_mod.outline(proj, paper_id, pdf, title=paper.title)
+        return outline_mod.outline(proj, paper_id, _readable_pdf(proj, paper_id, pdf),
+                                   title=paper.title)
 
     @app.get("/api/papers/{paper_id}/arxiv")
     def check_arxiv(paper_id: str) -> dict[str, Any]:
@@ -874,7 +890,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
             return {"figures": []}
-        return figures_mod.figures(proj, paper_id, pdf)
+        return figures_mod.figures(proj, paper_id, _readable_pdf(proj, paper_id, pdf))
 
     @app.get("/api/papers/{paper_id}/citegraph")
     def get_citegraph(paper_id: str, cached_only: bool = False) -> dict[str, Any]:

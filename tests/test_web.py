@@ -235,3 +235,44 @@ def test_highlight_lists_carry_an_equations_latex(tmp_path):
         assert by_id["h_0001"]["latex"].startswith(r"\mathrm{F1}={\frac")
         assert by_id["h_0001"]["latex_source"] == "ocr"
         assert "latex" not in by_id["h_0002"], "rows without an equation stay as they were"
+
+
+def test_server_reads_a_pdfs_repaired_copy_when_there_is_one(tmp_path, monkeypatch):
+    """A PDF with a broken xref table is repaired by pypdf on every read, with a
+    warning per object; once the reader has made a repaired copy, the server's
+    own readers (references, outline, figures) use that copy instead."""
+    import logging
+    import os
+
+    from monallab.ingest import citations, figures, outline
+    from monallab.web.app import _repaired_cache_path
+
+    proj = _project_with_paper(tmp_path)
+    pdf = proj.open_access / "demo2020.pdf"
+    pdf.write_bytes(b"%PDF-1.4 original")
+    seen = []
+    monkeypatch.setattr(citations, "bibliography",
+                        lambda p, pid, path: seen.append(path) or {"style": "none", "entries": []})
+    monkeypatch.setattr(outline, "outline",
+                        lambda p, pid, path, title="": seen.append(path) or {"entries": []})
+    monkeypatch.setattr(figures, "figures",
+                        lambda p, pid, path: seen.append(path) or {"figures": []})
+    client = TestClient(create_app(proj))
+    assert logging.getLogger("pypdf.anything").getEffectiveLevel() >= logging.ERROR, \
+        "pypdf's warnings about quirks it handled are not shown"
+
+    def read_all():
+        seen.clear()
+        for route in ("citations", "outline", "figures"):
+            assert client.get(f"/api/papers/demo2020/{route}").status_code == 200
+        return {p.name for p in seen}, {p.parent.name for p in seen}
+
+    assert read_all() == ({"demo2020.pdf"}, {"open_access"}), "no repaired copy: the original"
+    fixed = _repaired_cache_path(proj, "demo2020")
+    fixed.parent.mkdir(parents=True, exist_ok=True)
+    fixed.write_bytes(b"%PDF-1.4 repaired")
+    assert read_all() == ({"demo2020.pdf"}, {"pdfcache"}), "a fresh repaired copy is read instead"
+    # The original changed since (a new version): the stale copy isn't used.
+    later = fixed.stat().st_mtime + 10
+    os.utime(pdf, (later, later))
+    assert read_all() == ({"demo2020.pdf"}, {"open_access"})
