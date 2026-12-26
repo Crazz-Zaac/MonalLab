@@ -189,6 +189,11 @@ monal map                  # add --no-embed to group by shared words, without Ol
 # Share a marked-up paper: a copy of its PDF with your highlights and ink marks
 # as real PDF annotations (the original is never changed)
 monal export pdf vaswani2017attention   # -> vaswani2017attention.annotated.pdf
+
+# From Zotero 7 (its local API, on this computer; turn it on in Zotero → Settings →
+# Advanced): items, their PDFs, and your highlights and notes. Re-running updates.
+monal import zotero --list                 # the collections
+monal import zotero -c "Thesis"            # one collection (repeatable); none: everything
 ```
 
 ## Reading UI (Phase 1, optional)

@@ -707,6 +707,7 @@ async function route() {
   // A dialog belongs to the page it was opened on: going elsewhere (a link,
   // Back) closes it. Focus moves with the page, so it isn't put back.
   if (addp.open) closeAddPaper(false);
+  if (zot.open) closeZotero(false);
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -9239,6 +9240,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
     { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },
     { label: "Import a .bib or CSL-JSON file…", run: () => $("#papers-importbib").click() },
+    { label: "Import from Zotero (items, PDFs and annotations)…", run: () => { location.hash = "#/papers"; openZotero(); } },
     { label: "Check arXiv for newer versions", run: () => $("#papers-checkarxiv").click() },
     { label: "Rebuild the search index", hint: "Reindex", run: reindex },
     { label: "Switch theme (light, dark, night)", hint: THEME_LABEL[currentTheme()], run: cycleTheme },
@@ -10179,6 +10181,138 @@ async function commitUpload(attachTo) {
     renderAddPdf((e.status === 409 ? "" : "could not add it: ") + e.message);
   }
 }
+
+// ---- Import from Zotero (#106) ---------------------------------------------------
+
+// Zotero 7 serves a local API on this computer (off by default). The dialog
+// says how to turn it on when it doesn't answer, lists the collections when it
+// does, and imports the chosen ones: items, PDFs and annotations.
+const zot = { open: false, back: null, busy: false };
+
+function zotMessage(text, error = false) {
+  const body = $("#zot-body");
+  body.innerHTML = "";
+  body.append(el("p", error ? "addp-msg error" : "addp-msg", text));
+  return body;
+}
+
+async function openZotero() {
+  if (zot.open) return;
+  zot.open = true;
+  zot.back = document.activeElement;
+  $("#zot").hidden = false;
+  $("#zot-close").focus();
+  await loadZotero();
+}
+
+function closeZotero(restoreFocus = true) {
+  if (!zot.open) return;
+  zot.open = false;
+  $("#zot").hidden = true;
+  $("#zot-foot").hidden = true;
+  if (restoreFocus && zot.back && zot.back.focus) zot.back.focus();
+  zot.back = null;
+}
+
+async function loadZotero() {
+  $("#zot-foot").hidden = true;
+  zotMessage("Looking for Zotero on this computer…");
+  let st;
+  try {
+    st = await api("/api/zotero/status");
+  } catch (e) {
+    zotMessage(looksLikeOldServer(e) ? `Importing from Zotero needs a newer server: ${STALE_SERVER}` : e.message, true);
+    return;
+  }
+  if (!st.ok) {
+    const body = zotMessage(st.message, true);
+    if (st.reason === "api_off") {
+      const steps = el("ol", "zot-steps");
+      for (const t of ["In Zotero 7, open Settings (Edit → Settings on Windows and Linux, Zotero → Settings on a Mac).",
+        "Go to Advanced.",
+        "Tick “Allow other applications on this computer to communicate with Zotero”."]) steps.append(el("li", null, t));
+      body.append(steps);
+    }
+    const again = el("button", "zot-retry", "Check again");
+    again.type = "button";
+    again.addEventListener("click", loadZotero);
+    body.append(again);
+    return;
+  }
+  let cols;
+  try {
+    cols = (await api("/api/zotero/collections")).collections || [];
+  } catch (e) {
+    zotMessage(e.message, true);
+    return;
+  }
+  const body = $("#zot-body");
+  body.innerHTML = "";
+  const list = el("div", "zot-cols");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", "Collections to import");
+  const row = (label, count, depth, value, all) => {
+    const l = el("label", all ? "zot-col all" : "zot-col");
+    if (depth) l.style.paddingLeft = `${8 + depth * 18}px`;
+    const box = el("input");
+    box.type = "checkbox";
+    box.value = value;
+    l.append(box, el("span", null, label));
+    if (count != null) l.append(el("span", "muted", String(count)));
+    list.append(l);
+    return box;
+  };
+  const all = row("Everything in My Library", null, 0, "", true);
+  const boxes = cols.map((c) => row(c.name || "(untitled)", c.items, c.depth || 0, c.key, false));
+  // The whole library includes every collection: one or the other.
+  all.addEventListener("change", () => { for (const b of boxes) b.disabled = all.checked; });
+  if (!cols.length) all.checked = true;
+  body.append(list);
+  $("#zot-foot").hidden = false;
+}
+
+async function importZotero() {
+  if (zot.busy) return;
+  const all = $("#zot-body").querySelector(".zot-col.all input");
+  const keys = [...document.querySelectorAll("#zot-body .zot-col input")].filter((b) => b.checked && b.value).map((b) => b.value);
+  if (!(all && all.checked) && !keys.length) {
+    setStatus("Pick a collection to import, or Everything in My Library.", "error");
+    return;
+  }
+  zot.busy = true;
+  $("#zot-go").disabled = true;
+  zotMessage("Importing from Zotero…");
+  try {
+    const out = await api("/api/zotero/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ collections: all && all.checked ? [] : keys,
+        tier: $("#zot-private").checked ? "private" : "open_access" }),
+    });
+    const bits = [`${plural(out.items, "item")}: ${out.created} new, ${out.updated} already in your library`];
+    if (out.pdfs) bits.push(`${plural(out.pdfs, "PDF")} copied`);
+    bits.push(`${plural(out.highlights_added, "highlight")} added`
+      + (out.highlights_updated ? `, ${out.highlights_updated} updated` : ""));
+    zotMessage(`Imported ${bits.join("; ")}.`);
+    $("#zot-foot").hidden = true;
+    await refreshLibrary();
+    renderPapers();
+    setStatus(`Imported from Zotero: ${bits.join("; ")} — run Reindex to search the new highlights`);
+  } catch (e) {
+    zotMessage("Import failed: " + e.message, true);
+  } finally {
+    zot.busy = false;
+    $("#zot-go").disabled = false;
+  }
+}
+
+$("#papers-zotero").addEventListener("click", openZotero);
+$("#zot-close").addEventListener("click", () => closeZotero());
+$("#zot-go").addEventListener("click", importZotero);
+$("#zot").addEventListener("click", (e) => { if (e.target === $("#zot")) closeZotero(); });
+$("#zot").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeZotero(); }
+});
 
 $("#papers-add").addEventListener("click", openAddPaper);
 $("#addp-close").addEventListener("click", () => closeAddPaper());

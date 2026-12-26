@@ -195,11 +195,12 @@ def test_a_rotated_or_cropped_page_maps_the_readers_view_back_to_the_page(tmp_pa
     rotated, flat = page(False), page(True)
     m = re.search(rb"([-\d. ]+) cm", flat.get_contents().get_data()).group(1).split()
     a, b, c, d, e, f = (float(x) for x in m)
-    fr, fr_flat = pdfexport._Frame(rotated), pdfexport._Frame(flat)
+    fr, fr_flat = pdfexport.PageFrame(rotated), pdfexport.PageFrame(flat)
     assert fr_flat.rotation == 0 and fr.view_width == pytest.approx(fr_flat.view_width)
     for fx, fy in [(0, 0), (1, 0), (0, 1), (0.3, 0.7)]:
         x, y = fr.point(fx, fy)
         assert _close([a * x + c * y + e, b * x + d * y + f], fr_flat.point(fx, fy), 0.01)
+        assert _close(fr.fraction(x, y), [fx, fy], 1e-9)  # and back
 
 
 def test_a_damaged_pdf_is_an_export_error(tmp_path):

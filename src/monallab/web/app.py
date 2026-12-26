@@ -202,6 +202,13 @@ class PaperPatch(BaseModel):
     hidden_figures: list[str] | None = None
 
 
+class ZoteroImportIn(BaseModel):
+    """Which Zotero collections to import (none: the whole library)."""
+
+    collections: list[str] = Field(default_factory=list, max_length=500)
+    tier: str | None = None
+
+
 class BibImportIn(BaseModel):
     """A .bib or CSL-JSON document to import."""
 
@@ -548,6 +555,34 @@ def create_app(project: Project | None = None) -> FastAPI:
         if tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
             raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
         return bibtex.import_records(proj, records, tier=tier)
+
+    @app.get("/api/zotero/status")
+    def zotero_status() -> dict[str, Any]:
+        """Whether Zotero's local API answers on this computer (#106)."""
+        from ..ingest import zotero
+
+        return zotero.status()
+
+    @app.get("/api/zotero/collections")
+    def zotero_collections() -> dict[str, Any]:
+        from ..ingest import zotero
+
+        try:
+            return {"collections": zotero.collections()}
+        except zotero.ZoteroError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+
+    @app.post("/api/zotero/import")
+    def zotero_import(body: ZoteroImportIn) -> dict[str, Any]:
+        """Items in the chosen collections, with their PDFs and annotations."""
+        from ..ingest import zotero
+
+        try:
+            return zotero.import_items(proj, body.collections or None, tier=body.tier)
+        except zotero.ZoteroUnavailable as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        except zotero.ZoteroError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.get("/api/matrix")
     def get_matrix() -> dict[str, Any]:
