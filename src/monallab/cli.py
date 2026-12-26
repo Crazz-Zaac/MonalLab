@@ -414,6 +414,29 @@ def cmd_export(args) -> None:
         print(text, end="")
 
 
+def cmd_export_pdf(args) -> None:
+    """Write a paper's PDF with its highlights and ink marks as annotations."""
+    from .core import pdfexport
+
+    sc_path, pdf_path = _resolve_sidecar(args.paper)
+    pdf_path = pdf_path or sc_path.with_suffix(".pdf")
+    if not pdf_path.exists():
+        raise SystemExit(f"no PDF for {args.paper}")
+    highlights = load_sidecar(sc_path).highlights if sc_path.exists() else []
+    try:
+        data, counts = pdfexport.annotated_pdf(pdf_path, highlights)
+    except pdfexport.ExportError as e:
+        raise SystemExit(str(e)) from e
+    out = Path(args.out) if args.out else pdf_path.with_name(pdfexport.export_name(sc_path.stem))
+    if out.resolve() == pdf_path.resolve():
+        raise SystemExit("won't overwrite the original PDF: give another --out")
+    out.write_bytes(data)
+    parts = [f"{counts['highlights']} highlight{'' if counts['highlights'] == 1 else 's'}",
+             f"{counts['ink']} ink mark{'' if counts['ink'] == 1 else 's'}"]
+    skipped = f" ({counts['skipped']} without a position left out)" if counts["skipped"] else ""
+    print(f"wrote {out} with {' and '.join(parts)}{skipped}")
+
+
 def cmd_import_bib(args) -> None:
     """Create sidecars from a .bib or CSL-JSON export (e.g. from Zotero)."""
     from .storage import bibtex
@@ -725,7 +748,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("list", help="list papers and highlight counts")
     s.set_defaults(func=cmd_list)
 
-    s = sub.add_parser("export", help="export citations (BibTeX)")
+    s = sub.add_parser("export", help="export citations (BibTeX) or an annotated PDF")
     esub = s.add_subparsers(dest="what", required=True)
     s_bib = esub.add_parser("bib", help="write the library as a .bib file")
     s_bib.add_argument("-o", "--out", help="file to write (default: stdout)")
@@ -734,6 +757,12 @@ def build_parser() -> argparse.ArgumentParser:
     s_bib.add_argument("--tier", choices=[config.TIER_OPEN, config.TIER_PRIVATE],
                        help="only this tier (default: the whole library)")
     s_bib.set_defaults(func=cmd_export)
+
+    s_pdf = esub.add_parser("pdf", help="a paper's PDF with its highlights and ink as annotations")
+    s_pdf.add_argument("paper", help="paper id or sidecar path")
+    s_pdf.add_argument("-o", "--out",
+                       help="file to write (default: <paper>.annotated.pdf next to the PDF)")
+    s_pdf.set_defaults(func=cmd_export_pdf)
 
     s = sub.add_parser("import", help="import citations from another tool")
     isub2 = s.add_subparsers(dest="what", required=True)

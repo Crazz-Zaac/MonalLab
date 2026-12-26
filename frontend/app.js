@@ -2297,6 +2297,7 @@ function openRowMenu(button, p) {
   if (p.n_highlights) {
     item("Show its highlights", () => { location.hash = "#/highlights?paper=" + encodeURIComponent(p.paper_id); });
   }
+  if (p.has_pdf) item("Export annotated PDF", () => exportAnnotatedPdf(p.paper_id));
   if (canFetchPdf(p)) item("Download the PDF", () => downloadPdfFor(p));
   if (!p.has_pdf) {
     item("Find the PDF (Google Scholar)", () => {
@@ -7826,6 +7827,34 @@ async function exportFigurePng(fig) {
   }
 }
 
+// ---- Export an annotated PDF (#124) ----------------------------------------------
+
+// A copy of the paper's PDF with its highlights and ink marks written in as PDF
+// annotations, for a supervisor or co-author: they open it in Acrobat, Preview
+// or Firefox and see (and can reply to) every mark. The original is untouched.
+async function exportAnnotatedPdf(paperId) {
+  if (!paperId) return;
+  setStatus("Exporting the annotated PDF…");
+  try {
+    const res = await fetch(`/api/papers/${encodeURIComponent(paperId)}/annotated.pdf`);
+    if (!res.ok) {
+      let detail = res.statusText;
+      try { detail = (await res.json()).detail || detail; } catch (e) { /* not JSON */ }
+      throw new Error(detail);
+    }
+    let n = {};
+    try { n = JSON.parse(res.headers.get("X-Monal-Export") || "{}"); } catch (e) { /* counts are optional */ }
+    const name = `${paperId}.annotated.pdf`;
+    downloadBlob(await res.blob(), name);
+    const marks = [plural(n.highlights || 0, "highlight"), plural(n.ink || 0, "ink mark")].join(" and ");
+    const left = n.skipped ? ` (${plural(n.skipped, "highlight")} without a position on the page left out)` : "";
+    setStatus(n.highlights || n.ink ? `Exported ${name} with ${marks}${left}.`
+      : `Exported ${name}: a clean copy, as this paper has no marks on its pages${left}.`);
+  } catch (e) {
+    setStatus("Couldn't export the annotated PDF: " + e.message, "error");
+  }
+}
+
 function downloadBlob(blob, filename) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -8619,6 +8648,9 @@ function cmdkActions(q, actionsOnly) {
   const last = lastReadPaper();
   const lastP = last && lib.byId.get(last);
   if (lastP) acts.push({ label: `Resume reading: ${lastP.title || last}`, run: go(paperHref(lastP)) });
+  if (state.paper && location.hash.startsWith("#/paper/")) {
+    acts.push({ label: "Export this paper as an annotated PDF", run: () => exportAnnotatedPdf(state.paper.paper_id) });
+  }
   acts.push(
     { label: "Go to Home", run: go("#/home") },
     { label: "Go to Papers", run: go("#/papers") },
@@ -9034,6 +9066,7 @@ document.addEventListener("mousedown", (e) => {
   if (card.dataset.pinned && !card.hidden && !card.contains(e.target) && !e.target.closest?.("#floating")) hideCiteCard();
 });
 $("#eq-mode").addEventListener("click", startEquationCapture);
+$("#export-pdf").addEventListener("click", () => exportAnnotatedPdf(state.paper && state.paper.paper_id));
 $("#ink-btn").addEventListener("click", () => toggleInkMenu());
 for (const [btn, mode] of [["#ink-fab", "annotate"], ["#ink-fab-hl", "highlight"]]) $(btn).addEventListener("click", () => {
   startInk(mode);

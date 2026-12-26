@@ -185,6 +185,10 @@ monal trash empty --yes        # delete for good (also on the Trash and Settings
 
 # Topic map: the library's clusters, labelled, with suggested papers per cluster
 monal map                  # add --no-embed to group by shared words, without Ollama
+
+# Share a marked-up paper: a copy of its PDF with your highlights and ink marks
+# as real PDF annotations (the original is never changed)
+monal export pdf vaswani2017attention   # -> vaswani2017attention.annotated.pdf
 ```
 
 ## Reading UI (Phase 1, optional)
