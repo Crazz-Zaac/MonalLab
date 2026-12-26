@@ -172,3 +172,41 @@ def test_a_proceedings_year_given_as_its_volume_is_left_out():
     journal = citestyles.csl_item("j", {"title": "A study", "authors": ["Ann Smith"], "year": 2016,
                                         "venue": "Journal of Things", "volume": "2016"})
     assert journal["volume"] == "2016"
+
+
+def test_a_unicode_hyphen_in_a_first_name_keeps_both_initials(proj):
+    # "Anne‐Laure" as Crossref and OpenAlex spell it, with U+2010.
+    rec = {**WEBER, "authors": ["Anne\u2010Laure Boulesteix"]}
+    text = citestyles.format_one(proj, "apa", citestyles.csl_item("w", rec))["text"]
+    assert text.startswith("Boulesteix, A.-L. (2019)")
+
+
+def test_a_lower_case_venue_is_capitalised_and_neurips_is_a_conference():
+    rec = {**ABBE, "venue": "neural information processing systems"}
+    item = citestyles.csl_item("l", rec)
+    assert item["type"] == "paper-conference"
+    assert item["container-title"] == "Neural Information Processing Systems"
+    # A venue that has a capital is the venue's own spelling: kept.
+    assert citestyles.csl_item("w", {**WEBER, "venue": "Genome biology"})[
+        "container-title"] == "Genome biology"
+    assert citestyles._venue_case("journal of the royal society") == \
+        "Journal of the Royal Society"
+
+
+def test_arxiv_is_the_publisher_of_a_preprint_not_its_journal(proj):
+    rec = {**ABBE, "venue": "arXiv", "doi": "10.48550/arxiv.2003.00982"}
+    item = citestyles.csl_item("d", rec)
+    assert item["publisher"] == "arXiv" and "container-title" not in item
+    text = citestyles.format_one(proj, "apa", item)["text"]
+    assert "In arXiv" not in text
+    assert "block models. arXiv. https://doi.org/10.48550/arxiv.2003.00982" in text
+
+
+def test_a_lower_case_venue_keeps_its_acronyms_upper_case():
+    item = citestyles.csl_item("x", {
+        "title": "X", "authors": ["Ann Smith"], "year": 2020,
+        "venue": "ieee transactions on pattern analysis and machine intelligence"})
+    assert item["container-title"] == (
+        "IEEE Transactions on Pattern Analysis and Machine Intelligence")
+    assert citestyles.csl_item("y", {"title": "Y", "venue": "proceedings of the acm on databases"}
+                               )["container-title"] == "Proceedings of the ACM on Databases"

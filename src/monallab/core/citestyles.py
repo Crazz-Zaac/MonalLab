@@ -24,7 +24,7 @@ BUNDLED = ["apa", "vancouver", "ieee", "chicago-author-date",
 _PARTICLES = {"van", "von", "der", "den", "de", "del", "della", "di", "da", "du",
               "le", "la", "dos", "das"}
 _CONFERENCE = re.compile(
-    r"conference|proceedings|workshop|symposium"
+    r"conference|proceedings|workshop|symposium|neural information processing systems"
     r"|\b(?:iclr|neurips|nips|icml|cvpr|iccv|eccv|kdd|aaai|ijcai|acl|emnlp|naacl|sigir|www)\b",
     re.I)
 
@@ -93,6 +93,9 @@ def _load(path: str, mtime: float) -> Any:  # mtime: a changed file is read agai
 def _name(raw: str) -> dict[str, str]:
     """"Thomas N. Kipf", "Kipf, Thomas N.", "Ludwig van der Maaten" -> CSL name."""
     raw = re.sub(r"\s+", " ", raw or "").strip()
+    # "Anne‐Laure" with U+2010 (Crossref and OpenAlex use it): citeproc only
+    # splits initials at an ASCII hyphen, and would give "A." for "A.-L.".
+    raw = raw.replace("\u2010", "-").replace("\u2011", "-")
     if "," in raw:
         family, given = (s.strip() for s in raw.split(",", 1))
         return {"family": family, "given": given} if given else {"literal": family}
@@ -105,12 +108,35 @@ def _name(raw: str) -> dict[str, str]:
     return {"family": " ".join(parts[i:]), "given": " ".join(parts[:i])}
 
 
+_SMALL = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
+
+# Acronyms a lower-case venue may start with: "ieee transactions on …" is
+# "IEEE Transactions on …", not "Ieee Transactions on …".
+_ACRONYMS = {w.lower(): w for w in (
+    "IEEE", "ACM", "SIAM", "PLOS", "BMC", "JMLR", "AAAI", "IJCAI", "ICML", "ICLR",
+    "CVPR", "ICCV", "ECCV", "KDD", "SIGIR", "SIGKDD", "SIGMOD", "VLDB", "WWW", "ACL",
+    "EMNLP", "NAACL", "NeurIPS", "NIPS", "AISTATS", "UAI", "COLT", "IJCNN", "ICASSP")}
+
+
+def _venue_case(venue: str) -> str:
+    """"neural information processing systems" -> "Neural Information Processing
+    Systems". The styles print a venue as given, and OpenAlex has some in lower
+    case; a venue with any capital ("Genome biology", "IEEE Access") is kept."""
+    if venue != venue.lower():
+        return venue
+    words = venue.split(" ")
+    return " ".join(_ACRONYMS[w] if w in _ACRONYMS
+                    else w if (i and w in _SMALL) else w[:1].upper() + w[1:]
+                    for i, w in enumerate(words))
+
+
 def csl_item(item_id: str, rec: dict[str, Any]) -> dict[str, Any]:
     """A paper's fields (title, authors, year, venue, doi) as a CSL-JSON item."""
-    venue = (rec.get("venue") or "").strip()
+    venue = _venue_case(re.sub(r"\s+", " ", rec.get("venue") or "").strip())
+    arxiv = bool(re.search(r"\barxiv\b", venue, re.I))
     if venue and _CONFERENCE.search(venue):
         kind = "paper-conference"
-    elif venue and not re.search(r"\barxiv\b", venue, re.I):
+    elif venue and not arxiv:
         kind = "article-journal"
     else:
         kind = "article"  # a preprint, or nothing known
@@ -120,7 +146,11 @@ def csl_item(item_id: str, rec: dict[str, Any]) -> dict[str, Any]:
         out["author"] = [_name(a) for a in authors]
     if isinstance(rec.get("year"), int):
         out["issued"] = {"date-parts": [[rec["year"]]]}
-    if venue:
+    if arxiv:
+        # A preprint server is the publisher, not a journal: APA gives
+        # "Title. arXiv. https://doi.org/…", where a container gave "In arXiv".
+        out["publisher"] = "arXiv"
+    elif venue:
         out["container-title"] = venue
     doi = (rec.get("doi") or "").strip().removeprefix("https://doi.org/")
     if doi:
