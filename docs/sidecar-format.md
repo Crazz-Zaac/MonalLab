@@ -32,6 +32,11 @@ version loads unchanged.
 
 `status` is `""`, `"to-read"`, `"skimmed"`, `"read"` or `"cited"`.
 
+**Removed figures (#182).** `hidden_figures` lists the detected figures and
+tables you removed from the paper's Figures list, each as `"page|label"`, for
+example `["3|Figure 2", "7|Table 1"]`. It is written only when it has entries,
+and it changes nothing in the PDF.
+
 ## A text highlight
 
 ```json

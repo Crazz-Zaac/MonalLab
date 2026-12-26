@@ -34,7 +34,7 @@ async function gallery(figures = FIGURES, paper = PAPER) {
   h.calls.fetches.length = 0;
   const state = h.lex("state");
   state.paperId = paper.paper_id;
-  state.paper = paper;
+  state.paper = JSON.parse(JSON.stringify(paper)); // its own copy: tests change it
   state.pdfDoc = h.pdf;
   state.figures = { figures };
   const pages = withRenderedPages(h, 6);
@@ -76,10 +76,10 @@ test("a figure with no detected region says so and offers to mark it", async () 
   const { h } = await gallery();
   const [withRegion, without] = cards(h);
 
-  assert.deepEqual(actionLabels(withRegion), ["Save", "PNG", "Caption"]);
+  assert.deepEqual(actionLabels(withRegion), ["Save", "PNG", "Caption", "Remove"]);
   assert.equal(withRegion.querySelector(".fig-note"), null);
 
-  assert.deepEqual(actionLabels(without), ["Mark region", "Caption"],
+  assert.deepEqual(actionLabels(without), ["Mark region", "Caption", "Remove"],
     "no region means no PNG export and no one-click save");
   assert.match(without.querySelector(".fig-note").textContent, /Region not detected/);
 });
@@ -91,7 +91,7 @@ test("a figure already saved shows that, and offers to redraw", async () => {
   ] };
   const { h } = await gallery(FIGURES, paper);
 
-  assert.deepEqual(actionLabels(cards(h)[1]), ["Saved ✓", "Redraw", "PNG", "Caption"],
+  assert.deepEqual(actionLabels(cards(h)[1]), ["Saved ✓", "Redraw", "PNG", "Caption", "Remove"],
     "a drawn region also unlocks PNG export");
   assert.ok(cards(h)[1].querySelector(".fig-saved"));
   assert.equal(cards(h)[1].querySelector(".fig-note"), null);
@@ -248,7 +248,7 @@ test("a near-miss label is not mistaken for a saved figure", async () => {
   ] };
   const { h } = await gallery(figures, paper);
 
-  assert.deepEqual(actionLabels(cards(h)[0]), ["Mark region", "Caption"],
+  assert.deepEqual(actionLabels(cards(h)[0]), ["Mark region", "Caption", "Remove"],
     "Figure 3 has no saved box, so it must not claim Figure 30's");
 });
 
@@ -405,7 +405,7 @@ test("a figure with no region cannot be exported", async () => {
 test("Caption copies the caption with its citation key", async () => {
   const { h } = await gallery();
 
-  cards(h)[0].querySelectorAll(".fig-act").at(-1).click();
+  [...cards(h)[0].querySelectorAll(".fig-act")].find((b) => b.textContent === "Caption").click();
   await h.settle(5);
 
   assert.deepEqual(h.calls.clipboard, [
@@ -626,4 +626,69 @@ test("a passage you tag 'figure' yourself keeps its fill", async () => {
   assert.equal(line.classList.contains("hl-area"), false);
   assert.equal(line.style.background, "rgba(120, 220, 120, 0.38)");
   assert.equal(box.classList.contains("hl-area"), true, "a supplementary table is framed too");
+});
+
+// --- removing a wrongly detected figure (#182) ------------------------------------
+
+const labels = (h) => cards(h).map((c) => c.querySelector(".fig-badge").textContent);
+const act = (card, name) => [...card.querySelectorAll(".fig-act")].find((b) => b.textContent === name);
+const patches = (h) => h.calls.fetches.filter((f) => f.method === "PATCH").map((f) => (typeof f.body === "string" ? JSON.parse(f.body) : f.body));
+
+test("Remove takes a detected figure off the list, saved with the paper, and Undo puts it back", async () => {
+  const { h, state } = await gallery();
+  const before = labels(h);
+  h.reply({ json: {} });
+  act(cards(h)[0], "Remove").click();
+  await h.settle(5);
+  assert.deepEqual(patches(h), [{ hidden_figures: ["2|Figure 1"] }]);
+  assert.deepEqual(labels(h), before.slice(1));
+  assert.equal(h.$("#figs-count").textContent, String(before.length - 1));
+  assert.match(h.$("#status").textContent, /^Figure 1 removed from the list/);
+  assert.equal(h.document.activeElement.className, "fig-thumb", "focus moves to the next card");
+  assert.equal(h.$("#figures .fig-removed-toggle").textContent, "Show 1 removed");
+
+  h.reply({ json: {} });
+  h.$("#status .status-undo").click();
+  await h.settle(5);
+  assert.deepEqual(patches(h).at(-1), { hidden_figures: [] });
+  assert.deepEqual(labels(h), before);
+  assert.equal(state.paper.hidden_figures.length, 0);
+  assert.equal(h.$("#figures .fig-removed-toggle"), null, "nothing removed, no toggle");
+});
+
+test("Show N removed lists them, and Restore brings one back", async () => {
+  const { h } = await gallery(FIGURES, { ...PAPER, hidden_figures: ["2|Figure 1", "4|Table 1"] });
+  assert.deepEqual(labels(h), ["Figure 2"]);
+  const toggle = h.$("#figures .fig-removed-toggle");
+  assert.equal(toggle.textContent, "Show 2 removed");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  toggle.click();
+  assert.deepEqual(h.$$("#figures .fig-removed-list li span").map((s) => s.textContent),
+    ["Figure 1, page 2", "Table 1, page 4"]);
+  assert.equal(h.$("#figures .fig-removed-toggle").getAttribute("aria-expanded"), "true");
+
+  h.reply({ json: {} });
+  h.$$("#figures .fig-removed-list li")[1].querySelector(".fig-act").click(); // Restore Table 1
+  await h.settle(5);
+  assert.deepEqual(patches(h), [{ hidden_figures: ["2|Figure 1"] }]);
+  assert.deepEqual(labels(h), ["Figure 2", "Table 1"]);
+  assert.equal(h.$("#status").textContent, "Table 1 is back in the list");
+});
+
+test("with every detected figure removed, the panel says so and can still bring them back", async () => {
+  const { h } = await gallery(FIGURES, { ...PAPER, hidden_figures: ["2|Figure 1", "2|Figure 2", "4|Table 1"] });
+  assert.equal(cards(h).length, 0);
+  assert.equal(h.$("#figures p.muted").textContent, "You removed every figure and table found in this PDF.");
+  assert.equal(h.$("#figures .fig-removed-toggle").textContent, "Show 3 removed");
+  assert.equal(h.$("#figs-count").textContent, "");
+});
+
+test("a failed save leaves the list as it was and says why", async () => {
+  const { h } = await gallery();
+  const before = labels(h);
+  h.reply({ ok: false, status: 500, json: { detail: "disk full" } });
+  act(cards(h)[0], "Remove").click();
+  await h.settle(5);
+  assert.deepEqual(labels(h), before);
+  assert.match(h.$("#status").textContent, /^could not remove Figure 1/);
 });
