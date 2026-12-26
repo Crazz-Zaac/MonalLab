@@ -136,3 +136,17 @@ def test_the_api(proj, monkeypatch):
     q = {"paper_id": "weber2019", "figure": "3|Figure 2"}
     assert client.delete("/api/credits", params=q).status_code == 200
     assert client.delete("/api/credits", params=q).status_code == 404
+
+
+def test_markdown_says_check_before_reuse_once():
+    """The reader's credit for a flagged licence already ends 'Check before
+    reuse.'; the export made it read twice."""
+    lic = {"id": "arxiv", "label": "arXiv licence", "url": "http://arxiv.org/licenses/x/",
+           "level": "restricted"}
+    item = {"credit": "Figure 1 from Vaswani et al. (2017). Licence: arXiv licence "
+                      "(http://arxiv.org/licenses/x/). Check before reuse.", "licence": lic}
+    md = credits.to_markdown([item])
+    assert md.lower().count("check before reuse") == 1
+    assert md.rstrip().endswith("**Check before reuse.**")
+    plain = dict(item, credit="Figure 1 from Someone (2020).")
+    assert credits.to_markdown([plain]).lower().count("check before reuse") == 1

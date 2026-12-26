@@ -213,7 +213,10 @@ def to_markdown(items: list[dict[str, Any]]) -> str:
         line = f"- {c['credit']}"
         if lic.get("url") and lic.get("url") not in line:
             line += f" <{lic['url']}>"
+        # The credit the reader made already says so for a flagged licence:
+        # say it once, in bold.
         if lic.get("level") != "open":
+            line = re.sub(r"\s*Check before reuse\.?\s*$", "", line, flags=re.I)
             line += " **Check before reuse.**"
         out.append(line)
     return "\n".join(out) + "\n"
