@@ -7,8 +7,10 @@ written. The copy carries:
 * **text highlights** as ``/Highlight`` annotations (quad points over the
   selected text), with the note as the annotation's comment, so Acrobat,
   Preview, Firefox or Zotero can show, edit or hide them;
+* **notes** also as a ``/Text`` note icon in the nearer margin, level with
+  the highlight or mark: most viewers show a highlight's comment only on hover;
 * **highlights with no place on the page** (imported without one, say) as
-  ``/Text`` sticky notes in the margin, so their words and notes still travel;
+  such a note icon in the left margin, with their words and their note;
 * **ink marks** as ``/Ink`` (pen and highlighter strokes), ``/Square``,
   ``/Circle`` and ``/Line`` (box, ellipse, arrow, underline) annotations, in
   their colour and width.
@@ -96,6 +98,7 @@ class _Frame:
         w, h = x1 - x0, y1 - y0
         # The width of the page as shown: a stroke's width is a fraction of it.
         self.view_width = h if self.rotation in (90, 270) else w
+        self.view_height = w if self.rotation in (90, 270) else h
 
     def point(self, fx: float, fy: float) -> tuple[float, float]:
         w, h = self.x1 - self.x0, self.y1 - self.y0
@@ -198,29 +201,94 @@ def _text_highlight(writer: PdfWriter, frame: _Frame, h: Any) -> DictionaryObjec
     return a
 
 
-def _sticky(writer: PdfWriter, frame: _Frame, h: Any, slot: int) -> DictionaryObject | None:
+class _Margin:
+    """Where note icons go down a page's left and right margins, as fractions
+    of the page as shown, so two notes near each other don't overlap."""
+
+    GAP = 0.004
+
+    def __init__(self, frame: _Frame) -> None:
+        self.frame = frame
+        self.taken: dict[str, list[tuple[float, float]]] = {"left": [], "right": []}
+
+    def place(self, side: str, fy: float) -> tuple[float, float, float, float]:
+        """The icon's box (fx, fy, w, h) in the margin at ``side``, as near
+        ``fy`` (the top of what it annotates) as it fits."""
+        fw, fh = ICON / self.frame.view_width, ICON / self.frame.view_height
+        y = min(max(fy, 0.01), 0.99 - fh)
+        moved = True
+        while moved:
+            moved = False
+            for a, b in self.taken[side]:
+                if y < b + self.GAP and y + fh + self.GAP > a:
+                    y, moved = b + self.GAP, True
+        y = min(y, 0.99 - fh)
+        self.taken[side].append((y, y + fh))
+        fx = 0.012 if side == "left" else 0.988 - fw
+        return fx, y, fw, fh
+
+
+ICON = 16.0  # a note icon's size, in points
+
+
+def _icon_color(h: Any) -> str | None:
+    """A note icon's colour: the highlight's, or for an ink mark (which has no
+    colour of its own) its first stroke's, so a green box gets a green icon."""
+    if getattr(h, "kind", "text") == "ink":
+        for st in h.strokes or []:
+            c = st.get("color") if isinstance(st, dict) else None
+            if isinstance(c, str) and _HEX.match(c):
+                return c
+    return h.color
+
+
+def _note_icon(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any, contents: str,
+               side: str, fy: float) -> DictionaryObject:
+    """A note as a sticky-note icon in the margin, level with what it's about:
+    a highlight's comment only shows on hover in most viewers, and an icon says
+    there is something to read. Clicking or hovering it shows the note."""
+    fx, y, fw, fh = margin.place(side, fy)
+    (x0, y0), (x1, y1) = frame.point(fx, y), frame.point(fx + fw, y + fh)
+    rect = [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
+    rgb = _rgb(_icon_color(h))
+    bx, by, bs = rect[0], rect[1], rect[2] - rect[0]
+    # A coloured note card with three lines of "text" on it.
+    ops = (f"{_f(rgb[0])} {_f(rgb[1])} {_f(rgb[2])} rg 0.3 0.3 0.3 RG 0.6 w "
+           f"{_f(bx + 0.5)} {_f(by + 0.5)} {_f(bs - 1)} {_f(rect[3] - rect[1] - 1)} re B "
+           "0.3 0.3 0.3 RG 0.9 w " + " ".join(
+               f"{_f(bx + 3.5)} {_f(rect[3] - 4.5 - 3.2 * i)} m "
+               f"{_f(bx + bs - 3.5)} {_f(rect[3] - 4.5 - 3.2 * i)} l S" for i in range(3)) + "\n")
+    a = _base("/Text", rect, rgb, h, contents)
+    a[NameObject("/Name")] = NameObject("/Comment")
+    a[NameObject("/Open")] = BooleanObject(False)
+    a[NameObject("/F")] = NumberObject(4 | 16)  # print, and upright on a turned page
+    a[NameObject("/AP")] = _appearance(writer, rect, ops, None)
+    return a
+
+
+def _unplaced(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any) -> DictionaryObject | None:
     """A highlight that has no place on the page (imported, or its text not
-    found) as a sticky note in the left margin, so its words and note still
-    reach whoever opens the PDF. Stacked down the margin by ``slot``."""
+    found) as a note icon down the left margin, with its words and its note,
+    so they still reach whoever opens the PDF."""
     text, note = (h.text or "").strip(), (h.note or "").strip()
     if not text and not note:
         return None
     quote = f"\u201c{text}\u201d" if text else ""
     contents = "\n\n".join(x for x in (note, quote) if x)
-    x, y = frame.point(0.015, min(0.03 + 0.035 * slot, 0.95))
-    size = 18.0
-    rect = [x, y - size, x + size, y]
-    rgb = _rgb(h.color)
-    ops = (f"{_f(rgb[0])} {_f(rgb[1])} {_f(rgb[2])} rg 0.35 0.35 0.35 RG 0.6 w "
-           f"{_f(x + 1)} {_f(y - size + 1)} {_f(size - 2)} {_f(size - 2)} re B "
-           f"0.35 0.35 0.35 RG 1 w " + " ".join(
-               f"{_f(x + 4)} {_f(y - 5 - 3.5 * i)} m {_f(x + size - 4)} {_f(y - 5 - 3.5 * i)} l S"
-               for i in range(3)) + "\n")
-    a = _base("/Text", rect, rgb, h, contents)
-    a[NameObject("/Name")] = NameObject("/Comment")
-    a[NameObject("/Open")] = BooleanObject(False)
-    a[NameObject("/AP")] = _appearance(writer, rect, ops, None)
-    return a
+    return _note_icon(writer, frame, margin, h, contents, "left", 0.03)
+
+
+def _mark_box(h: Any) -> tuple[float, float, float] | None:
+    """The left, right and top of a highlight or mark, as page fractions."""
+    xs, top = [], None
+    for r in h.rects or []:
+        try:
+            x, y, w = float(r["x"]), float(r["y"]), float(r["w"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        xs += [x, x + w]
+        top = y if top is None else min(top, y)
+    return (min(xs), max(xs), top) if xs and top is not None else None
 
 
 def _pressure_factor(p: float) -> float:
@@ -331,9 +399,10 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
     """The PDF at ``pdf_path`` with ``highlights`` added as annotations.
 
     Returns the new file's bytes and counts: ``highlights`` and ``ink`` written
-    in place, ``notes`` (highlights with no place on the page, written as a
-    sticky note in the margin with their text and note) and ``skipped`` (no
-    page, or a page the PDF doesn't have). ``pdf_path`` is only read.
+    in place (one with a note also gets a note icon in the nearer margin),
+    ``notes`` (highlights with no place on the page, written as a note icon in
+    the left margin with their text and note) and ``skipped`` (no page, or a
+    page the PDF doesn't have). ``pdf_path`` is only read.
     """
     try:
         reader = PdfReader(str(pdf_path))
@@ -341,7 +410,7 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
     except Exception as e:  # pypdf raises many kinds for a damaged file
         raise ExportError(f"could not read the PDF: {e}") from e
     counts = {"highlights": 0, "ink": 0, "notes": 0, "skipped": 0}
-    margin: dict[int, int] = {}  # sticky notes so far on each page
+    margins: dict[int, _Margin] = {}  # note icons so far, per page
     n_pages = len(writer.pages)
     for h in highlights:
         page_no = h.page if isinstance(h.page, int) else None
@@ -350,6 +419,7 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
             continue
         page = writer.pages[page_no - 1]
         frame = _Frame(page)
+        margin = margins.setdefault(page_no, _Margin(frame))
         annots: list[DictionaryObject] = []
         if h.kind == "ink":
             note = h.note or ""
@@ -360,12 +430,18 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
         else:
             a = _text_highlight(writer, frame, h)
             if a is None:
-                a = _sticky(writer, frame, h, margin.get(page_no, 0))
+                a = _unplaced(writer, frame, margin, h)
                 if a is not None:
-                    margin[page_no] = margin.get(page_no, 0) + 1
                     counts["notes"] += 1
             if a is not None:
                 annots.append(a)
+        # A placed highlight or mark with a note: an icon in the nearer margin,
+        # level with its top, so the note can be seen without hovering.
+        box = _mark_box(h)
+        if annots and annots[0]["/Subtype"] != "/Text" and (h.note or "").strip() and box:
+            left, right, top = box
+            side = "left" if (left + right) / 2 < 0.5 else "right"
+            annots.append(_note_icon(writer, frame, margin, h, h.note.strip(), side, top))
         if not annots:
             counts["skipped"] += 1
             continue
