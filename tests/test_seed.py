@@ -32,13 +32,15 @@ def test_seed_files_parse_and_have_highlights():
 
 
 def test_semantic_demo_highlight_has_no_keyword_overlap():
-    """The documented demo relies on this highlight sharing no words with the
-    query 'long-range dependencies'."""
+    """The documented demo relies on this highlight sharing no key words with
+    the query 'context across a long sentence' (#116: the old query, 'long-range dependencies', put
+    the highlight third with nomic-embed-text; this one puts it first)."""
     text = ""
     for f in _seed_files():
         if f.name.startswith("vaswani"):
             paper = Paper.from_dict(json.loads(f.read_text(encoding="utf-8")))
             text = paper.highlights[0].text.lower()
     assert text, "expected a vaswani seed file with a first highlight"
-    for word in ("long", "range", "dependencies", "dependency"):
-        assert word not in text
+    words = set(text.replace(".", " ").replace(",", " ").split())
+    for word in ("context", "across", "long", "sentence", "sentences"):
+        assert word not in words

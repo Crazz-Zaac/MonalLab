@@ -268,8 +268,8 @@ def cmd_seed(args) -> None:
             db.close()
         print(f"Indexed {n} highlight(s).\n")
         print("Now feel the difference — semantic finds it, keyword does not:")
-        print('  monal search "long-range dependencies"')
-        print('  monal search "long-range dependencies" --keyword')
+        print('  monal search "context across a long sentence"')
+        print('  monal search "context across a long sentence" --keyword')
     except Exception as e:
         print(f"(Samples copied, but indexing was skipped: {e})")
         print("Run `monal index` once Ollama is running and deps are installed.")
