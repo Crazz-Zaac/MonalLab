@@ -128,6 +128,11 @@ def csl_item(item_id: str, rec: dict[str, Any]) -> dict[str, Any]:
     for key in ("volume", "issue", "page"):
         if rec.get(key):
             out[key] = str(rec[key])
+    # OpenAlex often gives a proceedings paper its year as the volume ("CVPR",
+    # volume "2016"): the styles then print "CVPR, 2016, 770–778" as if it were
+    # a volume. A journal may number volumes by year, so only for a conference.
+    if kind == "paper-conference" and out.get("volume") == str(rec.get("year")):
+        del out["volume"]
     return out
 
 
@@ -176,11 +181,27 @@ def with_biblio(project: Any, rec: dict[str, Any], *, allow_network: bool = True
 # --- rendering -------------------------------------------------------------------------
 
 _NUMBER = re.compile(r"^\s*(?:\[\d+\]|\d+\.)\s*")
+# The only markup citeproc-py's HTML formatter writes: these, once escaped,
+# are put back; everything else stays text.
+_FORMATTER_TAG = re.compile(
+    r"&lt;/?(?:i|b|l|u|sup|sub)&gt;"
+    r"|&lt;span style=&quot;font-variant:small-caps;&quot;&gt;|&lt;/span&gt;")
+
+
+def _safe_html(s: str) -> str:
+    """citeproc-py's HTML formatter doesn't escape the fields it formats: a
+    title such as "A <img src=x onerror=…> study" (an OpenAlex record, a BibTeX
+    import) came out as markup, and the page shows this HTML. Escape it all,
+    then put back only the formatter's own tags. Unescaped first, so what the
+    style itself escaped ("&amp;") isn't escaped twice."""
+    escaped = html.escape(html.unescape(s), quote=True)
+    return _FORMATTER_TAG.sub(lambda m: html.unescape(m.group(0)), escaped)
 
 
 def _tidy(s: str, html_out: bool) -> str:
     s = re.sub(r"\s+", " ", s).strip()
     if html_out:
+        s = _safe_html(s)
         s = s.replace(".</i>.", ".</i>")  # "<i>et al.</i>." (a citeproc-py quirk)
     return s
 

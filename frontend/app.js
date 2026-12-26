@@ -8424,7 +8424,9 @@ async function renderCiteSettings() {
     if (!p) { preview.textContent = ""; return; }
     try {
       const out = await formatCitations({ paper_ids: [p.paper_id], cached_only: true });
-      preview.innerHTML = out.entries[0].html; // the server's own markup: escaped text, <i>, <b>
+      // The server escapes every field and keeps only the formatter's own tags
+      // (<i>, <b>, <sup>, …): see citestyles._safe_html.
+      preview.innerHTML = out.entries[0].html;
     } catch (e) {
       preview.textContent = "";
     }

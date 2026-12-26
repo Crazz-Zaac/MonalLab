@@ -2,6 +2,8 @@
 rendered with citeproc-py, offline. OpenAlex is stubbed throughout."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from monallab.core import citestyles
@@ -135,3 +137,38 @@ def test_the_api_formats_papers_and_works(proj):
     assert client.post("/api/cite", json={"style": "nope", "works": [ABBE]}).status_code == 404
     assert client.post("/api/cite", json={"paper_ids": ["missing"]}).status_code == 404
     assert client.post("/api/cite", json={}).status_code == 422
+
+
+class _Proj:  # only the bundled styles are used: no project folder needed
+    root = "/nonexistent"
+
+
+@pytest.mark.parametrize("style", citestyles.BUNDLED)
+def test_html_escapes_the_fields_and_keeps_only_the_formatters_tags(style):
+    """citeproc-py's HTML formatter doesn't escape fields, and the Settings
+    preview shows this HTML: a title or name with markup (an OpenAlex record,
+    a BibTeX import) must come out as text, while <i> (and small caps) stay."""
+    item = citestyles.csl_item("x", {
+        "title": 'A <img src=x onerror="alert(1)"> study & more',
+        "authors": ["Ann <script>x()</script> Smith", "Bo Jones"],
+        "year": 2020, "venue": "Journal of <b>Things</b>", "doi": "10.1/abc"})
+    for out in (citestyles.format_one(_Proj(), style, item)["html"],
+                citestyles.format_bibliography(_Proj(), style, [item])[0]["html"]):
+        assert "<img" not in out and "<script" not in out and "onerror=\"" not in out
+        assert "&lt;img" in out.lower()
+        assert "&amp;amp;" not in out, "the style's own & is escaped once, not twice"
+        tags = set(re.findall(r"</?([a-z]+)", out))
+        assert tags <= {"i", "b", "u", "sup", "sub", "span", "l"}, tags
+
+
+def test_a_proceedings_year_given_as_its_volume_is_left_out():
+    """OpenAlex gives CVPR 2016 volume "2016": not a volume, so not printed as
+    one ("CVPR, 2016, 770–778"). A journal's volume equal to its year stays."""
+    conf = citestyles.csl_item("c", {"title": "Deep residual learning", "authors": ["Kaiming He"],
+                                     "year": 2016, "venue": "CVPR", "volume": "2016",
+                                     "page": "770–778"})
+    assert conf["type"] == "paper-conference" and "volume" not in conf
+    assert ", 2016, 770" not in citestyles.format_one(_Proj(), "apa", conf)["text"]
+    journal = citestyles.csl_item("j", {"title": "A study", "authors": ["Ann Smith"], "year": 2016,
+                                        "venue": "Journal of Things", "volume": "2016"})
+    assert journal["volume"] == "2016"
