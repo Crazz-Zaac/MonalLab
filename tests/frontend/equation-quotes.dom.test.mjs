@@ -13,7 +13,7 @@ import { load } from "./harness.mjs";
 
 const PAPER = { paper_id: "anon2026structured", title: "Structured Extraction", authors: ["R. BK"], year: 2026,
   has_pdf: true, tier: "private", n_highlights: 2, status: "" };
-// As in the real thesis: the fraction is gone from the text layer.
+// As in a real PDF: the fraction is gone from the text layer.
 const EQ = { id: "h_0001", paper_id: PAPER.paper_id, page: 29, color: "yellow", tags: [], note: "",
   text: "F1 = 2 TP + FP + FN ,", latex: "\\mathrm{F1}={\\frac{2\\mathrm{TP}}{2\\mathrm{TP}+\\mathrm{FP}+\\mathrm{FN}}},",
   latex_source: "ocr", created_at: "2026-12-20" };
