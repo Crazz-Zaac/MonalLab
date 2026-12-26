@@ -4386,6 +4386,7 @@ async function loadCitations(paperId) {
     state.cites = { style: data.style, byKey };
     redrawAllCitations();
     renderPaperInfo();
+    renderCitegraph(); // the References list follows the PDF's order once it is known
   } catch (e) {
     // Citations are an enhancement; reading must work without them.
   }
@@ -5018,7 +5019,10 @@ function syncFetchButton() {
 
 // ---- Citation graph (#61) ----------------------------------------------------
 
-const cgView = { mode: "list" };
+const cgView = {
+  mode: "list",
+  missingOnly: false, // the References list shows only those not found in OpenAlex
+};
 
 // What "+ Add" sends: the work's OpenAlex id, which these cards always have,
 // so the server adds that very work (#113). Searching OpenAlex again by title,
@@ -5125,14 +5129,21 @@ function renderCitegraph() {
   if (!box) return;
   box.innerHTML = "";
   const data = state.citegraph;
+  const entries = state.cites && state.cites.byKey ? [...state.cites.byKey.values()] : [];
   const cc = $("#cites-count");
-  if (cc) cc.textContent = data && !data.error && (data.references || []).length ? String(data.references.length) : "";
+  const nRefs = entries.length || (data && !data.error ? (data.references || []).length : 0);
+  if (cc) cc.textContent = nRefs ? String(nRefs) : "";
   if (!data) { box.append(el("p", "muted", "Loading…")); return; }
-  if (data.error) { box.append(citegraphError(data)); return; }
+  if (data.error) {
+    box.append(citegraphError(data));
+    // OpenAlex couldn't be asked; the PDF's own list still can be shown.
+    if (entries.length && cgView.mode === "list") box.append(...referencesAsInPdf(entries, [], false));
+    return;
+  }
 
   const refs = data.references || [];
   const cites = data.cited_by || [];
-  if (!refs.length && !cites.length) {
+  if (!refs.length && !cites.length && !entries.length) {
     box.append(el("p", "muted", "No references or citing papers found for this paper."));
     return;
   }
@@ -5153,18 +5164,129 @@ function renderCitegraph() {
     for (const rec of items) list.append(neighbourCard(rec));
     box.append(list);
   };
-  section("References", refs);
-  if (refs.length) box.querySelector(".nbr-h").after
-    ? box.querySelector(".nbr-h").after(refsSourceNote(refs.length))
-    : box.insertBefore(refsSourceNote(refs.length), box.querySelector(".nbr-list"));
+  if (entries.length) box.append(...referencesAsInPdf(entries, refs));
+  else {
+    section("References", refs);
+    if (refs.length) box.querySelector(".nbr-h").after
+      ? box.querySelector(".nbr-h").after(refsSourceNote(refs.length))
+      : box.insertBefore(refsSourceNote(refs.length), box.querySelector(".nbr-list"));
+  }
   section("Cited by", cites);
+}
+
+// ---- The PDF's references, matched to OpenAlex (#176) ------------------------
+// The PDF's own reference list is the paper as you read it: its order, its
+// numbers, every entry. OpenAlex knows most of them as works (cited counts,
+// + Add, In library) but not all (books, reports, web pages), and lists them
+// in its own order. Matching the two shows each [n] with what OpenAlex knows,
+// says which it couldn't find, and keeps any OpenAlex-only entries.
+
+const REF_STOP = new Set(("the and for with from into via using its are was were that this these "
+  + "their our over under between towards toward based new").split(" "));
+const refFold = (s) => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const refWords = (s) => refFold(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !REF_STOP.has(w));
+const refDoi = (s) => {
+  const m = /10\.\d{4,9}\/[^\s"<>]+/i.exec(s || "");
+  return m ? m[0].replace(/[.,;:)\]]+$/, "").toLowerCase() : "";
+};
+
+// How well an OpenAlex record fits a PDF entry: 1 for the same DOI, else the
+// share of the title's words found in the entry's text; 0 when the years
+// disagree by more than one or a short title isn't there whole. A word also
+// counts when it is in the text with spaces and dashes taken out: PDF text
+// loses dashes ("encoderdecoder") and splits words at line ends ("dynam- ics").
+// Measured on a real library (#176): looser rules (60% of the words) matched
+// different papers with similar titles, so the bar stays at 80% and the year.
+function refFit(entry, rec) {
+  const doi = refDoi(entry.raw);
+  if (doi && rec.doi && doi === rec.doi.toLowerCase()) return 1;
+  const title = [...new Set(refWords(rec.title))];
+  if (title.length < 2) return 0;
+  if (entry.year && rec.year && Math.abs(entry.year - rec.year) > 1) return 0;
+  const raw = new Set(refWords(entry.raw)), compact = refFold(entry.raw).replace(/[^a-z0-9]+/g, "");
+  const share = title.filter((w) => raw.has(w) || (w.length >= 4 && compact.includes(w))).length / title.length;
+  if (title.length <= 3) return share === 1 && (!entry.year || !rec.year || entry.year === rec.year) ? 0.95 : 0;
+  return share >= 0.8 ? share * 0.99 : 0;
+}
+
+// One OpenAlex record per PDF entry at most, best fits first.
+// Returns { rows: [{ entry, rec|null }] in the PDF's order, extra: [rec] }.
+function matchReferences(entries, refs) {
+  const pairs = [];
+  entries.forEach((e, i) => refs.forEach((r, j) => {
+    const fit = refFit(e, r);
+    if (fit) pairs.push([fit, i, j]);
+  }));
+  pairs.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  const byEntry = new Map(), used = new Set();
+  for (const [, i, j] of pairs) {
+    if (byEntry.has(i) || used.has(j)) continue;
+    byEntry.set(i, refs[j]);
+    used.add(j);
+  }
+  return {
+    rows: entries.map((entry, i) => ({ entry, rec: byEntry.get(i) || null })),
+    extra: refs.filter((_r, j) => !used.has(j)),
+  };
+}
+
+// `asked`: OpenAlex answered; false when it couldn't be asked (no DOI, offline),
+// so nothing is "not found", only not looked up.
+function referencesAsInPdf(entries, refs, asked = true) {
+  const { rows, extra } = matchReferences(entries, refs);
+  const found = rows.filter((r) => r.rec).length, missing = rows.length - found;
+  const numbered = state.cites.style === "numeric";
+  const out = [el("h3", "nbr-h", `References (${rows.length})`)];
+  let say = `${rows.length} in the PDF's reference list, in its order.`;
+  if (asked) {
+    say += ` ${found} found in OpenAlex`;
+    say += missing ? `; ${missing} not found there (often books, reports and web pages).` : ".";
+    if (rows.length > CITEGRAPH_MAX_REFS && refs.length >= CITEGRAPH_MAX_REFS) {
+      say += ` OpenAlex's list here stops at ${CITEGRAPH_MAX_REFS}, so some may not have been looked up.`;
+    }
+  }
+  out.push(el("p", "muted nbr-note", say));
+  if (missing && asked) {
+    const only = el("button", "nbr-filter", cgView.missingOnly ? "Show all references" : `Show only the ${missing} not found`);
+    only.type = "button";
+    only.setAttribute("aria-pressed", String(cgView.missingOnly));
+    only.addEventListener("click", () => {
+      cgView.missingOnly = !cgView.missingOnly;
+      renderCitegraph();
+      $("#citegraph .nbr-filter").focus();
+    });
+    out.push(only);
+  }
+  const list = el("ol", "nbr-list nbr-pdf");
+  for (const [i, { entry, rec }] of rows.entries()) {
+    if (cgView.missingOnly && rec) continue;
+    const li = el("li", "nbr-ref" + (rec ? "" : " missing"));
+    li.append(el("span", "nbr-n", numbered ? `[${entry.key}]` : `${i + 1}.`));
+    if (rec) li.append(neighbourCard(rec));
+    else {
+      const card = el("article", "nbr");
+      card.append(el("div", "nbr-raw", entry.raw));
+      if (asked) card.append(el("div", "nbr-meta", "Not found in OpenAlex"));
+      li.append(card);
+    }
+    list.append(li);
+  }
+  out.push(list);
+  if (extra.length && !cgView.missingOnly) {
+    out.push(el("h3", "nbr-h", `Only in OpenAlex (${extra.length})`),
+      el("p", "muted nbr-note", "OpenAlex lists these as references, but none matched an entry in the PDF's list."));
+    const more = el("div", "nbr-list");
+    for (const rec of extra) more.append(neighbourCard(rec));
+    out.push(more);
+  }
+  return out;
 }
 
 // The Cites list comes from OpenAlex, and its count often differs from the
 // PDF's reference list (#176): OpenAlex misses references it can't match to a
 // work (books, reports, web pages), keeps at most CITEGRAPH_MAX_REFS of them,
 // and the server orders them by how often each is cited, not by [n].
-const CITEGRAPH_MAX_REFS = 60; // MAX_REFERENCES in ingest/citegraph.py
+const CITEGRAPH_MAX_REFS = 200; // MAX_REFERENCES in ingest/citegraph.py
 function refsSourceNote(n) {
   const parsed = state.cites && state.cites.byKey ? state.cites.byKey.size : 0;
   let say = `${plural(n, "reference")} found in OpenAlex, most cited first.`;

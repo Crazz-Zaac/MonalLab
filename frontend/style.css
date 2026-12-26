@@ -1709,3 +1709,12 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .fig-removed-toggle:hover { color: var(--text); }
 .fig-removed-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .fig-removed-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-s); }
+
+/* The PDF's references in its order (#176): the number beside each card. */
+.nbr-pdf { list-style: none; margin: 0; padding: 0; }
+.nbr-ref { display: grid; grid-template-columns: 2.6em 1fr; gap: 6px; align-items: start; }
+.nbr-n { padding-top: 8px; text-align: right; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.nbr-ref.missing .nbr { border-style: dashed; }
+.nbr-raw { font-size: var(--fs-s); line-height: 1.4; }
+.nbr-filter { margin: 0 0 8px; padding: 2px 8px; font-size: var(--fs-xs); }
+.nbr-filter[aria-pressed="true"] { border-color: var(--sel); color: var(--sel-text); }

@@ -112,8 +112,8 @@ test("the note names OpenAlex's limit when the PDF lists more than it keeps (#17
   assert.match(py, /sorted\(\s*refs, key=lambda r: -\(r\.get\("cited_by_count"\) or 0\)\)/,
     "the server orders by citations overall, as the note says");
   const state = h.lex("state");
-  state.cites = { byKey: new Map(Array.from({ length: 84 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
-  assert.match(clean(h.lex("refsSourceNote")(60).textContent), /The PDF's own list has 84\..* OpenAlex's list here stops at 60\.$/);
+  state.cites = { byKey: new Map(Array.from({ length: 240 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
+  assert.match(clean(h.lex("refsSourceNote")(200).textContent), /The PDF's own list has 240\..* OpenAlex's list here stops at 200\.$/);
   state.cites = { byKey: new Map(Array.from({ length: 52 }, (_, i) => [String(i + 1), {}])), style: "numeric" };
   assert.doesNotMatch(clean(h.lex("refsSourceNote")(47).textContent), /stops at/, "not when the PDF has fewer");
 });

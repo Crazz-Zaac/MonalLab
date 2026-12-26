@@ -16,7 +16,10 @@ from typing import Any
 from ..schemas import load_sidecar
 from .citations import _cache_path, _read_cache, _write_cache
 
-MAX_REFERENCES = 60
+# Enough for a review's reference list: at most four requests of 50 ids, once
+# per paper (cached). Was 60, which cut long lists short (#176 follow-up).
+MAX_REFERENCES = 200
+OLD_MAX_REFERENCES = 60  # caches written before the limit went up
 MAX_CITING = 25
 MAX_SUGGESTIONS = 25
 
@@ -58,22 +61,43 @@ def _resolve_work(project: Any, paper: Any, *, allow_network: bool) -> dict[str,
     path = _cache_path(project, "work", paper.doi.lower())
     cached = _read_cache(path)
     if cached is not None:
-        return cached or None
+        # A list cached under a lower limit and full to it was probably cut
+        # short: online, fetch it again with the current limit. If that fails,
+        # the cached list still serves.
+        kept = cached.get("max", OLD_MAX_REFERENCES) if cached else MAX_REFERENCES
+        full = len(cached.get("referenced_works", [])) >= kept if cached else False
+        cut = full and kept < MAX_REFERENCES
+        if not (cut and allow_network):
+            return cached or None
     if not allow_network:
         return None
 
     from . import openalex
 
-    work = openalex.work_by_doi(paper.doi)  # may raise OpenAlexError
+    try:
+        work = openalex.work_by_doi(paper.doi)  # may raise OpenAlexError
+    except openalex.OpenAlexError:
+        if cached:
+            return cached
+        raise
     slim = {} if not work else {
         "openalex_id": openalex.short_id(work.get("id")),
         "referenced_works": [
             openalex.short_id(w) for w in (work.get("referenced_works") or [])
         ][:MAX_REFERENCES],
         "cited_by_count": work.get("cited_by_count") or 0,
+        "max": MAX_REFERENCES,
     }
     _write_cache(path, slim)
     return slim or None
+
+
+def _refs_token(work: dict[str, Any]) -> str:
+    """Cache key for a work's reference records. A list longer than the old
+    limit gets its own key, so the 60 records cached before stay where an
+    offline reader finds them, and are never mistaken for the longer list."""
+    n = len(work.get("referenced_works", []))
+    return work["openalex_id"] if n <= OLD_MAX_REFERENCES else f"{work['openalex_id']}-{n}"
 
 
 def _neighbours(
@@ -147,9 +171,11 @@ def graph(project: Any, paper_id: str, *, allow_network: bool = True) -> dict[st
                     "references": [], "cited_by": []}
         wid = work["openalex_id"]
         refs = _neighbours(
-            project, "refs", wid,
+            project, "refs", _refs_token(work),
             lambda: openalex.works_by_ids(work["referenced_works"]),
             allow_network=allow_network)
+        if not refs and not allow_network and _refs_token(work) != wid:
+            refs = _neighbours(project, "refs", wid, list, allow_network=False)  # the old 60
         citing = _neighbours(
             project, "cites", wid,
             lambda: openalex.citing_works(wid, limit=MAX_CITING),
