@@ -49,7 +49,7 @@ test("an author–year citation the reference list can't place is found in OpenA
   const { h } = await reader();
   for (const text of ["Yeh et al. 2016", "(Yeh et al. 2016)", "Yeh et al. (2016)", "(Yeh et al., 2016)"]) {
     const [e] = entriesFor(h, text);
-    assert.equal(e.raw, "Chin-Chia Michael Yeh, Yan Zhu, Eamonn Keogh (2016) Matrix Profile I: All Pairs Similarity Joins for Time Series", text);
+    assert.equal(e.raw, "Chin-Chia Michael Yeh, Yan Zhu, Eamonn Keogh (2016). Matrix Profile I: All Pairs Similarity Joins for Time Series.", text);
   }
 });
 
@@ -57,7 +57,7 @@ test("several citations in one selection give one entry each", async () => {
   const { h } = await reader();
   const got = entriesFor(h, "(Chiu et al. 2003; Yeh et al. 2016)");
   assert.deepEqual(got.map((e) => e.key), ["Chiu et al. 2003", "Yeh et al. 2016"]);
-  assert.match(got[0].raw, /^Bill Chiu, .*Probabilistic discovery/);
+  assert.match(got[0].raw, /^Bill Chiu, .*\(2003\)\. Probabilistic discovery/);
 });
 
 test("a citation the PDF's reference list does resolve uses that entry", async () => {
@@ -232,4 +232,15 @@ test("Link here isn't offered for a citation detection already marks, or one not
   await h.run("citeFromSelection()");
   await h.settle(5);
   assert.equal(linkBtn(h), undefined, "already a marker");
+});
+
+// The string Cite builds from an OpenAlex reference has to be one the server's
+// lookup can read a title from ("Authors (year). Title."), or the card's lookup
+// searches on the author names and misses (tests/test_citations.py reads it back).
+test("an OpenAlex reference is written as 'Authors (year). Title.'", async () => {
+  const { h } = await reader();
+  const s = (rec) => h.run(`openAlexRefString(${JSON.stringify(rec)})`);
+  assert.equal(s({ authors: ["A One", "B Two"], year: 2013, title: "A title here" }), "A One, B Two (2013). A title here.");
+  assert.equal(s({ authors: [], year: 2013, title: "A title here" }), "(2013). A title here.");
+  assert.equal(s({ authors: ["A One"], title: "A title here" }), "A One. A title here.");
 });

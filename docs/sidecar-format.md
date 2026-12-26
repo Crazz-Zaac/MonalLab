@@ -37,6 +37,14 @@ tables you removed from the paper's Figures list, each as `"page|label"`, for
 example `["3|Figure 2", "7|Table 1"]`. It is written only when it has entries,
 and it changes nothing in the PDF.
 
+**Linked citations (Cite → Link here).** `cite_links` keeps in-text citations
+that detection missed and you linked by hand, so they are markers on the page
+from then on. Each entry is
+`{"id": "c_0001", "page": 1, "rects": [...], "text": "Deng et al., 2013",
+"refs": [{"label": "Deng et al., 2013", "query": "...", "title": "..."}]}`:
+`rects` are page fractions, as for highlights, and `query` is the reference
+string the card looks up. It is written only when it has entries.
+
 ## A text highlight
 
 ```json

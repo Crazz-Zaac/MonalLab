@@ -585,3 +585,20 @@ def test_references_sixteen_pages_from_the_end_are_found(tmp_path):
     assert out["style"] == "numeric"
     assert [e["key"] for e in out["entries"]] == ["1", "2", "3", "4"]
     assert out["entries"][0]["raw"].startswith("Johnson AEW")
+
+
+@pytest.mark.parametrize("authors, year, title", [
+    ("Li Deng, Jinyu Li, Jui-Ting Huang, Kaisheng Yao, Dong Yu, Frank Torsten Bernd Seide, "
+     "Michael L. Seltzer, Geoff Zweig, Xiaodong He, Jason D. Williams, Yifan Gong, Alex Acero",
+     2013, "Recent advances in deep learning for speech research at Microsoft"),
+    ("Chin-Chia Michael Yeh, Yan Zhu, Eamonn Keogh", 2016,
+     "Matrix Profile I: All Pairs Similarity Joins for Time Series"),
+])
+def test_cite_reference_string_reads_back_its_title(authors, year, title):
+    """Cite writes an OpenAlex reference as "Authors (year). Title." (app.js,
+    openAlexRefString) and the card looks that string up here: the title has to
+    come back out, or the search runs on the author names and misses."""
+    raw = f"{authors} ({year}). {title}."
+    assert citations.extract_title(raw) == title
+    lead = authors.split(",")[0]
+    assert citations._verify(raw, {"title": title, "year": year, "authors": [lead]})

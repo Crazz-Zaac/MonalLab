@@ -4718,6 +4718,15 @@ function openAlexRefFor(surname, year) {
   return hits[0] || null;
 }
 
+// An OpenAlex reference written as a reference string the server can read back:
+// "Authors (2016). Title." The lookup (citations.extract_title) finds the
+// title after "). "; without that stop it found none, and a full-text search
+// on a dozen author names missed the work (test_citations checks the format).
+function openAlexRefString(rec) {
+  const head = [(rec.authors || []).join(", "), rec.year ? `(${rec.year})` : ""].filter(Boolean).join(" ");
+  return [head, rec.title].filter(Boolean).join(". ") + ".";
+}
+
 // What a Cite on `text` will show: entries for the card, each with a raw
 // string to look up (as hovering a detected marker does).
 function citeEntriesFor(text) {
@@ -4731,7 +4740,7 @@ function citeEntriesFor(text) {
       if (key && cites.get(key)) { entries.push(cites.get(key)); continue; }
       const rec = openAlexRefFor(c.surname, c.year);
       if (rec) {
-        entries.push({ key: c.label, raw: [(rec.authors || []).join(", "), rec.year ? `(${rec.year})` : "", rec.title].filter(Boolean).join(" ") });
+        entries.push({ key: c.label, raw: openAlexRefString(rec) });
         continue;
       }
     }
