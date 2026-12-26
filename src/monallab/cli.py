@@ -433,8 +433,10 @@ def cmd_export_pdf(args) -> None:
     out.write_bytes(data)
     parts = [f"{counts['highlights']} highlight{'' if counts['highlights'] == 1 else 's'}",
              f"{counts['ink']} ink mark{'' if counts['ink'] == 1 else 's'}"]
-    skipped = f" ({counts['skipped']} without a position left out)" if counts["skipped"] else ""
-    print(f"wrote {out} with {' and '.join(parts)}{skipped}")
+    if counts["notes"]:
+        parts.append(f"{counts['notes']} margin note{'' if counts['notes'] == 1 else 's'}")
+    skipped = f" ({counts['skipped']} without a page left out)" if counts["skipped"] else ""
+    print(f"wrote {out} with {', '.join(parts[:-1])} and {parts[-1]}{skipped}")
 
 
 def cmd_import_bib(args) -> None:

@@ -7,6 +7,8 @@ written. The copy carries:
 * **text highlights** as ``/Highlight`` annotations (quad points over the
   selected text), with the note as the annotation's comment, so Acrobat,
   Preview, Firefox or Zotero can show, edit or hide them;
+* **highlights with no place on the page** (imported without one, say) as
+  ``/Text`` sticky notes in the margin, so their words and notes still travel;
 * **ink marks** as ``/Ink`` (pen and highlighter strokes), ``/Square``,
   ``/Circle`` and ``/Line`` (box, ellipse, arrow, underline) annotations, in
   their colour and width.
@@ -32,6 +34,7 @@ from typing import Any
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject,
+    BooleanObject,
     DecodedStreamObject,
     DictionaryObject,
     FloatObject,
@@ -195,6 +198,31 @@ def _text_highlight(writer: PdfWriter, frame: _Frame, h: Any) -> DictionaryObjec
     return a
 
 
+def _sticky(writer: PdfWriter, frame: _Frame, h: Any, slot: int) -> DictionaryObject | None:
+    """A highlight that has no place on the page (imported, or its text not
+    found) as a sticky note in the left margin, so its words and note still
+    reach whoever opens the PDF. Stacked down the margin by ``slot``."""
+    text, note = (h.text or "").strip(), (h.note or "").strip()
+    if not text and not note:
+        return None
+    quote = f"\u201c{text}\u201d" if text else ""
+    contents = "\n\n".join(x for x in (note, quote) if x)
+    x, y = frame.point(0.015, min(0.03 + 0.035 * slot, 0.95))
+    size = 18.0
+    rect = [x, y - size, x + size, y]
+    rgb = _rgb(h.color)
+    ops = (f"{_f(rgb[0])} {_f(rgb[1])} {_f(rgb[2])} rg 0.35 0.35 0.35 RG 0.6 w "
+           f"{_f(x + 1)} {_f(y - size + 1)} {_f(size - 2)} {_f(size - 2)} re B "
+           f"0.35 0.35 0.35 RG 1 w " + " ".join(
+               f"{_f(x + 4)} {_f(y - 5 - 3.5 * i)} m {_f(x + size - 4)} {_f(y - 5 - 3.5 * i)} l S"
+               for i in range(3)) + "\n")
+    a = _base("/Text", rect, rgb, h, contents)
+    a[NameObject("/Name")] = NameObject("/Comment")
+    a[NameObject("/Open")] = BooleanObject(False)
+    a[NameObject("/AP")] = _appearance(writer, rect, ops, None)
+    return a
+
+
 def _pressure_factor(p: float) -> float:
     # As the reader (inkPressureFactor in app.js): 0.6x light, 1x at 0.5, 1.6x hard.
     return 0.6 + 0.8 * p if p <= 0.5 else 1 + 1.2 * (p - 0.5)
@@ -302,16 +330,18 @@ def _stroke(writer: PdfWriter, frame: _Frame, h: Any, stroke: dict[str, Any],
 def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[str, int]]:
     """The PDF at ``pdf_path`` with ``highlights`` added as annotations.
 
-    Returns the new file's bytes and counts: ``highlights`` and ``ink`` written,
-    and ``skipped`` (no page, a page the PDF doesn't have, or no geometry, e.g.
-    a highlight imported without its position). ``pdf_path`` is only read.
+    Returns the new file's bytes and counts: ``highlights`` and ``ink`` written
+    in place, ``notes`` (highlights with no place on the page, written as a
+    sticky note in the margin with their text and note) and ``skipped`` (no
+    page, or a page the PDF doesn't have). ``pdf_path`` is only read.
     """
     try:
         reader = PdfReader(str(pdf_path))
         writer = PdfWriter(clone_from=reader)
     except Exception as e:  # pypdf raises many kinds for a damaged file
         raise ExportError(f"could not read the PDF: {e}") from e
-    counts = {"highlights": 0, "ink": 0, "skipped": 0}
+    counts = {"highlights": 0, "ink": 0, "notes": 0, "skipped": 0}
+    margin: dict[int, int] = {}  # sticky notes so far on each page
     n_pages = len(writer.pages)
     for h in highlights:
         page_no = h.page if isinstance(h.page, int) else None
@@ -329,12 +359,20 @@ def annotated_pdf(pdf_path: Path, highlights: list[Any]) -> tuple[bytes, dict[st
                     annots.append(a)
         else:
             a = _text_highlight(writer, frame, h)
+            if a is None:
+                a = _sticky(writer, frame, h, margin.get(page_no, 0))
+                if a is not None:
+                    margin[page_no] = margin.get(page_no, 0) + 1
+                    counts["notes"] += 1
             if a is not None:
                 annots.append(a)
         if not annots:
             counts["skipped"] += 1
             continue
-        counts["ink" if h.kind == "ink" else "highlights"] += 1
+        if h.kind == "ink":
+            counts["ink"] += 1
+        elif annots[0]["/Subtype"] == "/Highlight":
+            counts["highlights"] += 1
         existing = page.get("/Annots")
         arr = existing.get_object() if existing is not None else None
         if not isinstance(arr, ArrayObject):

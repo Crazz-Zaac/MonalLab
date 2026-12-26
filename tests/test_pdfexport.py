@@ -69,7 +69,7 @@ def _close(a, b, tol=0.05):
 
 def test_a_text_highlight_is_a_highlight_annotation_over_its_text(tmp_path):
     data, counts = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [_text()])
-    assert counts == {"highlights": 1, "ink": 0, "skipped": 0}
+    assert counts == {"highlights": 1, "ink": 0, "notes": 0, "skipped": 0}
     (a,) = _annots(data, 1)
     assert a["/Subtype"] == "/Highlight"
     # Top-left, top-right, bottom-left, bottom-right, in PDF points (y up).
@@ -86,7 +86,7 @@ def test_a_text_highlight_is_a_highlight_annotation_over_its_text(tmp_path):
 
 def test_ink_marks_are_ink_square_circle_and_line_annotations(tmp_path):
     data, counts = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [_ink()])
-    assert counts == {"highlights": 0, "ink": 1, "skipped": 0}
+    assert counts == {"highlights": 0, "ink": 1, "notes": 0, "skipped": 0}
     annots = _annots(data, 2)
     assert [a["/Subtype"] for a in annots] == [
         "/Ink", "/Ink", "/Square", "/Circle", "/Line", "/Line"]
@@ -118,19 +118,33 @@ def test_the_original_pdf_is_never_changed(tmp_path):
     assert data != src.read_bytes()
 
 
-def test_no_marks_gives_a_clean_copy_and_unplaceable_ones_are_counted(tmp_path):
+def test_no_marks_gives_a_clean_copy_and_highlights_without_a_page_are_counted(tmp_path):
     src = _pdf(tmp_path / "p.pdf", link=True)
-    no_rects = Highlight(id="n", text="imported without a position", page=1)
     no_page = _text(hid="x", page=None)
     past_the_end = _text(hid="y", page=9)
-    data, counts = pdfexport.annotated_pdf(src, [no_rects, no_page, past_the_end])
-    assert counts == {"highlights": 0, "ink": 0, "skipped": 3}
+    data, counts = pdfexport.annotated_pdf(src, [no_page, past_the_end])
+    assert counts == {"highlights": 0, "ink": 0, "notes": 0, "skipped": 2}
     out = PdfReader(io.BytesIO(data))
     assert len(out.pages) == 2
     assert [a.get_object()["/Subtype"] for a in out.pages[0]["/Annots"]] == ["/Link"]
     # ...and with a highlight, the existing link stays beside it.
     data, _ = pdfexport.annotated_pdf(src, [_text()])
     assert [a["/Subtype"] for a in _annots(data, 1)] == ["/Link", "/Highlight"]
+
+
+def test_a_highlight_with_no_place_on_its_page_is_a_margin_note(tmp_path):
+    """Imported without a position (or its text not found): its words and its
+    note still go in, as a sticky note down the page's left margin."""
+    a = Highlight(id="a", text="Motivated by these results", page=1, note="Why hyperbolic?")
+    b = Highlight(id="b", text="Graph neural networks", page=1)
+    data, counts = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [a, b])
+    assert counts == {"highlights": 0, "ink": 0, "notes": 2, "skipped": 0}
+    first, second = _annots(data, 1)
+    assert first["/Subtype"] == "/Text" and first["/Name"] == "/Comment"
+    assert first["/Contents"] == "Why hyperbolic?\n\n\u201cMotivated by these results\u201d"
+    assert second["/Contents"] == "\u201cGraph neural networks\u201d"
+    # In the left margin, the second below the first.
+    assert float(first["/Rect"][0]) < 20 and float(second["/Rect"][3]) < float(first["/Rect"][3])
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
@@ -189,7 +203,8 @@ def test_the_api_downloads_the_annotated_copy(proj):
     r = client.get("/api/papers/paper1/annotated.pdf")
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
     assert r.headers["content-disposition"] == 'attachment; filename="paper1.annotated.pdf"'
-    assert json.loads(r.headers["x-monal-export"]) == {"highlights": 1, "ink": 1, "skipped": 0}
+    assert json.loads(r.headers["x-monal-export"]) == {
+        "highlights": 1, "ink": 1, "notes": 0, "skipped": 0}
     assert len(_annots(r.content, 1)) == 1 and len(_annots(r.content, 2)) == 6
     assert client.get("/api/papers/nopdf/annotated.pdf").status_code == 404
     assert client.get("/api/papers/nobody/annotated.pdf").status_code == 404
