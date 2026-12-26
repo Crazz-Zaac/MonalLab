@@ -248,3 +248,19 @@ def test_the_cli_writes_the_copy_next_to_the_pdf(proj, capsys):
         cli.main(["export", "pdf", "paper1", "-o", str(proj.open_access / "paper1.pdf")])
     with pytest.raises(SystemExit, match="no PDF"):
         cli.main(["export", "pdf", "nopdf"])
+
+
+def test_an_ink_marks_note_icon_has_its_strokes_colour(tmp_path):
+    """An ink mark has no colour of its own (the default, yellow): its note icon
+    takes its first stroke's colour, so a green box gets a green icon."""
+    box = Highlight(id="b", text="", page=1, kind="ink", note="see this", listed=False,
+                    rects=[{"x": 0.6, "y": 0.4, "w": 0.2, "h": 0.05}],
+                    strokes=[{"tool": "box", "color": "#2e7d32", "width": 0.003,
+                              "points": [[0.6, 0.4], [0.8, 0.45]]}])
+    data, _ = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [box])
+    [icon] = [a for a in _annots(data, 1) if a["/Subtype"] == "/Text"]
+    assert _close([float(v) for v in icon["/C"]], [0x2e / 255, 0x7d / 255, 0x32 / 255], 0.01)
+    # A text highlight's icon keeps the highlight's own colour.
+    data, _ = pdfexport.annotated_pdf(_pdf(tmp_path / "q.pdf"), [_text(color="pink")])
+    [icon] = [a for a in _annots(data, 1) if a["/Subtype"] == "/Text"]
+    assert _close([float(v) for v in icon["/C"]], [0xff / 255, 0x8c / 255, 0xbe / 255], 0.01)

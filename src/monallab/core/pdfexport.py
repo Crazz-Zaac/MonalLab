@@ -231,6 +231,17 @@ class _Margin:
 ICON = 16.0  # a note icon's size, in points
 
 
+def _icon_color(h: Any) -> str | None:
+    """A note icon's colour: the highlight's, or for an ink mark (which has no
+    colour of its own) its first stroke's, so a green box gets a green icon."""
+    if getattr(h, "kind", "text") == "ink":
+        for st in h.strokes or []:
+            c = st.get("color") if isinstance(st, dict) else None
+            if isinstance(c, str) and _HEX.match(c):
+                return c
+    return h.color
+
+
 def _note_icon(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any, contents: str,
                side: str, fy: float) -> DictionaryObject:
     """A note as a sticky-note icon in the margin, level with what it's about:
@@ -239,7 +250,7 @@ def _note_icon(writer: PdfWriter, frame: _Frame, margin: _Margin, h: Any, conten
     fx, y, fw, fh = margin.place(side, fy)
     (x0, y0), (x1, y1) = frame.point(fx, y), frame.point(fx + fw, y + fh)
     rect = [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
-    rgb = _rgb(h.color)
+    rgb = _rgb(_icon_color(h))
     bx, by, bs = rect[0], rect[1], rect[2] - rect[0]
     # A coloured note card with three lines of "text" on it.
     ops = (f"{_f(rgb[0])} {_f(rgb[1])} {_f(rgb[2])} rg 0.3 0.3 0.3 RG 0.6 w "
