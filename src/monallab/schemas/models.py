@@ -131,6 +131,9 @@ class Paper:
     # what to look up. Each {"id", "page", "rects", "text", "refs": [{"label",
     # "query", "title"}]}. Additive; detection draws the rest.
     cite_links: list[dict[str, Any]] = field(default_factory=list)
+    # Data read off figures by hand (#101): one entry per figure, see
+    # core/digitize.py. Written only when there is some.
+    digitized: list[dict[str, Any]] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
@@ -164,6 +167,7 @@ class Paper:
             # from saves exactly as before (no new line in every diff).
             **({"hidden_figures": self.hidden_figures} if self.hidden_figures else {}),
             **({"cite_links": self.cite_links} if self.cite_links else {}),
+            **({"digitized": self.digitized} if self.digitized else {}),
             "schema_version": self.schema_version,
             "highlights": [h.to_dict() for h in self.highlights],
         }
@@ -185,6 +189,8 @@ class Paper:
             hidden_figures=_str_list(d.get("hidden_figures")),
             cite_links=[c for c in d.get("cite_links") or [] if isinstance(c, dict)]
             if isinstance(d.get("cite_links"), list) else [],
+            digitized=[e for e in d.get("digitized") or [] if isinstance(e, dict)]
+            if isinstance(d.get("digitized"), list) else [],
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )

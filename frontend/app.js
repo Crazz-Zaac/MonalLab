@@ -708,6 +708,7 @@ async function route() {
   // Back) closes it. Focus moves with the page, so it isn't put back.
   if (addp.open) closeAddPaper(false);
   if (zot.open) closeZotero(false);
+  if (dg.open) closeDigitizer(false);
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -1261,8 +1262,10 @@ const toNum = (s) => Number(String(s).replace(/\u2212/g, "-").replace(/,(?=\d{3}
 
 // "0.82", "82%", "n = 1,204", "−0.3": one number, nothing else (so a cell
 // like "ResNet-50" or "ImageNet; CIFAR" isn't read as a number).
+const DIGITIZED = /^\s*[≈~]\s*/; // "≈0.82": read off a figure (#101), an estimate
+
 function parseNumber(text) {
-  const m = String(text || "").trim().match(new RegExp(`^(?:[a-zA-Z]\\w{0,3}\\s*=\\s*)?(${NUM})\\s*(%?)$`, "i"));
+  const m = String(text || "").replace(DIGITIZED, "").trim().match(new RegExp(`^(?:[a-zA-Z]\\w{0,3}\\s*=\\s*)?(${NUM})\\s*(%?)$`, "i"));
   if (!m) return null;
   const v = toNum(m[1]);
   return Number.isFinite(v) ? v : null;
@@ -1272,7 +1275,7 @@ function parseNumber(text) {
 // "0.45 (0.30–0.60)", "0.45 (95% CI 0.30 to 0.60)", "OR 1.8, 95% CI: 1.2-2.7",
 // or an estimate with a standard error, "0.45 ± 0.07" (CI = ± 1.96 SE).
 function parseEstimate(text) {
-  const s = String(text || "").replace(/\u2212/g, "-").replace(/\b9[05]\s*%\s*(?:CI|confidence interval)\s*:?/ig, " ")
+  const s = String(text || "").replace(DIGITIZED, "").replace(/\u2212/g, "-").replace(/\b9[05]\s*%\s*(?:CI|confidence interval)\s*:?/ig, " ")
     .replace(/\bCI\s*:?/ig, " ").replace(/^\s*[A-Za-z]{1,6}\s*[=:]?\s*(?=[-+.\d])/, "");
   const n = `(${NUM})`;
   // The estimate must end before a space or a bracket, comma or semicolon:
@@ -1316,7 +1319,8 @@ function chartValues(rows, col, parse) {
     const raw = ((row.cells[col.id] || {}).value || "").trim();
     const v = raw ? parse(raw) : null;
     if (v == null) left.push({ label: chartLabel(row), empty: !raw });
-    else points.push({ label: chartLabel(row), paper_id: row.paper_id, title: row.title || "", value: v, raw });
+    else points.push({ label: chartLabel(row), paper_id: row.paper_id, title: row.title || "", value: v, raw,
+      estimate: DIGITIZED.test(raw) });
   }
   return { points, left };
 }
@@ -1386,6 +1390,10 @@ function logTicks(lo, hi) {
   return lin.length >= 2 ? lin : [lo, hi].map((v) => Number(v.toPrecision(2)));
 }
 
+// Under a chart with digitized values: what the hollow or faded marks are.
+const estimateNote = (points, x, y) => (points.some((p) => p.estimate)
+  ? `<text x="${x}" y="${y}" font-size="11" fill="${CHART_COLORS.muted}">${xmlEsc("Hollow or faded marks (≈): digitized estimates read off a figure, not the authors' data.")}</text>` : "");
+
 function svgDoc(w, h, body, title) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" `
     + `font-family="${xmlEsc(CHART_FONT)}" font-size="12" role="img" aria-label="${xmlEsc(title)}">`
@@ -1400,7 +1408,8 @@ const line = (x1, y1, x2, y2, color, w = 1, extra = "") =>
 // Bars or dots, one row per paper.
 function barChartSVG(points, { title, kind = "bar", unit = "" }) {
   const rowH = 24, top = 44, labelW = Math.min(240, Math.max(...points.map((p) => approxWidth(p.label)), 40) + 16);
-  const W = 720, plotL = labelW, plotR = W - 70, H = top + points.length * rowH + 40;
+  const est = points.some((p) => p.estimate);
+  const W = 720, plotL = labelW, plotR = W - 70, H = top + points.length * rowH + 40 + (est ? 18 : 0);
   const vals = points.map((p) => p.value);
   const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
   const ticks = niceTicks(lo, hi);
@@ -1408,29 +1417,34 @@ function barChartSVG(points, { title, kind = "bar", unit = "" }) {
   const X = (v) => plotL + ((v - t0) / (t1 - t0 || 1)) * (plotR - plotL);
   let b = txt(16, 24, title, `font-size="14" font-weight="600"`);
   for (const t of ticks) {
-    b += line(X(t), top - 6, X(t), H - 34, CHART_COLORS.grid);
-    b += txt(X(t), H - 18, fmtNum(t) + unit, `text-anchor="middle" fill="${CHART_COLORS.muted}"`);
+    b += line(X(t), top - 6, X(t), H - 34 - (est ? 18 : 0), CHART_COLORS.grid);
+    b += txt(X(t), H - 18 - (est ? 18 : 0), fmtNum(t) + unit, `text-anchor="middle" fill="${CHART_COLORS.muted}"`);
   }
-  b += line(X(0), top - 6, X(0), H - 34, CHART_COLORS.muted);
+  b += line(X(0), top - 6, X(0), H - 34 - (est ? 18 : 0), CHART_COLORS.muted);
   points.forEach((p, i) => {
     const y = top + i * rowH + rowH / 2;
     b += txt(plotL - 10, y + 4, p.label, `text-anchor="end"`);
     if (kind === "dot") {
       b += line(plotL, y, plotR, y, CHART_COLORS.grid, 1, `stroke-dasharray="2 3"`);
-      b += `<circle cx="${f1(X(p.value))}" cy="${f1(y)}" r="5" fill="${CHART_COLORS.main}"/>`;
+      b += p.estimate
+        ? `<circle cx="${f1(X(p.value))}" cy="${f1(y)}" r="5" fill="${CHART_COLORS.bg}" stroke="${CHART_COLORS.main}" stroke-width="2"/>`
+        : `<circle cx="${f1(X(p.value))}" cy="${f1(y)}" r="5" fill="${CHART_COLORS.main}"/>`;
     } else {
       const x0 = X(Math.min(0, p.value)), x1 = X(Math.max(0, p.value));
-      b += `<rect x="${f1(x0)}" y="${f1(y - 8)}" width="${f1(Math.max(x1 - x0, 1))}" height="16" fill="${CHART_COLORS.main}"/>`;
+      b += `<rect x="${f1(x0)}" y="${f1(y - 8)}" width="${f1(Math.max(x1 - x0, 1))}" height="16" fill="${CHART_COLORS.main}"`
+        + (p.estimate ? ` fill-opacity="0.35" stroke="${CHART_COLORS.main}" stroke-dasharray="3 2"` : "") + "/>";
     }
-    b += txt(X(p.value) + (p.value < 0 ? -6 : 6), y + 4, fmtNum(p.value) + unit,
+    b += txt(X(p.value) + (p.value < 0 ? -6 : 6), y + 4, (p.estimate ? "≈" : "") + fmtNum(p.value) + unit,
       `text-anchor="${p.value < 0 ? "end" : "start"}" fill="${CHART_COLORS.muted}"`);
   });
+  b += estimateNote(points, 16, H - 10);
   return svgDoc(W, H, b, title);
 }
 
 // Two columns against each other, a point per paper that has both.
 function scatterSVG(points, { title, xName, yName }) {
-  const W = 640, H = 440, L = 70, R = W - 24, T = 44, B = H - 56;
+  const est = points.some((p) => p.estimate);
+  const W = 640, H = 440 + (est ? 18 : 0), L = 70, R = W - 24, T = 44, B = H - 56 - (est ? 18 : 0);
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
   const pad = (a, b) => (b - a || Math.abs(a) || 1) * 0.08;
   const [x0, x1] = [Math.min(...xs) - pad(Math.min(...xs), Math.max(...xs)), Math.max(...xs) + pad(Math.min(...xs), Math.max(...xs))];
@@ -1446,17 +1460,20 @@ function scatterSVG(points, { title, xName, yName }) {
     b += line(L, Y(t), R, Y(t), CHART_COLORS.grid) + txt(L - 8, Y(t) + 4, fmtNum(t), `text-anchor="end" fill="${CHART_COLORS.muted}"`);
   }
   b += line(L, B, R, B, CHART_COLORS.muted) + line(L, T, L, B, CHART_COLORS.muted);
-  b += txt((L + R) / 2, H - 14, xName, `text-anchor="middle" font-weight="600"`);
+  b += txt((L + R) / 2, B + 42, xName, `text-anchor="middle" font-weight="600"`);
   b += txt(18, (T + B) / 2, yName, `text-anchor="middle" font-weight="600" transform="rotate(-90 18 ${f1((T + B) / 2)})"`);
   const labelled = points.length <= 15;
   for (const p of points) {
-    b += `<circle cx="${f1(X(p.x))}" cy="${f1(Y(p.y))}" r="5" fill="${CHART_COLORS.main}" fill-opacity="0.85"><title>${xmlEsc(`${p.label}: ${fmtNum(p.x)}, ${fmtNum(p.y)}`)}</title></circle>`;
+    b += `<circle cx="${f1(X(p.x))}" cy="${f1(Y(p.y))}" r="5" `
+      + (p.estimate ? `fill="${CHART_COLORS.bg}" stroke="${CHART_COLORS.main}" stroke-width="2"` : `fill="${CHART_COLORS.main}" fill-opacity="0.85"`)
+      + `><title>${xmlEsc(`${p.label}: ${fmtNum(p.x)}, ${fmtNum(p.y)}`)}</title></circle>`;
     if (labelled) {
       const right = X(p.x) + 8 + approxWidth(p.label, 11) <= W - 4;
-      b += txt(right ? X(p.x) + 8 : X(p.x) - 8, Y(p.y) + 4, p.label,
+      b += txt(right ? X(p.x) + 8 : X(p.x) - 8, Y(p.y) + 4, (p.estimate ? "≈ " : "") + p.label,
         `font-size="11" fill="${CHART_COLORS.muted}"${right ? "" : ` text-anchor="end"`}`);
     }
   }
+  b += estimateNote(points, 16, H - 8);
   return svgDoc(W, H, b, title);
 }
 
@@ -1468,7 +1485,8 @@ function forestSVG(points, { title, log = false, pooled = null }) {
     approxWidth(pooledName) * 1.08, 60) + 16);
   const textW = 150, W = 760, plotL = labelW, plotR = W - textW - 16;
   const n = points.length + (pooled ? 2 : 0);
-  const H = top + n * rowH + (pooled ? 66 : 36);
+  const estH = points.some((p) => p.estimate) ? 18 : 0;
+  const H = top + n * rowH + (pooled ? 66 : 36) + estH;
   const all = points.flatMap((p) => [p.value.lo, p.value.hi]).concat(pooled ? [pooled.lo, pooled.hi] : []);
   const nul = log ? 1 : 0;
   let lo = Math.min(nul, ...all), hi = Math.max(nul, ...all);
@@ -1490,8 +1508,9 @@ function forestSVG(points, { title, log = false, pooled = null }) {
     b += txt(plotL - 10, y + 4, p.label, `text-anchor="end"`);
     b += line(X(v.lo), y, X(v.hi), y, CHART_COLORS.ink, 1.4);
     const s = pooled ? 5 + 6 * Math.sqrt(pooled.weights[i] / wmax) : 8;
-    b += `<rect x="${f1(X(v.est) - s / 2)}" y="${f1(y - s / 2)}" width="${f1(s)}" height="${f1(s)}" fill="${CHART_COLORS.main}"/>`;
-    b += txt(plotR + 16, y + 4, `${fmtNum(v.est)} [${fmtNum(v.lo)}, ${fmtNum(v.hi)}]`);
+    b += `<rect x="${f1(X(v.est) - s / 2)}" y="${f1(y - s / 2)}" width="${f1(s)}" height="${f1(s)}" `
+      + (p.estimate ? `fill="${CHART_COLORS.bg}" stroke="${CHART_COLORS.main}" stroke-width="2"/>` : `fill="${CHART_COLORS.main}"/>`);
+    b += txt(plotR + 16, y + 4, `${p.estimate ? "≈" : ""}${fmtNum(v.est)} [${fmtNum(v.lo)}, ${fmtNum(v.hi)}]`);
   });
   if (pooled) {
     const y = top + (points.length + 1) * rowH + rowH / 2;
@@ -1503,10 +1522,11 @@ function forestSVG(points, { title, log = false, pooled = null }) {
     const het = `k = ${pooled.k}, I² = ${Math.round(pooled.I2 * 100)}%`
       + (pooled.model === "random" ? `, τ² = ${fmtNum(pooled.tau2)}` : "") + (log ? ", pooled on the log scale" : "");
     const how = pooled.model === "random" ? "DerSimonian–Laird random effects" : "Inverse-variance fixed effect";
-    b += txt(16, H - 28, `Exploratory: ${how} pooling of the values in this table, not a systematic review.`,
+    b += txt(16, H - 28 - estH, `Exploratory: ${how} pooling of the values in this table, not a systematic review.`,
       `font-size="11" fill="${CHART_COLORS.muted}"`);
-    b += txt(16, H - 12, `${het}.`, `font-size="11" fill="${CHART_COLORS.muted}"`);
+    b += txt(16, H - 12 - estH, `${het}.`, `font-size="11" fill="${CHART_COLORS.muted}"`);
   }
+  b += estimateNote(points, 16, H - 8);
   return svgDoc(W, H, b, title);
 }
 
@@ -7227,6 +7247,12 @@ function figureCard(fig) {
       () => markFigureRegion(fig)));
   }
   if (region) {
+    const dgd = dgEntryFor(fig);
+    const n = dgd ? dgd.series.reduce((a, sr) => a + sr.points.length, 0) : 0;
+    acts.append(action(n ? "Digitized ✓" : "Digitize",
+      n ? `${plural(n, "point")} read off ${fig.label} (digitized estimates): open to edit or export`
+        : "Read data points off this plot, as digitized estimates",
+      () => openDigitizer(fig)));
     acts.append(action("PNG",
       "Download this region as a PNG, with its caption as a .txt beside it",
       () => exportFigurePng(fig)));
@@ -8375,6 +8401,573 @@ async function exportFigurePng(fig) {
     if (src) { src.width = 0; src.height = 0; }
   }
 }
+
+// ---- Digitize a figure (#101) ------------------------------------------------------
+
+// Read data off a plot: calibrate the axes with two known ticks each (linear or
+// log), then click points (they snap to the nearest ink) or let a curve of one
+// colour be sampled. Points are grouped in named series and saved on the
+// figure, so they reopen; positions are kept as fractions of the crop and the
+// values worked out from the calibration, so fixing a tick fixes every point.
+// Every value is labelled as a digitized estimate, here and in every export.
+
+const DG_ESTIMATE = "digitized estimate, not the authors' data";
+const DG_SERIES_COLORS = ["#d55e00", "#0072b2", "#009e73", "#cc79a7", "#e69f00", "#56b4e9"];
+const DG_MARKS = [["x", 0, "x₁"], ["x", 1, "x₂"], ["y", 0, "y₁"], ["y", 1, "y₂"]];
+const dg = { open: false, back: null, fig: null, entry: null, img: null, data: null, mode: "axes",
+  target: 0, series: 0, selected: -1, drag: null, pickColor: null, samples: 20, timer: null, columns: [] };
+
+function dgEntryFor(fig) {
+  return ((state.paper && state.paper.digitized) || []).find((e) => e.figure === figKey(fig)) || null;
+}
+
+function dgNewEntry(fig, region) {
+  return { figure: figKey(fig), page: fig.page, label: fig.label, region,
+    axes: { x: [null, null], y: [null, null], xlog: false, ylog: false },
+    series: [{ name: "Series 1", color: DG_SERIES_COLORS[0], points: [] }] };
+}
+
+// Crop position (fractions) -> data value along one axis, or null until both
+// of its ticks are placed with values.
+function dgAxisValue(axes, ax, f) {
+  const [a, b] = axes[ax] || [];
+  if (!a || !b || a.v == null || b.v == null) return null;
+  const pa = ax === "x" ? a.x : a.y, pb = ax === "x" ? b.x : b.y;
+  if (Math.abs(pb - pa) < 1e-6 || a.v === b.v) return null;
+  const t = (f - pa) / (pb - pa);
+  if (axes[`${ax}log`]) {
+    if (!(a.v > 0 && b.v > 0)) return null;
+    return 10 ** (Math.log10(a.v) + t * (Math.log10(b.v) - Math.log10(a.v)));
+  }
+  return a.v + t * (b.v - a.v);
+}
+
+function dgCalibrated(entry) {
+  return dgAxisValue(entry.axes, "x", 0.5) != null && dgAxisValue(entry.axes, "y", 0.5) != null;
+}
+
+function dgPointValues(entry, p) {
+  return { x: dgAxisValue(entry.axes, "x", p[0]), y: dgAxisValue(entry.axes, "y", p[1]) };
+}
+
+const dgFmt = (v) => (v == null || !Number.isFinite(v) ? "" : String(Number(v.toPrecision(4))));
+
+// Where a click on a marker means: the nearest ink (a dark or coloured pixel)
+// within reach, then the centre of the blob of that colour it belongs to, so
+// a click near a dot lands on its middle, and a line of another colour close
+// by doesn't pull it off. Unchanged when there is nothing but paper around.
+function dgSnap(data, fx, fy) {
+  if (!data) return [fx, fy];
+  const { width: W, height: H, data: px } = data;
+  const cx = Math.round(fx * W - 0.5), cy = Math.round(fy * H - 0.5);
+  const reach = Math.max(5, Math.round(Math.min(W, H) * 0.02));
+  const rgb = (x, y) => { const i = (y * W + x) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+  // Solid ink, not the pale anti-aliased rim around a mark: seeding on the rim
+  // would gather only rim-coloured pixels and land on a dot's edge.
+  const ink = ([R, G, B]) => 0.299 * R + 0.587 * G + 0.114 * B < 110 || Math.max(R, G, B) - Math.min(R, G, B) > 110;
+  let seed = null, best = Infinity;
+  for (let y = Math.max(0, cy - reach); y <= Math.min(H - 1, cy + reach); y++) {
+    for (let x = Math.max(0, cx - reach); x <= Math.min(W - 1, cx + reach); x++) {
+      const d = (x - cx) ** 2 + (y - cy) ** 2;
+      if (d < best && d <= reach * reach && ink(rgb(x, y))) { best = d; seed = [x, y]; }
+    }
+  }
+  if (!seed) return [fx, fy];
+  // From the edge to the mark's own colour: the strongest pixel close by (an
+  // edge pixel is a blend of the mark and the paper, and grows no blob).
+  const strength = ([R, G, B]) => Math.max(255 - (0.299 * R + 0.587 * G + 0.114 * B), Math.max(R, G, B) - Math.min(R, G, B));
+  let core = seed, top = strength(rgb(seed[0], seed[1]));
+  for (let y = Math.max(0, seed[1] - 4); y <= Math.min(H - 1, seed[1] + 4); y++) {
+    for (let x = Math.max(0, seed[0] - 4); x <= Math.min(W - 1, seed[0] + 4); x++) {
+      const v = strength(rgb(x, y));
+      if (v > top + 8) { top = v; core = [x, y]; }
+    }
+  }
+  seed = core;
+  // The blob: neighbouring pixels of about the seed's colour, kept near the
+  // click so a long line contributes only its stretch under the pointer.
+  const c0 = rgb(seed[0], seed[1]);
+  const near = (c) => (c[0] - c0[0]) ** 2 + (c[1] - c0[1]) ** 2 + (c[2] - c0[2]) ** 2 <= 90 * 90;
+  const limit = reach * 2;
+  const seen = new Set([seed[1] * W + seed[0]]);
+  const queue = [seed];
+  let sx = 0, sy = 0, n = 0;
+  while (queue.length && n < 20000) {
+    const [x, y] = queue.pop();
+    sx += x; sy += y; n++;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      if (Math.abs(nx - seed[0]) > limit || Math.abs(ny - seed[1]) > limit) continue;
+      const k = ny * W + nx;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (near(rgb(nx, ny))) queue.push([nx, ny]);
+    }
+  }
+  return [(sx / n + 0.5) / W, (sy / n + 0.5) / H];
+}
+
+function dgColorAt(data, fx, fy) {
+  const x = Math.min(data.width - 1, Math.max(0, Math.round(fx * data.width - 0.5)));
+  const y = Math.min(data.height - 1, Math.max(0, Math.round(fy * data.height - 0.5)));
+  const i = (y * data.width + x) * 4;
+  return [data.data[i], data.data[i + 1], data.data[i + 2]];
+}
+
+// A curve of one colour, sampled at `n` evenly spaced x positions between the
+// x ticks (or across the crop): the middle of the matching pixels in each
+// column. Columns with none of the colour are skipped.
+function dgSampleCurve(data, color, n, x0 = 0.02, x1 = 0.98) {
+  const { width: W, height: H, data: px } = data;
+  const out = [];
+  const tol = 60 * 60;
+  for (let k = 0; k < n; k++) {
+    const fx = n === 1 ? (x0 + x1) / 2 : x0 + (k / (n - 1)) * (x1 - x0);
+    const x = Math.min(W - 1, Math.max(0, Math.round(fx * W)));
+    const ys = [];
+    for (let y = 0; y < H; y++) {
+      const i = (y * W + x) * 4;
+      const d = (px[i] - color[0]) ** 2 + (px[i + 1] - color[1]) ** 2 + (px[i + 2] - color[2]) ** 2;
+      if (d <= tol) ys.push(y);
+    }
+    if (ys.length) out.push([Math.round(((x + 0.5) / W) * 1e5) / 1e5, Math.round(((ys[ys.length >> 1] + 0.5) / H) * 1e5) / 1e5]);
+  }
+  return out;
+}
+
+function dgCsv(entry, paperId) {
+  const head = "paper_id,figure,page,series,x,y,estimate,note";
+  const q = (s) => (/[",\n]/.test(String(s)) ? `"${String(s).replace(/"/g, '""')}"` : String(s));
+  const rows = [];
+  for (const s of entry.series) {
+    for (const p of s.points) {
+      const v = dgPointValues(entry, p);
+      rows.push([paperId, entry.label, entry.page, s.name, dgFmt(v.x), dgFmt(v.y), "TRUE", DG_ESTIMATE].map(q).join(","));
+    }
+  }
+  return [head, ...rows].join("\n") + "\n";
+}
+
+async function openDigitizer(fig) {
+  const region = figRegion(fig);
+  if (!region || dg.open) return;
+  if (!(await waitForPdf())) return;
+  dg.open = true;
+  dg.back = document.activeElement;
+  dg.fig = fig;
+  const saved = dgEntryFor(fig);
+  dg.entry = saved ? JSON.parse(JSON.stringify(saved)) : dgNewEntry(fig, region);
+  for (const ax of ["x", "y"]) while (dg.entry.axes[ax].length < 2) dg.entry.axes[ax].push(null);
+  if (!dg.entry.series.length) dg.entry.series.push({ name: "Series 1", color: DG_SERIES_COLORS[0], points: [] });
+  dg.mode = dgCalibrated(dg.entry) ? "points" : "axes";
+  dg.target = Math.max(0, DG_MARKS.findIndex(([ax, i]) => !dg.entry.axes[ax][i]));
+  dg.series = 0;
+  dg.selected = -1;
+  dg.pickColor = null;
+  $("#dg-title").textContent = `Digitize ${fig.label}`;
+  $("#dg").hidden = false;
+  $("#dg-close").focus();
+  $("#dg-status").textContent = "Rendering the figure…";
+  try {
+    const r = dg.entry.region;
+    const src = await renderPageCanvas(fig.page, 2000);
+    const sx = Math.round(r.x * src.width), sy = Math.round(r.y * src.height);
+    const sw = Math.max(1, Math.round(r.w * src.width)), sh = Math.max(1, Math.round(r.h * src.height));
+    const img = document.createElement("canvas");
+    img.width = sw;
+    img.height = sh;
+    const ctx = img.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    src.width = 0; src.height = 0;
+    dg.img = img;
+    dg.data = ctx.getImageData ? ctx.getImageData(0, 0, sw, sh) : null;
+    $("#dg-status").textContent = "";
+  } catch (e) {
+    $("#dg-status").textContent = "Couldn't render the figure: " + e.message;
+  }
+  try { dg.columns = ((await api("/api/matrix")).columns) || []; } catch (e) { dg.columns = []; }
+  renderDigitizer();
+}
+
+function closeDigitizer(restoreFocus = true) {
+  if (!dg.open) return;
+  if (dg.timer) { clearTimeout(dg.timer); dg.timer = null; saveDigitizer(); }
+  dg.open = false;
+  $("#dg").hidden = true;
+  if (dg.img) { dg.img.width = 0; dg.img.height = 0; }
+  dg.img = null; dg.data = null;
+  if (restoreFocus && dg.back && dg.back.focus) dg.back.focus();
+  dg.back = null;
+  renderFigures();
+}
+
+function dgChanged() {
+  $("#dg-status").textContent = "…";
+  clearTimeout(dg.timer);
+  dg.timer = setTimeout(() => { dg.timer = null; saveDigitizer(); }, 500);
+}
+
+async function saveDigitizer() {
+  const entry = dg.entry;
+  const paperId = state.paperId;
+  if (!entry || !paperId) return;
+  const body = { ...entry, axes: { ...entry.axes,
+    x: entry.axes.x.filter(Boolean), y: entry.axes.y.filter(Boolean) } };
+  try {
+    const out = await api(`/api/papers/${encodeURIComponent(paperId)}/digitized`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (state.paper && state.paperId === paperId) {
+      state.paper.digitized = [...(state.paper.digitized || []).filter((e) => e.figure !== out.figure), out];
+    }
+    if (dg.open) $("#dg-status").textContent = "Saved";
+  } catch (e) {
+    if (dg.open) $("#dg-status").textContent = "Not saved: " + e.message;
+  }
+}
+
+// --- drawing the figure and the marks ---
+
+function dgDraw() {
+  const canvas = $("#dg-canvas");
+  if (!canvas || !dg.img) return;
+  const maxW = Math.min(860, (window.innerWidth || 1200) - 420), maxH = Math.min(600, (window.innerHeight || 900) - 200);
+  const s = Math.min(maxW / dg.img.width, maxH / dg.img.height, 1.5);
+  const W = Math.max(50, Math.round(dg.img.width * s)), H = Math.max(50, Math.round(dg.img.height * s));
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  canvas.style.width = W + "px";
+  canvas.style.height = H + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.drawImage(dg.img, 0, 0, W, H);
+  // Calibration ticks: a cross on the point, with its name and value.
+  DG_MARKS.forEach(([ax, i, name], k) => {
+    const m = dg.entry.axes[ax][i];
+    if (!m) return;
+    const x = m.x * W, y = m.y * H;
+    ctx.strokeStyle = k === dg.target && dg.mode === "axes" ? "#d55e00" : "#0072b2";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8);
+    ctx.stroke();
+    ctx.font = "600 12px sans-serif";
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.fillText(`${name}${m.v != null ? " = " + m.v : ""}`, x + 6, y - 6);
+  });
+  dg.entry.series.forEach((sr, si) => {
+    sr.points.forEach((p, pi) => {
+      const x = p[0] * W, y = p[1] * H;
+      const sel = si === dg.series && pi === dg.selected;
+      ctx.beginPath();
+      ctx.arc(x, y, sel ? 7 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = sr.color;
+      ctx.globalAlpha = si === dg.series ? 0.9 : 0.45;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = sel ? 2.5 : 1.2;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+    });
+  });
+}
+
+function dgEventPoint(e) {
+  const r = $("#dg-canvas").getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+}
+
+function dgHit(fx, fy) {
+  const r = $("#dg-canvas").getBoundingClientRect();
+  const pts = dg.entry.series[dg.series].points;
+  let best = -1, bestD = 10 * 10;
+  pts.forEach((p, i) => {
+    const d = ((p[0] - fx) * r.width) ** 2 + ((p[1] - fy) * r.height) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+function dgPointerDown(e) {
+  if (!dg.entry || !dg.img) return;
+  const [fx, fy] = dgEventPoint(e);
+  if (dg.mode === "axes") {
+    const [ax, i] = DG_MARKS[dg.target];
+    const prev = dg.entry.axes[ax][i];
+    // Exactly where you click: a tick sits where axis lines and labels meet,
+    // and snapping to the ink's centre there would pull it off the tick.
+    const r5 = (v) => Math.round(v * 1e5) / 1e5;
+    dg.entry.axes[ax][i] = { x: r5(fx), y: r5(fy), v: prev ? prev.v : null };
+    renderDigitizer();
+    const input = $("#dg-side").querySelector(`input[data-mark="${dg.target}"]`);
+    if (input) input.focus();
+    dgChanged();
+    return;
+  }
+  if (dg.mode === "curve") {
+    if (!dg.data) return;
+    const [sx, sy] = dgSnap(dg.data, fx, fy);
+    dg.pickColor = dgColorAt(dg.data, sx, sy);
+    renderDigitizer();
+    return;
+  }
+  const hit = dgHit(fx, fy);
+  if (hit >= 0) {
+    dg.selected = hit;
+    dg.drag = { index: hit };
+  } else {
+    const pts = dg.entry.series[dg.series].points;
+    pts.push(dgSnap(dg.data, fx, fy).map((v) => Math.round(v * 1e5) / 1e5));
+    dg.selected = pts.length - 1;
+    dgChanged();
+  }
+  renderDigitizer();
+}
+
+function dgPointerMove(e) {
+  if (!dg.drag) return;
+  const [fx, fy] = dgEventPoint(e);
+  dg.entry.series[dg.series].points[dg.drag.index] = [Math.min(1, Math.max(0, fx)), Math.min(1, Math.max(0, fy))];
+  dgDraw();
+}
+
+function dgPointerUp() {
+  if (!dg.drag) return;
+  const pts = dg.entry.series[dg.series].points;
+  const i = dg.drag.index;
+  pts[i] = dgSnap(dg.data, pts[i][0], pts[i][1]).map((v) => Math.round(v * 1e5) / 1e5);
+  dg.drag = null;
+  dgChanged();
+  renderDigitizer();
+}
+
+function dgDeleteSelected() {
+  const pts = dg.entry.series[dg.series].points;
+  if (dg.selected < 0 || dg.selected >= pts.length) return;
+  pts.splice(dg.selected, 1);
+  dg.selected = Math.min(dg.selected, pts.length - 1);
+  dgChanged();
+  renderDigitizer();
+}
+
+// --- the side panel ---
+
+function renderDigitizer() {
+  const side = $("#dg-side");
+  if (!side || !dg.entry) return;
+  side.innerHTML = "";
+  const entry = dg.entry;
+  const btn = (label, title, fn, cls = "") => {
+    const b = el("button", cls || null, label);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", fn);
+    return b;
+  };
+
+  const modes = el("div", "seg dg-modes");
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "Step");
+  for (const [m, label] of [["axes", "1 Axes"], ["points", "2 Points"], ["curve", "3 Curve"]]) {
+    const b = btn(label, null, () => { dg.mode = m; renderDigitizer(); });
+    b.setAttribute("aria-pressed", String(dg.mode === m));
+    modes.append(b);
+  }
+  side.append(modes);
+
+  if (dg.mode === "axes") {
+    side.append(el("p", "dg-hint", "Click a tick on the figure whose value you know, then type the value. Two on each axis."));
+    const list = el("div", "dg-marks");
+    DG_MARKS.forEach(([ax, i, name], k) => {
+      const m = entry.axes[ax][i];
+      const row = el("div", "dg-mark" + (k === dg.target ? " on" : ""));
+      const place = btn(m ? `${name} ✓` : `Place ${name}`, `Then click the ${ax} axis on the figure`, () => { dg.target = k; renderDigitizer(); });
+      place.setAttribute("aria-pressed", String(k === dg.target));
+      const input = el("input", "dg-value");
+      input.type = "number";
+      input.step = "any";
+      input.dataset.mark = String(k);
+      input.setAttribute("aria-label", `Value at ${name}`);
+      input.placeholder = "value";
+      input.disabled = !m;
+      if (m && m.v != null) input.value = String(m.v);
+      input.addEventListener("change", () => {
+        const v = input.value === "" ? null : Number(input.value);
+        if (!m) return;
+        m.v = Number.isFinite(v) ? v : null;
+        // Next tick still to place, or on to the points once all four are.
+        const next = DG_MARKS.findIndex(([a2, j2]) => !entry.axes[a2][j2]);
+        if (next >= 0) dg.target = next;
+        else if (dgCalibrated(entry) && k === 3) dg.mode = "points";
+        dgChanged();
+        renderDigitizer();
+      });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+      row.append(place, input);
+      list.append(row);
+    });
+    side.append(list);
+    const logs = el("div", "dg-logs");
+    for (const ax of ["x", "y"]) {
+      const l = el("label", "dg-check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = !!entry.axes[`${ax}log`];
+      box.addEventListener("change", () => { entry.axes[`${ax}log`] = box.checked; dgChanged(); renderDigitizer(); });
+      l.append(box, el("span", null, `Log ${ax} axis`));
+      logs.append(l);
+    }
+    side.append(logs);
+    if (!dgCalibrated(entry)) {
+      const missing = DG_MARKS.filter(([ax, i]) => !entry.axes[ax][i] || entry.axes[ax][i].v == null).map(([, , n]) => n);
+      side.append(el("p", "dg-hint", missing.length ? `Still to set: ${missing.join(", ")}.`
+        : "The two ticks on an axis need different places and values (above zero on a log axis)."));
+    }
+  }
+
+  // Series: which one the clicks go to.
+  const sr = entry.series[dg.series];
+  const srow = el("div", "dg-series");
+  const pick = el("select", "dg-series-pick");
+  pick.setAttribute("aria-label", "Series");
+  entry.series.forEach((s, i) => {
+    const o = el("option", null, `${s.name} (${s.points.length})`);
+    o.value = String(i);
+    if (i === dg.series) o.selected = true;
+    pick.append(o);
+  });
+  pick.value = String(dg.series);
+  pick.addEventListener("change", () => { dg.series = Number(pick.value); dg.selected = -1; renderDigitizer(); });
+  const swatch = el("span", "dg-swatch");
+  swatch.style.background = sr.color;
+  srow.append(swatch, pick,
+    btn("New", "Add a series", () => {
+      const n = entry.series.length;
+      if (n >= 20) return;
+      entry.series.push({ name: `Series ${n + 1}`, color: DG_SERIES_COLORS[n % DG_SERIES_COLORS.length], points: [] });
+      dg.series = n; dg.selected = -1;
+      dgChanged(); renderDigitizer();
+    }),
+    btn("Rename", "Rename this series", () => {
+      const name = prompt("Name this series:", sr.name);
+      if (name == null || !name.trim()) return;
+      sr.name = name.trim().slice(0, 80);
+      dgChanged(); renderDigitizer();
+    }),
+    btn("Delete", "Delete this series and its points", () => {
+      if (sr.points.length && !confirm(`Delete “${sr.name}” and its ${plural(sr.points.length, "point")}?`)) return;
+      entry.series.splice(dg.series, 1);
+      if (!entry.series.length) entry.series.push({ name: "Series 1", color: DG_SERIES_COLORS[0], points: [] });
+      dg.series = Math.min(dg.series, entry.series.length - 1); dg.selected = -1;
+      dgChanged(); renderDigitizer();
+    }));
+  side.append(srow);
+
+  if (dg.mode === "points") {
+    side.append(el("p", "dg-hint", "Click a data point to add it: it snaps to the nearest ink. Drag one to move it; select one and press Delete to remove it."));
+  }
+  if (dg.mode === "curve") {
+    side.append(el("p", "dg-hint", "Click the curve to pick its colour, then sample it at evenly spaced x positions. This replaces the series' points."));
+    const crow = el("div", "dg-curve");
+    const sw = el("span", "dg-swatch");
+    if (dg.pickColor) sw.style.background = `rgb(${dg.pickColor.join(",")})`;
+    const n = el("input", "dg-value");
+    n.type = "number"; n.min = "2"; n.max = "500"; n.value = String(dg.samples);
+    n.setAttribute("aria-label", "How many samples");
+    n.addEventListener("change", () => { dg.samples = Math.min(500, Math.max(2, Number(n.value) || 20)); });
+    const go = btn("Sample", "Sample the curve of the picked colour", () => {
+      const xs = entry.axes.x.filter(Boolean).map((m) => m.x).sort((a, b) => a - b);
+      const [x0, x1] = xs.length === 2 ? xs : [0.02, 0.98];
+      const pts = dgSampleCurve(dg.data, dg.pickColor, dg.samples, x0, x1);
+      if (!pts.length) { $("#dg-status").textContent = "No pixels of that colour between the x ticks."; return; }
+      sr.points = pts; dg.selected = -1;
+      dgChanged(); renderDigitizer();
+    });
+    go.disabled = !dg.pickColor || !dg.data;
+    crow.append(sw, el("span", null, dg.pickColor ? "picked" : "no colour yet"), n, el("span", null, "samples"), go);
+    side.append(crow);
+  }
+
+  // The points, with their values: the list is also how to select or delete one.
+  const ok = dgCalibrated(entry);
+  const table = el("table", "dg-points");
+  const head = el("tr");
+  for (const t of ["#", "x", "y", ""]) head.append(el("th", null, t));
+  table.append(head);
+  sr.points.forEach((p, i) => {
+    const v = dgPointValues(entry, p);
+    const tr = el("tr", i === dg.selected ? "on" : null);
+    tr.append(el("td", null, String(i + 1)), el("td", null, ok ? "≈" + dgFmt(v.x) : "—"),
+      el("td", null, ok ? "≈" + dgFmt(v.y) : "—"));
+    const td = el("td");
+    const del = btn("×", `Delete point ${i + 1}`, (e) => { e.stopPropagation(); dg.selected = i; dgDeleteSelected(); }, "dg-del");
+    del.setAttribute("aria-label", `Delete point ${i + 1}`);
+    td.append(del);
+    tr.append(td);
+    tr.addEventListener("click", () => { dg.selected = i; renderDigitizer(); });
+    table.append(tr);
+  });
+  const wrap = el("div", "dg-table");
+  if (sr.points.length) wrap.append(table);
+  else wrap.append(el("p", "dg-hint", "No points in this series yet."));
+  side.append(wrap);
+
+  // To the synthesis table, as "≈0.82": the charts show it as an estimate.
+  const mrow = el("div", "dg-matrix");
+  const mpick = el("select");
+  mpick.setAttribute("aria-label", "Matrix column");
+  for (const c of dg.columns) {
+    const o = el("option", null, c.name);
+    o.value = c.id;
+    mpick.append(o);
+  }
+  if (dg.columns.length) mpick.value = dg.matrixCol && dg.columns.some((c) => c.id === dg.matrixCol) ? dg.matrixCol : dg.columns[0].id;
+  mpick.addEventListener("change", () => { dg.matrixCol = mpick.value; });
+  const put = btn("Put y in the table", "The selected point's y, as ≈value, in this paper's row of the synthesis table", async () => {
+    const p = sr.points[dg.selected];
+    if (!p || !mpick.value) return;
+    const y = dgPointValues(entry, p).y;
+    try {
+      await putCell(state.paperId, mpick.value, "≈" + dgFmt(y));
+      mxView.data = null; // reloaded when the table is next opened
+      $("#dg-status").textContent = `≈${dgFmt(y)} put in “${(dg.columns.find((c) => c.id === mpick.value) || {}).name}”`;
+    } catch (e) {
+      $("#dg-status").textContent = "Couldn't put it in the table: " + e.message;
+    }
+  });
+  put.disabled = !ok || dg.selected < 0 || !dg.columns.length;
+  if (!dg.columns.length) put.title = "Add a column to the synthesis table first";
+  mrow.append(mpick, put);
+  side.append(mrow);
+
+  const foot = el("div", "dg-foot");
+  const csv = btn("CSV", "Every series' points, with the paper, figure and an estimate flag", () => {
+    downloadBlob(new Blob([dgCsv(entry, state.paperId)], { type: "text/csv" }), figureFileName(dg.fig) + "-digitized.csv");
+  });
+  csv.disabled = !ok || !entry.series.some((s) => s.points.length);
+  foot.append(csv, btn("Done", null, () => closeDigitizer()));
+  side.append(foot);
+  dgDraw();
+}
+
+$("#dg-close").addEventListener("click", () => closeDigitizer());
+$("#dg").addEventListener("click", (e) => { if (e.target === $("#dg")) closeDigitizer(); });
+$("#dg").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDigitizer(); return; }
+  const typing = e.target && (e.target.nodeName === "INPUT" || e.target.nodeName === "SELECT");
+  if (!typing && (e.key === "Delete" || e.key === "Backspace") && dg.mode !== "axes") {
+    e.preventDefault();
+    dgDeleteSelected();
+  }
+  e.stopPropagation(); // the reader's shortcuts stay out of the dialog
+});
+$("#dg-canvas").addEventListener("pointerdown", dgPointerDown);
+$("#dg-canvas").addEventListener("pointermove", dgPointerMove);
+$("#dg-canvas").addEventListener("pointerup", dgPointerUp);
+$("#dg-canvas").addEventListener("pointerleave", dgPointerUp);
 
 // ---- Export an annotated PDF (#124) ----------------------------------------------
 
