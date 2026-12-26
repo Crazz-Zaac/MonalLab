@@ -162,3 +162,13 @@ test("at start-up the app asks what's up and marks the Settings link if search i
   await h.run("checkServices()");
   assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true, "a failed check changes nothing");
 });
+
+test("an index made before the model's search prefixes asks for one Reindex (#116)", async () => {
+  const h = await settings(STATUS({ index: { highlights: 3, keyword: 3, vectors: 3, error: "", outdated: true } }));
+  const row = rows(h, "#st-search")[1];
+  assert.match(row, /Built before MonalLab used the search prefixes this model expects\./);
+  assert.match(row, /Reindex once \(with Ollama running\) for better results by meaning\./);
+  const re = [...h.$$("#st-search button")].find((b) => b.textContent === "Reindex");
+  assert.equal(re.className, "primary");
+  assert.equal(h.$("#nav-settings-link").hasAttribute("data-degraded"), true);
+});

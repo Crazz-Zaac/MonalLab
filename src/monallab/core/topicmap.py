@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
+from ..llm.embeddings import task_prefixes
 from ..schemas import load_sidecar
 
 LAYOUT_FILE = "topicmap.json"
@@ -178,15 +179,18 @@ def embedding_vectors(
     the caller can fall back to TF-IDF.
     """
     path = root / config.INDEX_DIR / VECTORS_FILE
+    # Papers are compared with each other, a clustering task: its own prefix
+    # (#116). A cache made another way (model or prefix) is started afresh.
+    prefix = task_prefixes()["clustering"]
     cache = _load_json(path)
-    if cache.get("model") != config.EMBED_MODEL:
-        cache = {"model": config.EMBED_MODEL, "vectors": {}}
+    if cache.get("model") != config.EMBED_MODEL or cache.get("prefix", "") != prefix:
+        cache = {"model": config.EMBED_MODEL, "prefix": prefix, "vectors": {}}
     vectors: dict[str, dict[str, Any]] = cache.setdefault("vectors", {})
 
     todo = [(pid, text) for pid, text in items
             if vectors.get(pid, {}).get("hash") != _digest(text)]
     if todo:
-        fresh = embed([text for _pid, text in todo])
+        fresh = embed([prefix + text for _pid, text in todo])
         for (pid, text), vec in zip(todo, fresh):
             vectors[pid] = {"hash": _digest(text), "vector": vec}
     # Drop papers that left the library, so the cache can't grow forever.

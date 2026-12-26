@@ -7865,9 +7865,15 @@ async function renderSettingsView() {
   re.type = "button";
   re.addEventListener("click", async () => { re.disabled = true; await reindex(); re.disabled = false; });
   const idx = [el("span", "st-state", words)];
-  if (behind) idx.push(el("span", "st-fix", ix.keyword < n
-    ? "Some highlights were made outside the app (an import, the command line): Reindex adds them."
-    : "Reindex once Ollama is running to search them by meaning too."));
+  if (behind) {
+    let fix = "Reindex once Ollama is running to search them by meaning too.";
+    if (ix.keyword < n) fix = "Some highlights were made outside the app (an import, the command line): Reindex adds them.";
+    else if (ix.outdated) {
+      fix = "Built before MonalLab used the search prefixes this model expects. "
+        + "Reindex once (with Ollama running) for better results by meaning.";
+    }
+    idx.push(el("span", "st-fix", fix));
+  }
   setChildren(search,
     stRow("Ollama", ...ollama),
     stRow("Search index", ...idx, re));
@@ -7890,7 +7896,7 @@ async function renderSettingsView() {
 // (of those in it) from search by meaning.
 function indexBehind(ix) {
   const n = ix.highlights;
-  return !!n && (ix.keyword < n || ix.vectors < Math.min(ix.keyword, n));
+  return !!n && (ix.keyword < n || ix.vectors < Math.min(ix.keyword, n) || !!ix.outdated);
 }
 
 // Search is limited: Ollama not ready, or the index behind.

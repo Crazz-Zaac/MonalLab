@@ -7,12 +7,13 @@ can A/B semantic vs keyword search over the exact same highlights.
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from pathlib import Path
 
 from .. import config
-from ..llm.embeddings import EmbeddingError, embed, embed_one
+from ..llm.embeddings import EmbeddingError, embed, embed_one, task_prefixes
 from ..schemas import load_sidecar
 
 
@@ -56,7 +57,54 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
         f"USING vec0(embedding float[{config.EMBED_DIM}])"
     )
     _ensure_fts(db)
+    db.execute("CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT)")
     db.commit()
+
+
+# --- how the vectors were made (#116) ---------------------------------------------
+# A query only compares well with passages embedded the same way: the same model
+# and the same task prefixes. The index records that ("embedding" in
+# index_meta), and both the query and any one highlight added later follow it,
+# so an index built before the prefixes existed keeps working as it was until
+# a Reindex rebuilds it the current way.
+
+def current_embedding() -> dict:
+    p = task_prefixes()
+    return {"model": config.EMBED_MODEL, "query": p["query"], "document": p["document"]}
+
+
+def stored_embedding(db: sqlite3.Connection) -> dict:
+    """How this index's vectors were made. No record and no vectors: the current
+    way (nothing to stay compatible with); no record but vectors: the old way,
+    no prefixes, as every index was before #116."""
+    row = db.execute("SELECT value FROM index_meta WHERE key = 'embedding'").fetchone()
+    if row:
+        try:
+            got = json.loads(row[0])
+            if isinstance(got, dict):
+                return {"model": str(got.get("model", "")), "query": str(got.get("query", "")),
+                        "document": str(got.get("document", ""))}
+        except ValueError:
+            pass
+    if db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0]:
+        return {"model": config.EMBED_MODEL, "query": "", "document": ""}
+    return current_embedding()
+
+
+def _record_embedding(db: sqlite3.Connection, how: dict | None) -> None:
+    if how is None:
+        db.execute("DELETE FROM index_meta WHERE key = 'embedding'")
+    else:
+        db.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('embedding', ?)",
+                   (json.dumps(how),))
+
+
+def embedding_outdated(db: sqlite3.Connection) -> bool:
+    """True when the index has vectors made another way than the current one:
+    a Reindex would improve search by meaning."""
+    if not db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0]:
+        return False
+    return stored_embedding(db) != current_embedding()
 
 
 # The keyword table stems words (Porter), so "benchmark" finds "benchmarking"
@@ -132,6 +180,7 @@ def rebuild_index(db: sqlite3.Connection, project) -> dict:
     db.execute("DELETE FROM highlights")
     db.execute("DELETE FROM vec_highlights")
     db.execute("DELETE FROM fts_highlights")
+    _record_embedding(db, None)  # no vectors: rebuilt the current way below
     db.commit()
 
     rows: list[tuple] = []
@@ -151,8 +200,9 @@ def rebuild_index(db: sqlite3.Connection, project) -> dict:
     if not rows:
         return {"indexed": 0, "vectors": 0, "note": ""}
 
+    how = current_embedding()
     try:
-        vectors = embed([payload for _p, _h, payload in rows])
+        vectors = embed([how["document"] + payload for _p, _h, payload in rows])
     except EmbeddingError as e:
         return {"indexed": len(rows), "vectors": 0, "note": str(e)}
     for rid, vec in zip(rowids, vectors):
@@ -160,6 +210,7 @@ def rebuild_index(db: sqlite3.Connection, project) -> dict:
             "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
             (rid, sqlite_vec.serialize_float32(vec)),
         )
+    _record_embedding(db, how)
     db.commit()
     return {"indexed": len(rows), "vectors": len(vectors), "note": ""}
 
@@ -223,8 +274,9 @@ def index_one(db: sqlite3.Connection, paper, h, *, timeout: float = 120) -> dict
         return {"added": 0, "vector": False, "note": ""}
     rid = _insert_row(db, paper, h)
     db.commit()
+    how = stored_embedding(db)  # the same way as the vectors already there
     try:
-        [vec] = embed([payload], timeout=timeout)
+        [vec] = embed([how["document"] + payload], timeout=timeout)
     except EmbeddingError as e:
         return {"added": 1, "vector": False, "note": str(e)}
     # Embedding takes a while, and another save of this highlight may have
@@ -236,6 +288,8 @@ def index_one(db: sqlite3.Connection, paper, h, *, timeout: float = 120) -> dict
         "INSERT INTO vec_highlights(rowid, embedding) VALUES (?, ?)",
         (rid, sqlite_vec.serialize_float32(vec)),
     )
+    if db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0] == 1:
+        _record_embedding(db, how)  # the first vector sets the way
     db.commit()
     return {"added": 1, "vector": True, "note": ""}
 
@@ -283,7 +337,7 @@ _SELECT_COLS = "h.paper_id, h.title, h.text, h.note, h.page, h.tags, h.access_ti
 def search_semantic(db, query: str, k: int = 8, tier: str | None = None) -> list[tuple]:
     import sqlite_vec
 
-    qv = embed_one(query)
+    qv = embed_one(stored_embedding(db)["query"] + query)
     over_fetch = k * 3 if tier else k
     rows = db.execute(
         f"""

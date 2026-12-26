@@ -1363,14 +1363,17 @@ def create_app(project: Project | None = None) -> FastAPI:
                               if h.in_lists and embed_payload(h))
             except (OSError, ValueError):
                 continue
-        index = {"highlights": listed, "keyword": 0, "vectors": 0, "error": ""}
+        index = {"highlights": listed, "keyword": 0, "vectors": 0, "error": "",
+                 "outdated": False}
         try:
-            from ..storage.index import connect
+            from ..storage.index import connect, embedding_outdated
 
             db = connect(proj.index_db)
             try:
                 index["keyword"] = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
                 index["vectors"] = db.execute("SELECT COUNT(*) FROM vec_highlights").fetchone()[0]
+                # Vectors made before the model's task prefixes (#116).
+                index["outdated"] = embedding_outdated(db)
             finally:
                 db.close()
         except Exception as e:  # noqa: BLE001  (sqlite-vec missing, unreadable file)
