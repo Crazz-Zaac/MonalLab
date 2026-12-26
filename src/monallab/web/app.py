@@ -61,6 +61,24 @@ class Rect(BaseModel):
     h: float
 
 
+class CiteWorkIn(BaseModel):
+    """A work that isn't in the library (a citation card's), to format."""
+    title: str = Field(default="", max_length=1000)
+    authors: list[str] = Field(default_factory=list, max_length=200)
+    year: int | None = None
+    venue: str = Field(default="", max_length=500)
+    doi: str = Field(default="", max_length=300)
+
+
+class CiteFormatIn(BaseModel):
+    """Papers (by id) or works to format in a citation style (#156)."""
+    style: str = Field(default="apa", max_length=200)
+    paper_ids: list[str] = Field(default_factory=list, max_length=2000)
+    works: list[CiteWorkIn] = Field(default_factory=list, max_length=50)
+    bibliography: bool = False  # a reference list in the style's order, not one by one
+    cached_only: bool = False  # never ask OpenAlex for volume and pages
+
+
 class CiteRefIn(BaseModel):
     label: str = Field(min_length=1, max_length=200)  # "Yeh et al. 2016"
     query: str = Field(min_length=1, max_length=2000)  # what the card looks up
@@ -1063,6 +1081,61 @@ def create_app(project: Project | None = None) -> FastAPI:
         paper.source_pdf = pdf.name
         save_sidecar(paper, dest / f"{pid}.json")
         return {"paper_id": pid, "title": title, "tier": body.tier}
+
+    # --- citation styles (#156) ---------------------------------------------------
+
+    @app.get("/api/cite-styles")
+    def cite_styles() -> dict[str, Any]:
+        """The styles to choose from: bundled, then the project's styles/*.csl."""
+        from ..core import citestyles
+
+        return {"styles": citestyles.list_styles(proj), "default": citestyles.DEFAULT_STYLE,
+                "folder": str(proj.root / "styles")}
+
+    @app.post("/api/cite")
+    def cite(body: CiteFormatIn) -> dict[str, Any]:
+        """Format papers or works in a style, as plain text and as HTML (for a
+        paste that keeps the italics). Volume, issue and pages, which the
+        library doesn't keep, come from OpenAlex by DOI, cached."""
+        from ..core import citestyles
+
+        papers = _paper_map(proj)
+        recs: list[tuple[str, dict[str, Any]]] = []
+        for pid in body.paper_ids:
+            if pid not in papers:
+                raise HTTPException(status_code=404, detail=f"no paper {pid}")
+            p = load_sidecar(papers[pid][0])
+            recs.append((pid, {"title": p.title, "authors": p.authors, "year": p.year,
+                               "venue": p.venue, "doi": p.doi}))
+        for i, w in enumerate(body.works):
+            recs.append((f"work{i + 1}", w.model_dump()))
+        if not recs:
+            raise HTTPException(status_code=422, detail="nothing to format")
+        # Lookups in parallel: a first bibliography of a large library asks
+        # OpenAlex once per paper with a DOI (cached from then on).
+        from concurrent.futures import ThreadPoolExecutor
+
+        def filled(rec: dict[str, Any]) -> dict[str, Any]:
+            return citestyles.with_biblio(proj, rec, allow_network=not body.cached_only)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            done = list(pool.map(filled, [rec for _rid, rec in recs]))
+        items = [citestyles.csl_item(rid, rec) for (rid, _r), rec in zip(recs, done)]
+        try:
+            if body.bibliography:
+                entries = citestyles.format_bibliography(proj, body.style, items)
+            else:
+                entries = [citestyles.format_one(proj, body.style, it) for it in items]
+        except citestyles.StyleError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        except citestyles.CiteprocMissing as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        return {
+            "style": body.style,
+            "entries": entries,
+            "text": "\n".join(e["text"] for e in entries),
+            "html": "".join(f"<p>{e['html']}</p>" for e in entries),
+        }
 
     # --- citations linked by hand ---------------------------------------------
 

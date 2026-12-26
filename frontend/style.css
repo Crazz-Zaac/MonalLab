@@ -1741,3 +1741,7 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .cite-marker.linked { box-shadow: none; border-bottom: 1px dotted var(--sel-text); }
 .cite-link-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
 .cite-linked-note { color: var(--muted); font-size: var(--fs-s); margin-right: auto; }
+
+/* Settings → Citations (#156): the style picker and a preview of it. */
+.st-style { max-width: 100%; }
+.st-preview { margin: 0; font-family: var(--font-read); font-size: var(--fs-m); line-height: 1.5; }

@@ -1496,6 +1496,7 @@ function renderPapers() {
   }[papersView.sort];
   rows = rows.slice().sort(cmp);
   if (papersView.flip) rows.reverse();
+  papersView.rows = rows; // what Copy bibliography formats (#156)
   $("#papers-count").textContent = `${rows.length} of ${lib.papers.length}`;
 
   const body = $("#papers-rows");
@@ -1578,13 +1579,95 @@ function paperCitation(p) {
   return `${who} (${p.year || "n.d."}). ${p.title || p.paper_id}.${p.venue ? " " + p.venue + "." : ""}${p.doi ? " https://doi.org/" + p.doi : ""}`;
 }
 
+// ---- Citation styles (#156) -------------------------------------------------
+// The server formats in a CSL style (APA by default; chosen in Settings and
+// remembered here), as plain text and as HTML, and both go on the clipboard
+// so a paste into Word or Docs keeps the italics.
+
+const CITE_STYLE_KEY = "monal-cite-style";
+const citeStyles = { list: null, folder: "" };
+
+function citeStyle() {
+  try { return localStorage.getItem(CITE_STYLE_KEY) || "apa"; } catch (e) { return "apa"; }
+}
+function setCiteStyle(id) {
+  try { localStorage.setItem(CITE_STYLE_KEY, id); } catch (e) { /* not kept: fine */ }
+}
+async function loadCiteStyles() {
+  if (!citeStyles.list) {
+    const r = await api("/api/cite-styles");
+    citeStyles.list = r.styles || [];
+    citeStyles.folder = r.folder || "";
+  }
+  return citeStyles.list;
+}
+// "APA Style 7th edition" -> "APA"; a project style keeps its title.
+function citeStyleName(id) {
+  const s = (citeStyles.list || []).find((x) => x.id === id);
+  const short = { apa: "APA", vancouver: "Vancouver", ieee: "IEEE", "chicago-author-date": "Chicago",
+    "harvard-cite-them-right": "Harvard", nature: "Nature" };
+  return short[id] || (s && s.title) || id;
+}
+
+async function formatCitations(body) {
+  const ask = (style) => api("/api/cite", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, style }),
+  });
+  try {
+    return await ask(citeStyle());
+  } catch (e) {
+    // A project style that was removed: fall back to APA, once.
+    if (citeStyle() !== "apa" && /no citation style/.test(e.message)) { setCiteStyle("apa"); return ask("apa"); }
+    throw e;
+  }
+}
+
+// Plain text and HTML, where the browser allows both.
+async function copyRich(text, html) {
+  if (html && typeof ClipboardItem !== "undefined" && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      })]);
+      return;
+    } catch (e) { /* fall back to plain text */ }
+  }
+  await navigator.clipboard.writeText(text);
+}
+
+async function copyFormatted(body, what) {
+  try {
+    const out = await formatCitations(body);
+    if (!out || typeof out.text !== "string" || !out.text) return false;
+    await copyRich(out.text, out.html);
+    if (!citeStyles.list) { try { await loadCiteStyles(); } catch (e) { /* the name is a nicety */ } }
+    setStatus(`${what} copied in ${citeStyleName(out.style)} style (change the style in Settings)`);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 async function copyPaperCitation(p) {
+  if (await copyFormatted({ paper_ids: [p.paper_id] }, "Citation")) return;
+  // The server couldn't format it (no citeproc-py): the simple form, as before.
   try {
     await navigator.clipboard.writeText(paperCitation(p));
     setStatus("citation copied");
   } catch (e) {
     setStatus("could not copy: " + e.message, "error");
   }
+}
+
+async function copyBibliography() {
+  const rows = papersView.rows || [];
+  if (!rows.length) { setStatus("No papers shown to copy."); return; }
+  const ok = await copyFormatted({ paper_ids: rows.map((p) => p.paper_id), bibliography: true },
+    `Bibliography of ${plural(rows.length, "paper")}`);
+  if (!ok) setStatus("could not format the bibliography", "error");
 }
 
 function showPaperDetail(paperId) {
@@ -4512,6 +4595,15 @@ function citeActions(box, rec, entry) {
     open.rel = "noopener noreferrer";
     row.append(open);
   }
+
+  const asCite = el("button", "cite-act", "Copy citation");
+  asCite.type = "button";
+  asCite.addEventListener("click", async () => {
+    const work = { title: rec.title || "", authors: rec.authors || [], year: rec.year || null,
+      venue: rec.venue || "", doi: rec.doi || "" };
+    if (!(await copyFormatted({ works: [work] }, "Citation"))) setStatus("could not format the citation", "error");
+  });
+  row.append(asCite);
 
   if (rec.bibtex) {
     const cp = el("button", "cite-act", "Copy BibTeX");
@@ -8270,6 +8362,7 @@ async function renderSettingsView() {
     stRow("Index file", el("code", "st-path", L.index_file),
       el("span", "st-fix", "A cache: safe to delete; Reindex rebuilds it.")));
   renderTrashSettings(st.trash_days, st.trash_items);
+  renderCiteSettings();
   $("#st-about").textContent = `MonalLab ${st.version}`;
 }
 
@@ -8299,6 +8392,61 @@ async function checkServices() {
     if (st && st.ollama && st.index) markDegraded(searchLimited(st));
     if (st && typeof st.trash_days === "number") syncTrashTip(st.trash_days);
   } catch (e) { /* the Settings page says what's wrong when opened */ }
+}
+
+// ---- Settings: citation style (#156) ----------------------------------------------
+// One style for every "Copy citation" and "Copy bibliography", with a preview
+// on a paper of your own, and where a journal's .csl file goes.
+async function renderCiteSettings() {
+  const box = $("#st-cite");
+  if (!box) return;
+  let styles;
+  try {
+    styles = await loadCiteStyles();
+  } catch (e) {
+    setChildren(box, stRow("Style", el("span", "st-state", "Citation styles aren't available: " + e.message)));
+    return;
+  }
+  const pick = el("select", "st-style");
+  pick.id = "st-style";
+  for (const s of styles) {
+    const o = el("option", null, s.bundled ? s.title : `${s.title} (your style)`);
+    o.value = s.id;
+    if (s.id === citeStyle()) o.selected = true;
+    pick.append(o);
+  }
+  const label = el("label", "st-check", "");
+  label.htmlFor = "st-style";
+  const preview = el("p", "st-preview");
+  preview.setAttribute("aria-live", "polite");
+  const showPreview = async () => {
+    const p = lib.papers.find((x) => x.authors && x.authors.length && x.year) || lib.papers[0];
+    if (!p) { preview.textContent = ""; return; }
+    try {
+      const out = await formatCitations({ paper_ids: [p.paper_id], cached_only: true });
+      // The server escapes every field and keeps only the formatter's own tags
+      // (<i>, <b>, <sup>, …): see citestyles._safe_html.
+      preview.innerHTML = out.entries[0].html;
+    } catch (e) {
+      preview.textContent = "";
+    }
+  };
+  pick.addEventListener("change", () => {
+    setCiteStyle(pick.value);
+    setStatus(`Citations will be copied in ${citeStyleName(pick.value)} style.`);
+    showPreview();
+  });
+  const folder = el("code", "st-path", citeStyles.folder);
+  setChildren(box,
+    stRow("Style", pick, el("span", "st-fix", "Used by Copy citation and Copy bibliography.")),
+    stRow("Example", preview),
+    stRow("Your own", (() => {
+      const line = el("span", "st-fix");
+      line.append("A journal's style: put its .csl file in ", folder,
+        ", then reload this page. Styles are at citationstyles.org.");
+      return line;
+    })()));
+  showPreview();
 }
 
 // ---- Settings: the trash ---------------------------------------------------------
@@ -9065,6 +9213,7 @@ document.querySelectorAll("[data-cl-export]").forEach((b) => b.addEventListener(
 // --- BibTeX export / import (#59)
 $("#papers-checkarxiv").addEventListener("click", (e) => checkAllArxiv(e.currentTarget));
 $("#papers-fetchpdfs").addEventListener("click", (e) => downloadMissingPdfs(e.currentTarget));
+$("#papers-copybib").addEventListener("click", copyBibliography);
 $("#papers-exportbib").addEventListener("click", () => {
   // The endpoint sets Content-Disposition, so a plain navigation downloads it.
   window.location.href = "/api/export/bib";
