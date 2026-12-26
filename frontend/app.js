@@ -806,7 +806,15 @@ function highlightCard(h, { showPaper = true, compact = false, match = null, sel
   }
   const ink = isInkMark(h);
   if (ink) card.classList.add("ink");
-  const text = el("p", "hlc-text clamped", (ink ? "✎ " : "") + hlShownText(h));
+  let text;
+  if (h.latex) {
+    // An equation shows as itself, rendered as on the reader's card, not as
+    // its text layer (Home's Recent showed "F1 = 2 TP + FP + FN ,"); its
+    // LaTeX is one tooltip away.
+    text = el("div", "hlc-text hlc-eq");
+    renderTex(text, h.latex, null);
+    text.setAttribute("title", h.latex);
+  } else text = el("p", "hlc-text clamped", (ink ? "✎ " : "") + hlShownText(h));
   card.append(text);
   if (ink && !compact) card.append(inkPreview(h, h.paper_id));
   if (!compact && h.note && h.text) card.append(el("p", "hlc-note", h.note));
@@ -966,8 +974,10 @@ function texEscape(text) {
 // followed by \cite{key}. paper_id is the citation key (#59), the same key the
 // .bib export emits, so this pastes straight into a document that includes it.
 function latexCitation(h) {
-  const body = texEscape(hlQuoteText(h).replace(/\n/g, " "));
   const page = h.page ? `[p.~${h.page}]` : "";
+  // An equation goes in as maths, not escaped as text.
+  if (h.latex) return `\\(${h.latex.trim()}\\) \\cite${page}{${h.paper_id}}`;
+  const body = texEscape(hlQuoteText(h).replace(/\n/g, " "));
   return `\`\`${body}'' \\cite${page}{${h.paper_id}}`;
 }
 
@@ -4036,12 +4046,16 @@ const inkMeta = (h) => `${h.page ? "p." + h.page : "p.?"} · ink · ${inkVerb(h)
 // (else what kind of mark it is).
 function hlShownText(h) {
   if (isInkMark(h)) return h.note || inkLabel(h);
+  if (h.latex) return h.latex; // the equation, not its garbled text layer
   return cleanHighlightText(h.text || h.note);
 }
 
 // The words a quote or an export uses: an ink mark has no passage, so its note
 // and where it is ("[figure mark, p.4]").
 function hlQuoteText(h) {
+  // An equation is quoted as its LaTeX, in the $…$ Markdown and Pandoc read:
+  // its text layer loses fractions and brackets ("F1 = 2 TP + FP + FN ,").
+  if (h.latex) return `$${h.latex.trim()}$`;
   if (!isInkMark(h)) return cleanHighlightText(h.text || h.note);
   const where = `[figure mark${h.page ? ", p." + h.page : ""}]`;
   return h.note ? `${h.note} ${where}` : where;
@@ -4802,6 +4816,9 @@ function openNoteEditorFor(hid) {
 // idempotent). Real hyphens are kept — only hyphen-before-newline is joined.
 function cleanHighlightText(s) {
   return (s || "")
+    // Control characters some PDFs map maths brackets to (U+0002, U+0003):
+    // they draw as boxes and mean nothing in a quote.
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .replace(/-[ \t]*\n[ \t]*/g, "")   // "bench-\nmark" -> "benchmark"
     .replace(/[ \t]*\n[ \t]*/g, " ")    // other newlines -> single space
     .replace(/[ \t]{2,}/g, " ")

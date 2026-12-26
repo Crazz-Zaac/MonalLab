@@ -242,6 +242,14 @@ def _resolve(project: Project, paper_id: str) -> tuple[Path, str, Paper]:
     return sc, tier, paper
 
 
+def _latex_fields(h) -> dict[str, Any]:
+    """An equation highlight's LaTeX, for lists and copies: its text layer reads
+    "F1 = 2 TP + FP + FN ," where the fraction was. Rows without stay as they were."""
+    if not h.latex:
+        return {}
+    return {"latex": h.latex, "latex_source": h.latex_source}
+
+
 def _ink_fields(h) -> dict[str, Any]:
     """What a list row needs to draw an ink mark's preview (#123): its strokes
     and its box. Text highlights carry neither, so their rows stay as they were."""
@@ -419,6 +427,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "color": h.color,
                     "created_at": h.created_at,
                     **_ink_fields(h),
+                    **_latex_fields(h),
                 })
         paper_rows.sort(key=lambda r: (r[0], r[1]["n_highlights"]), reverse=True)
         hl_rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -458,6 +467,7 @@ def create_app(project: Project | None = None) -> FastAPI:
                     "kind": h.kind,
                     "created_at": h.created_at,
                     **_ink_fields(h),
+                    **_latex_fields(h),
                 })
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows
