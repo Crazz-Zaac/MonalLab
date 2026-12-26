@@ -709,6 +709,7 @@ async function route() {
   if (addp.open) closeAddPaper(false);
   if (zot.open) closeZotero(false);
   if (dg.open) closeDigitizer(false);
+  if (crView.open) closeCredits(false);
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -7067,6 +7068,7 @@ async function loadFigures(paperId) {
     state.figures = { figures: [], error: featureError(e, "The figure gallery") };
   }
   renderFigures();
+  if ((state.figures.figures || []).length) loadLicence(paperId);
 }
 
 // Figures and tables you added by hand: saved area highlights tagged figure or
@@ -7114,6 +7116,7 @@ function renderFigures() {
   const box = $("#figures");
   if (!box) return;
   box.innerHTML = "";
+  renderFigLicence();
   const data = state.figures;
   const all = data ? allFigures() : [];
   const removed = data ? removedFigures() : [];
@@ -7254,8 +7257,10 @@ function figureCard(fig) {
         : "Read data points off this plot, as digitized estimates",
       () => openDigitizer(fig)));
     acts.append(action("PNG",
-      "Download this region as a PNG, with its caption as a .txt beside it",
+      "Download this region as a PNG, its credit and licence inside the file",
       () => exportFigurePng(fig)));
+    acts.append(action("Copy", "Copy the figure with a credit line, to paste into slides or a document",
+      () => copyFigureWithCredit(fig)));
   }
   acts.append(action("Caption", "Copy the caption with its citation key",
     () => copyFigureCaption(fig)));
@@ -8365,40 +8370,27 @@ function figureFileName(fig) {
 
 // A PNG of the region, rendered from the PDF at export resolution rather than
 // scaled up from the thumbnail or lifted off the viewer's canvas (whose zoom
-// level is whatever you happened to be reading at).
+// level is whatever you happened to be reading at). Its credit and the
+// paper's licence go inside the file (#105), and beside it as a .txt unless
+// that is turned off in Settings.
 async function exportFigurePng(fig) {
-  const region = figRegion(fig);
-  if (!region || !(await waitForPdf())) return;
+  if (!figRegion(fig) || !(await waitForPdf())) return;
   setStatus(`rendering ${fig.label}…`);
-  let src = null;
   try {
-    src = await renderPageCanvas(fig.page, PNG_WIDTH);
-    const sx = Math.round(region.x * src.width), sy = Math.round(region.y * src.height);
-    const sw = Math.max(1, Math.round(region.w * src.width));
-    const sh = Math.max(1, Math.round(region.h * src.height));
-    const out = document.createElement("canvas");
-    out.width = sw;
-    out.height = sh;
-    const ctx = out.getContext("2d");
-    // Flatten onto white: PDF pages render on transparency, and a transparent
-    // figure dropped into dark slides is unreadable.
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, sw, sh);
-    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
-    const blob = await new Promise((r) => out.toBlob(r, "image/png"));
-    if (!blob) throw new Error("the browser could not encode the image");
-    downloadBlob(blob, figureFileName(fig) + ".png");
-    out.width = 0;
-    out.height = 0;
-    // Caption and citation travel with the image, as the issue asks: the text
-    // file sits beside the PNG so attribution is not lost on the way to slides.
-    downloadBlob(new Blob([figureCaptionText(fig) + "\n"], { type: "text/plain" }),
-      figureFileName(fig) + ".txt");
-    setStatus(`${fig.label} exported as PNG + caption`);
+    const lic = await loadLicence(state.paperId);
+    const png = await withCredit(await figurePngBlob(fig), fig, lic);
+    if (!png) return;
+    downloadBlob(png, figureFileName(fig) + ".png");
+    if (figTxtOn()) {
+      downloadBlob(new Blob([figureCaptionText(fig) + "\n\n" + figureCreditText(fig, lic) + "\n"], { type: "text/plain" }),
+        figureFileName(fig) + ".txt");
+    }
+    recordCredit(fig, "png", lic);
+    const warn = lic.level === "open" ? "" : ` Licence: ${lic.label}, check before reuse.`;
+    setStatus(`${fig.label} exported as PNG, with its credit inside the file${figTxtOn() ? " and in a .txt beside it" : ""}.${warn}`,
+      lic.level === "open" ? "" : "warn");
   } catch (e) {
     setStatus("export failed: " + e.message, "error");
-  } finally {
-    if (src) { src.width = 0; src.height = 0; }
   }
 }
 
@@ -8968,6 +8960,319 @@ $("#dg-canvas").addEventListener("pointerdown", dgPointerDown);
 $("#dg-canvas").addEventListener("pointermove", dgPointerMove);
 $("#dg-canvas").addEventListener("pointerup", dgPointerUp);
 $("#dg-canvas").addEventListener("pointerleave", dgPointerUp);
+
+// ---- Credits for exported figures (#105) --------------------------------------------
+
+// A figure leaves MonalLab with its credit: the citation, figure number, link
+// and the paper's licence, in the PNG's own metadata, on the clipboard with
+// "Copy with credit", and optionally as a .txt beside it. Every exported
+// figure goes on the project's credits list, exportable as Markdown or LaTeX.
+// A licence that is unknown or restricts reuse is flagged where you export.
+
+const escapeHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+const FIG_TXT_KEY = "monal-fig-txt";
+function figTxtOn() {
+  try { return localStorage.getItem(FIG_TXT_KEY) !== "0"; } catch (e) { return true; }
+}
+function setFigTxt(on) {
+  try { localStorage.setItem(FIG_TXT_KEY, on ? "1" : "0"); } catch (e) { /* the default holds */ }
+}
+
+const licView = { paperId: null, lic: null };
+
+async function loadLicence(paperId) {
+  if (licView.paperId === paperId && licView.lic) return licView.lic;
+  licView.paperId = paperId;
+  licView.lic = null;
+  try {
+    let lic = await api(`/api/papers/${encodeURIComponent(paperId)}/licence`);
+    if (!lic || typeof lic.label !== "string") lic = { id: "unknown", label: "Unknown licence", level: "unknown", url: "", note: "" };
+    if (licView.paperId === paperId) licView.lic = lic;
+  } catch (e) {
+    if (licView.paperId === paperId) licView.lic = { id: "unknown", label: "Unknown licence", level: "unknown", url: "",
+      note: "Couldn't look the licence up: check before reusing.", offline: true };
+  }
+  if (state.paperId === paperId) renderFigLicence();
+  return licView.lic;
+}
+
+function currentLicence() {
+  return licView.paperId === state.paperId && licView.lic ? licView.lic
+    : { id: "unknown", label: "Unknown licence", level: "unknown", url: "", note: "" };
+}
+
+// Above the figures: the paper's licence, flagged when it limits reuse.
+function renderFigLicence() {
+  const box = $("#fig-licence");
+  if (!box) return;
+  box.innerHTML = "";
+  const lic = licView.paperId === state.paperId ? licView.lic : null;
+  if (!lic) { box.hidden = true; return; }
+  box.hidden = false;
+  box.className = "fig-licence " + (lic.level === "open" ? "ok" : "warn");
+  const name = lic.url ? el("a", null, lic.label) : el("b", null, lic.label);
+  if (lic.url) { name.href = lic.url; name.target = "_blank"; name.rel = "noopener noreferrer"; }
+  box.append(el("span", "fig-licence-mark", lic.level === "open" ? "✓" : "!"), el("span", null, "Licence: "), name);
+  if (lic.source) box.append(el("span", "muted", ` (from ${lic.source})`));
+  box.append(el("span", "fig-licence-note", lic.note || ""));
+  const credits = el("button", "fig-credits-btn", "Credits list");
+  credits.type = "button";
+  credits.title = "Every figure exported from this project, with its credit and licence";
+  credits.addEventListener("click", openCredits);
+  box.append(credits);
+}
+
+function figureSourceUrl(p) {
+  if (p.doi) return "https://doi.org/" + String(p.doi).replace(/^https?:\/\/doi\.org\//, "");
+  if (p.arxiv_id) return "https://arxiv.org/abs/" + p.arxiv_id;
+  return "";
+}
+
+// "Figure 3 (p. 5) from Liu et al. (2019), Hyperbolic Graph Neural Networks,
+// NeurIPS. https://doi.org/…. Licence: CC BY 4.0 (https://…)."
+function figureCreditText(fig, lic = currentLicence()) {
+  const p = state.paper || {};
+  const parts = [`${fig.label} (p. ${fig.page}) from ${byline(p)}`];
+  if (p.title) parts.push(p.title);
+  if (p.venue) parts.push(p.venue);
+  let text = parts.join(", ") + ".";
+  const url = figureSourceUrl(p);
+  if (url) text += " " + url + ".";
+  text += ` Licence: ${lic.label}${lic.url ? ` (${lic.url})` : ""}.`;
+  if (lic.level !== "open") text += " Check before reuse.";
+  return text;
+}
+
+// --- PNG text chunks (iTXt): the credit inside the image file ---
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function utf8Bytes(s) {
+  const bin = unescape(encodeURIComponent(String(s)));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// One iTXt chunk: keyword, no compression, no language, UTF-8 text.
+function itxtChunk(keyword, text) {
+  const key = utf8Bytes(keyword.replace(/[^\x20-\x7e]/g, "").slice(0, 79));
+  const body = utf8Bytes(text);
+  const data = new Uint8Array(key.length + 5 + body.length);
+  data.set(key, 0);
+  // key \0, compression flag 0, method 0, language "" \0, translated keyword "" \0
+  data.set(body, key.length + 5);
+  const chunk = new Uint8Array(12 + data.length);
+  const dv = new DataView(chunk.buffer);
+  dv.setUint32(0, data.length);
+  chunk.set([0x69, 0x54, 0x58, 0x74], 4); // "iTXt"
+  chunk.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
+  return chunk;
+}
+
+// The PNG with text chunks put right after its header (IHDR), where every
+// reader looks for them. Anything that isn't a PNG comes back unchanged.
+function pngWithText(bytes, fields) {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length < 33 || sig.some((b, i) => bytes[i] !== b)) return bytes;
+  const ihdrLen = new DataView(bytes.buffer, bytes.byteOffset).getUint32(8);
+  const at = 8 + 12 + ihdrLen;
+  const chunks = Object.entries(fields).filter(([, v]) => v).map(([k, v]) => itxtChunk(k, v));
+  const out = new Uint8Array(bytes.length + chunks.reduce((n, c) => n + c.length, 0));
+  out.set(bytes.subarray(0, at), 0);
+  let o = at;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  out.set(bytes.subarray(at), o);
+  return out;
+}
+
+function figureMetadata(fig, lic = currentLicence()) {
+  const p = state.paper || {};
+  return {
+    Title: `${fig.label} — ${p.title || p.paper_id}`,
+    Author: (p.authors || []).join(", "),
+    Source: figureSourceUrl(p),
+    Copyright: `${lic.label}${lic.url ? " " + lic.url : ""}`,
+    Description: figureCreditText(fig, lic),
+    Software: "MonalLab",
+  };
+}
+
+async function withCredit(blob, fig, lic) {
+  if (!blob || typeof blob.arrayBuffer !== "function") return blob; // nothing to read: as it is
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return new Blob([pngWithText(bytes, figureMetadata(fig, lic))], { type: "image/png" });
+}
+
+async function recordCredit(fig, how, lic) {
+  try {
+    await api("/api/credits", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paper_id: state.paperId, figure: figKey(fig), label: fig.label, page: fig.page,
+        how, credit: figureCreditText(fig, lic) }) });
+  } catch (e) {
+    // The export itself worked; the list just misses it.
+  }
+}
+
+async function figurePngBlob(fig) {
+  const region = figRegion(fig);
+  if (!region || !(await waitForPdf())) return null;
+  let src = null;
+  try {
+    src = await renderPageCanvas(fig.page, PNG_WIDTH);
+    const sx = Math.round(region.x * src.width), sy = Math.round(region.y * src.height);
+    const sw = Math.max(1, Math.round(region.w * src.width));
+    const sh = Math.max(1, Math.round(region.h * src.height));
+    const out = document.createElement("canvas");
+    out.width = sw;
+    out.height = sh;
+    const ctx = out.getContext("2d");
+    // Flatten onto white: PDF pages render on transparency, and a transparent
+    // figure dropped into dark slides is unreadable.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, sw, sh);
+    ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+    const blob = await new Promise((r) => out.toBlob(r, "image/png"));
+    out.width = 0;
+    out.height = 0;
+    if (!blob) throw new Error("the browser could not encode the image");
+    return blob;
+  } finally {
+    if (src) { src.width = 0; src.height = 0; }
+  }
+}
+
+const blobDataUrl = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+// The figure and its credit together: pasted into Word, Docs or Keynote it
+// comes with its caption line; a plain-text paste gets the credit.
+async function copyFigureWithCredit(fig) {
+  setStatus(`Copying ${fig.label}…`);
+  const lic = await loadLicence(state.paperId);
+  let png;
+  try {
+    png = await withCredit(await figurePngBlob(fig), fig, lic);
+  } catch (e) {
+    setStatus("Couldn't render the figure: " + e.message, "error");
+    return;
+  }
+  if (!png) return;
+  const credit = figureCreditText(fig, lic);
+  const warn = lic.level === "open" ? "" : ` Licence: ${lic.label}, check before reuse.`;
+  try {
+    const url = await blobDataUrl(png);
+    const html = `<figure><img src="${url}" alt="${escapeHtml(fig.label)}"><figcaption>${escapeHtml(credit)}</figcaption></figure>`;
+    await navigator.clipboard.write([new ClipboardItem({
+      "image/png": png,
+      "text/html": new Blob([html], { type: "text/html" }),
+      "text/plain": new Blob([credit], { type: "text/plain" }),
+    })]);
+    setStatus(`${fig.label} copied with its credit.${warn}`, lic.level === "open" ? "" : "warn");
+  } catch (e) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      setStatus(`${fig.label} copied (this browser took the image only: paste the credit from the Credits list).${warn}`);
+    } catch (e2) {
+      try {
+        await navigator.clipboard.writeText(credit);
+        setStatus("This browser can't copy images: the credit line was copied; use PNG for the figure.", "error");
+      } catch (e3) {
+        setStatus("Copy failed: the browser blocked clipboard access.", "error");
+        return;
+      }
+    }
+  }
+  recordCredit(fig, "copy", lic);
+}
+
+// --- the credits list ---
+
+const crView = { open: false, back: null };
+
+async function openCredits() {
+  if (crView.open) return;
+  crView.open = true;
+  crView.back = document.activeElement;
+  $("#cr").hidden = false;
+  $("#cr-close").focus();
+  await renderCredits();
+}
+
+function closeCredits(restoreFocus = true) {
+  if (!crView.open) return;
+  crView.open = false;
+  $("#cr").hidden = true;
+  if (restoreFocus && crView.back && crView.back.focus) crView.back.focus();
+  crView.back = null;
+}
+
+async function renderCredits() {
+  const body = $("#cr-body");
+  body.innerHTML = "";
+  let items;
+  try {
+    items = (await api("/api/credits")).credits || [];
+  } catch (e) {
+    body.append(el("p", "addp-msg error", looksLikeOldServer(e) ? `The credits list needs a newer server: ${STALE_SERVER}` : e.message));
+    return;
+  }
+  $("#cr-count").textContent = items.length ? plural(items.length, "figure") : "";
+  if (!items.length) {
+    body.append(el("p", "addp-msg", "No figures exported yet. PNG or Copy with credit on a figure adds it here."));
+    return;
+  }
+  const flagged = items.filter((c) => (c.licence || {}).level !== "open").length;
+  if (flagged) body.append(el("p", "cr-flag", `${plural(flagged, "figure")} with an unknown or restrictive licence: check before reusing ${flagged === 1 ? "it" : "them"}.`));
+  const list = el("ul", "cr-list");
+  for (const c of items) {
+    const li = el("li", "cr-item" + ((c.licence || {}).level === "open" ? "" : " warn"));
+    const badge = el("span", "cr-badge", (c.licence || {}).label || "Unknown licence");
+    li.append(badge, el("span", "cr-credit", c.credit));
+    const del = el("button", "cr-del", "×");
+    del.type = "button";
+    del.setAttribute("aria-label", `Take ${c.label} of ${c.paper_id} off the list`);
+    del.title = "Take it off the list (the exported file is untouched)";
+    del.addEventListener("click", async () => {
+      try {
+        await api(`/api/credits?paper_id=${encodeURIComponent(c.paper_id)}&figure=${encodeURIComponent(c.figure)}`, { method: "DELETE" });
+      } catch (e) { setStatus(e.message, "error"); }
+      renderCredits();
+    });
+    li.append(del);
+    list.append(li);
+  }
+  body.append(list);
+}
+
+$("#cr-close").addEventListener("click", () => closeCredits());
+$("#cr").addEventListener("click", (e) => { if (e.target === $("#cr")) closeCredits(); });
+$("#cr").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCredits(); }
+});
+document.querySelectorAll("[data-cr-export]").forEach((b) => b.addEventListener("click", () => {
+  window.location.href = `/api/credits/export?format=${encodeURIComponent(b.dataset.crExport)}`;
+}));
 
 // ---- Export an annotated PDF (#124) ----------------------------------------------
 
@@ -9649,6 +9954,19 @@ async function renderCiteSettings() {
   setChildren(box,
     stRow("Style", pick, el("span", "st-fix", "Used by Copy citation and Copy bibliography.")),
     stRow("Example", preview),
+    stRow("Figure exports", (() => {
+      const l = el("label", "st-check");
+      const box2 = el("input");
+      box2.type = "checkbox";
+      box2.checked = figTxtOn();
+      box2.addEventListener("change", () => {
+        setFigTxt(box2.checked);
+        setStatus(box2.checked ? "Exported figures get a .txt with their credit beside them."
+          : "Exported figures carry their credit inside the PNG only.");
+      });
+      l.append(box2, el("span", null, "Save a .txt with the credit beside each exported PNG (the credit is inside the PNG either way)"));
+      return l;
+    })()),
     stRow("Your own", (() => {
       const line = el("span", "st-fix");
       line.append("A journal's style: put its .csl file in ", folder,
@@ -9843,6 +10161,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
     { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },
     { label: "Import a .bib or CSL-JSON file…", run: () => $("#papers-importbib").click() },
+    { label: "Figure credits (every exported figure and its licence)…", run: openCredits },
     { label: "Import from Zotero (items, PDFs and annotations)…", run: () => { location.hash = "#/papers"; openZotero(); } },
     { label: "Check arXiv for newer versions", run: () => $("#papers-checkarxiv").click() },
     { label: "Rebuild the search index", hint: "Reindex", run: reindex },

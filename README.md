@@ -196,6 +196,10 @@ monal import zotero --list                 # the collections
 monal import zotero -c "Literature review" # one collection (repeatable); none: everything
 ```
 
+Figures exported from the reader (PNG, or Copy with credit) carry their credit and the
+paper's licence (from OpenAlex or arXiv) inside the PNG, and go on the project's
+credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures tab.
+
 ## Reading UI (Phase 1, optional)
 
 A local web app for reading PDFs and highlighting *in the app* — selections are

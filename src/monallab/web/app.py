@@ -202,6 +202,17 @@ class PaperPatch(BaseModel):
     hidden_figures: list[str] | None = None
 
 
+class CreditIn(BaseModel):
+    """A figure exported (or copied) from a paper, for the credits list (#105)."""
+
+    paper_id: str = Field(min_length=1, max_length=200)
+    figure: str = Field(min_length=3, max_length=90)  # "page|label"
+    label: str = Field(min_length=1, max_length=80)
+    page: int = Field(ge=1)
+    how: str = Field(pattern="^(png|copy)$")
+    credit: str = Field(min_length=1, max_length=2000)
+
+
 class ZoteroImportIn(BaseModel):
     """Which Zotero collections to import (none: the whole library)."""
 
@@ -572,6 +583,50 @@ def create_app(project: Project | None = None) -> FastAPI:
         if tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
             raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
         return bibtex.import_records(proj, records, tier=tier)
+
+    @app.get("/api/papers/{paper_id}/licence")
+    def paper_licence(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
+        """The paper's licence, for crediting a figure (#105)."""
+        from ..core import credits
+
+        _sc, _tier, paper = _resolve(proj, paper_id)
+        return credits.licence(proj, paper, allow_network=not cached_only)
+
+    @app.get("/api/credits")
+    def list_credits() -> dict[str, Any]:
+        from ..core import credits
+
+        return {"credits": credits.load(proj)}
+
+    @app.post("/api/credits")
+    def add_credit(body: CreditIn) -> dict[str, Any]:
+        from ..core import credits
+
+        _sc, _tier, paper = _resolve(proj, body.paper_id)
+        lic = credits.licence(proj, paper, allow_network=False)
+        return credits.record(proj, paper, body.figure, body.page, body.label, body.how,
+                              lic, body.credit)
+
+    @app.delete("/api/credits")
+    def delete_credit(paper_id: str, figure: str) -> dict[str, Any]:
+        from ..core import credits
+
+        if not credits.remove(proj, paper_id, figure):
+            raise HTTPException(status_code=404, detail="no such credit")
+        return {"deleted": figure}
+
+    @app.get("/api/credits/export")
+    def export_credits(format: str = "md") -> Response:
+        from ..core import credits
+
+        items = credits.load(proj)
+        if format == "tex":
+            return Response(credits.to_latex(items), media_type="application/x-tex", headers={
+                "Content-Disposition": 'attachment; filename="figure-credits.tex"'})
+        if format != "md":
+            raise HTTPException(status_code=400, detail="format is md or tex")
+        return Response(credits.to_markdown(items), media_type="text/markdown", headers={
+            "Content-Disposition": 'attachment; filename="figure-credits.md"'})
 
     @app.get("/api/zotero/status")
     def zotero_status() -> dict[str, Any]:
