@@ -1718,3 +1718,10 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .nbr-raw { font-size: var(--fs-s); line-height: 1.4; }
 .nbr-filter { margin: 0 0 8px; padding: 2px 8px; font-size: var(--fs-xs); }
 .nbr-filter[aria-pressed="true"] { border-color: var(--sel); color: var(--sel-text); }
+
+/* An equation highlight on a card: rendered, scrolling sideways if wide. */
+.hlc-eq { overflow-x: auto; overflow-y: hidden; }
+.hlc-eq .katex-display { margin: 4px 0; }
+.hlc-eq .katex-display > .katex { text-align: left; }
+/* A rendered equation isn't a quoted passage: no quote marks around it. */
+.hlc:not(.ink) > .hlc-text.hlc-eq::before, .hlc:not(.ink) > .hlc-text.hlc-eq::after { content: none; }

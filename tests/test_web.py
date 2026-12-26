@@ -212,3 +212,26 @@ def test_vision_starts_empty_without_idle_controls_and_offers_a_sample(tmp_path)
         assert mark in html
     assert 'id="bSample">Try a sample</button>' in html
     assert "sample/'+kind+'/scene-'+i+'.png" in html, "samples pair up by folder and name"
+
+
+def test_highlight_lists_carry_an_equations_latex(tmp_path):
+    """Home's Recent and the Highlights page show and copy an equation as its
+    LaTeX, so the lists must send it; its text layer lost the fraction."""
+    from monallab.schemas import Highlight
+
+    proj = Project(tmp_path)
+    proj.init()
+    paper = Paper(paper_id="anon2026", title="Structured Extraction", highlights=[
+        Highlight(id="h_0001", text="F1 = 2 TP + FP + FN ,", page=29,
+                  latex=r"\mathrm{F1}={\frac{2\mathrm{TP}}{2\mathrm{TP}+\mathrm{FP}+\mathrm{FN}}}",
+                  latex_source="ocr"),
+        Highlight(id="h_0002", text="a plain passage", page=3),
+    ])
+    save_sidecar(paper, proj.open_access / "anon2026.json")
+    client = TestClient(create_app(proj))
+    for rows in (client.get("/api/highlights").json(),
+                 client.get("/api/recent").json()["highlights"]):
+        by_id = {r["id"]: r for r in rows}
+        assert by_id["h_0001"]["latex"].startswith(r"\mathrm{F1}={\frac")
+        assert by_id["h_0001"]["latex_source"] == "ocr"
+        assert "latex" not in by_id["h_0002"], "rows without an equation stay as they were"
