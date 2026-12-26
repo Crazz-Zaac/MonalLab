@@ -1792,3 +1792,22 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .dg-points tr { cursor: pointer; }
 .dg-del { border: 0; background: none; color: var(--muted); padding: 0 4px; }
 .dg-foot { justify-content: flex-end; margin-bottom: 4px; }
+
+/* Figure credits (#105) */
+.fig-licence { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; margin: 8px 0; padding: 7px 10px; font-size: var(--fs-s); border-radius: 6px; background: var(--panel-2); border-left: 3px solid var(--ok); }
+.fig-licence[hidden] { display: none; }
+.fig-licence.warn { border-left-color: var(--warn); }
+.fig-licence-mark { font-weight: 700; color: var(--ok); }
+.fig-licence.warn .fig-licence-mark { color: var(--warn); }
+.fig-licence-note { flex-basis: 100%; color: var(--muted); }
+.fig-credits-btn { margin-left: auto; font-size: var(--fs-s); }
+.cr-box { max-width: 760px; }
+.cr-count { margin-left: 8px; margin-right: auto; font-size: var(--fs-s); }
+.cr-export { margin-right: 8px; }
+.cr-flag { margin: 4px 8px; font-size: var(--fs-m); color: var(--warn); }
+.cr-list { list-style: none; margin: 4px 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cr-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 6px; font-size: var(--fs-m); }
+.cr-item.warn { border-left-color: var(--warn); }
+.cr-badge { flex: none; font-size: var(--fs-xs); padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.cr-credit { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cr-del { flex: none; border: 0; background: none; color: var(--muted); padding: 0 4px; }

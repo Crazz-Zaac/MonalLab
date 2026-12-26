@@ -605,6 +605,7 @@
               <button type="button" id="fig-add-table" title="Draw a box around a table on its page">＋ Table</button>
             </div>
             <div id="fig-draft" class="fig-draft" hidden></div>
+            <div id="fig-licence" class="fig-licence" aria-live="polite" hidden></div>
             <div id="figures" class="figures"></div>
           </div>
           <div id="tabpanel-cites" role="tabpanel" aria-labelledby="tab-cites" class="tabpanel" hidden>
@@ -628,6 +629,24 @@
 
   <!-- Add a paper (#143): find it on OpenAlex, paste BibTeX (Google Scholar's
        Cite → BibTeX), or bring its PDF. -->
+  <!-- Figure credits (#105): every figure exported from this project. -->
+  <div id="cr" class="cmdk addp" hidden>
+    <div class="cmdk-box addp-box cr-box" role="dialog" aria-modal="true" aria-labelledby="cr-title">
+      <div class="addp-head">
+        <h2 id="cr-title">Figure credits</h2>
+        <span id="cr-count" class="muted cr-count"></span>
+        <div class="seg cr-export" role="group" aria-label="Export the credits">
+          <button type="button" data-cr-export="md">Markdown</button>
+          <button type="button" data-cr-export="tex">LaTeX</button>
+        </div>
+        <button type="button" id="cr-close" class="addp-x" aria-label="Close">×</button>
+      </div>
+      <p class="addp-hint muted">Every figure exported or copied from this project, with its credit and
+        the paper's licence. Kept in credits.json, beside matrix.json.</p>
+      <div id="cr-body" class="addp-results"></div>
+    </div>
+  </div>
+
   <!-- Digitize a figure (#101): read data points off a plot, as estimates. -->
   <div id="dg" class="cmdk addp" hidden>
     <div class="cmdk-box addp-box dg-box" role="dialog" aria-modal="true" aria-labelledby="dg-title">
