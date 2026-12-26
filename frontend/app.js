@@ -5934,6 +5934,7 @@ async function renderMapView(refresh) {
 // draw it when we don't, rather than cropping a guess.
 const figView = {
   kind: "all", // "all" | "figure" | "table"
+  showRemoved: false, // the "Show N removed" list is open (#182)
 };
 
 // Page canvases rendered for thumbnails, keyed by page number. Several figures
@@ -6043,11 +6044,24 @@ function handFigures() {
   return out;
 }
 
-// Detected and hand-added, in page order (then by their number).
+// A detected figure taken off the list (#182) is remembered by page and label,
+// in the paper's sidecar (hidden_figures): those survive re-detection.
+const figKey = (f) => `${f.page}|${f.label}`;
+const figNum = (f) => parseInt(String(f.label).replace(/^\D+/, ""), 10) || 0;
+const byPage = (a, b) => a.page - b.page || figNum(a) - figNum(b);
+function hiddenFigureKeys() { return new Set((state.paper && state.paper.hidden_figures) || []); }
+function detectedFigures() { return (state.figures && state.figures.figures) || []; }
+
+// Detected (less the removed) and hand-added, in page order (then by number).
 function allFigures() {
-  const num = (f) => parseInt(String(f.label).replace(/^\D+/, ""), 10) || 0;
-  return [...((state.figures && state.figures.figures) || []), ...handFigures()]
-    .sort((a, b) => a.page - b.page || num(a) - num(b));
+  const hidden = hiddenFigureKeys();
+  return [...detectedFigures().filter((f) => !hidden.has(figKey(f))), ...handFigures()].sort(byPage);
+}
+
+// The detected figures you removed, for "Show N removed".
+function removedFigures() {
+  const hidden = hiddenFigureKeys();
+  return detectedFigures().filter((f) => hidden.has(figKey(f))).sort(byPage);
 }
 
 function visibleFigures() {
@@ -6061,6 +6075,7 @@ function renderFigures() {
   box.innerHTML = "";
   const data = state.figures;
   const all = data ? allFigures() : [];
+  const removed = data ? removedFigures() : [];
   $("#figs-count").textContent = all.length ? String(all.length) : "";
   renderFigDraft();
   document.querySelectorAll("#fig-kind button").forEach((b) =>
@@ -6069,21 +6084,91 @@ function renderFigures() {
   if (!all.length) {
     let msg = "Loading…";
     if (data && data.error) msg = data.error;
+    else if (data && removed.length) msg = "You removed every figure and table found in this PDF.";
     else if (data) msg = "No figure or table captions found in this PDF. Use ＋ Figure or ＋ Table to draw a box around one.";
     box.append(el("p", "muted", msg));
+    if (removed.length) box.append(removedFiguresBox(removed));
     return;
   }
   const shown = visibleFigures();
-  if (!shown.length) {
-    box.append(el("p", "muted", `No ${figView.kind}s in this paper.`));
+  if (!shown.length) box.append(el("p", "muted", `No ${figView.kind}s in this paper.`));
+  for (const fig of shown) box.append(figureCard(fig));
+  if (removed.length) box.append(removedFiguresBox(removed));
+  observeThumbs(box);
+}
+
+// "Show N removed": the detected figures you took off the list, each with
+// Restore. Spans the gallery's grid so it sits under the cards.
+function removedFiguresBox(removed) {
+  const wrap = el("div", "fig-removed");
+  const toggle = el("button", "fig-removed-toggle",
+    `${figView.showRemoved ? "Hide" : "Show"} ${removed.length} removed`);
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", String(figView.showRemoved));
+  toggle.addEventListener("click", () => {
+    figView.showRemoved = !figView.showRemoved;
+    renderFigures();
+    $("#figures .fig-removed-toggle").focus();
+  });
+  wrap.append(toggle);
+  if (figView.showRemoved) {
+    const list = el("ul", "fig-removed-list");
+    for (const fig of removed) {
+      const li = el("li");
+      li.append(el("span", null, `${fig.label}, page ${fig.page}`),
+        action("Restore", `Put ${fig.label} back in the list`, () => setFigureHidden(fig, false)));
+      list.append(li);
+    }
+    wrap.append(list);
+  }
+  return wrap;
+}
+
+// Take a detected figure off this paper's list, or put it back (#182). Only
+// the list changes: the PDF, other papers and any saved highlight stay.
+async function setFigureHidden(fig, hide) {
+  const key = figKey(fig);
+  const before = (state.paper && state.paper.hidden_figures) || [];
+  const next = hide ? [...before.filter((k) => k !== key), key] : before.filter((k) => k !== key);
+  const paperId = state.paperId;
+  // Where focus goes once the card is gone: the next card, else the toggle.
+  const cards = [...document.querySelectorAll("#figures .fig-card")];
+  const at = cards.findIndex((c) => c.dataset.key === key);
+  try {
+    await api(`/api/papers/${encodeURIComponent(paperId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hidden_figures: next }),
+    });
+  } catch (e) {
+    setStatus(`could not ${hide ? "remove" : "restore"} ${fig.label}: ${e.message}`, "error");
     return;
   }
-  for (const fig of shown) box.append(figureCard(fig));
-  observeThumbs(box);
+  if (state.paperId !== paperId) return;
+  state.paper.hidden_figures = next;
+  if (!removedFigures().length) figView.showRemoved = false;
+  renderFigures();
+  if (!hide) {
+    setStatus(`${fig.label} is back in the list`);
+    const card = [...document.querySelectorAll("#figures .fig-card")].find((c) => c.dataset.key === key);
+    const go = card && card.querySelector(".fig-act");
+    if (go) go.focus();
+    return;
+  }
+  const left = [...document.querySelectorAll("#figures .fig-card")];
+  const after = left.length ? left[Math.min(Math.max(at, 0), left.length - 1)] : null;
+  const focus = after ? after.querySelector(".fig-thumb") : document.querySelector("#figures .fig-removed-toggle");
+  if (focus) focus.focus();
+  setStatus(`${fig.label} removed from the list`);
+  const undo = el("button", "status-undo", "Undo");
+  undo.type = "button";
+  undo.addEventListener("click", () => { undo.disabled = true; setFigureHidden(fig, false); });
+  $("#status").append(" ", undo);
 }
 
 function figureCard(fig) {
   const card = el("div", "fig-card");
+  card.dataset.key = figKey(fig);
   const region = figRegion(fig);
   const saved = savedFigureHighlight(fig);
 
@@ -6127,6 +6212,11 @@ function figureCard(fig) {
   }
   acts.append(action("Caption", "Copy the caption with its citation key",
     () => copyFigureCaption(fig)));
+  if (!fig.byHand) {
+    // Detection can be wrong (#182): a body sentence read as a caption.
+    acts.append(action("Remove", `Remove ${fig.label} from this list (the PDF and your highlights stay)`,
+      () => setFigureHidden(fig, true)));
+  }
   card.append(acts);
 
   if (!region) {

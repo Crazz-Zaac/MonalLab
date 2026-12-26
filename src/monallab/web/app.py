@@ -14,6 +14,7 @@ Design notes:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +162,8 @@ class PaperPatch(BaseModel):
     """A partial paper edit. ``None`` means "leave this field alone"."""
 
     status: str | None = None
+    # The whole list of removed figures (#182), "page|label" each.
+    hidden_figures: list[str] | None = None
 
 
 class BibImportIn(BaseModel):
@@ -586,7 +589,8 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.patch("/api/papers/{paper_id}")
     def update_paper(paper_id: str, body: PaperPatch) -> dict[str, Any]:
-        """Edit paper-level fields; today that means the reading status (#62)."""
+        """Edit paper-level fields: the reading status (#62) and the detected
+        figures taken off the list (#182)."""
         sc, tier, paper = _resolve(proj, paper_id)
         if body.status is not None:
             status = body.status.strip().lower()
@@ -597,6 +601,15 @@ def create_app(project: Project | None = None) -> FastAPI:
                            f"(use one of {', '.join(config.READING_STATUSES)}, or empty to clear)",
                 )
             paper.status = status
+        if body.hidden_figures is not None:
+            keys = [k.strip() for k in body.hidden_figures]
+            bad = [k for k in keys if not re.fullmatch(r"\d{1,5}\|.{1,80}", k)]
+            if bad or len(keys) > 1000:
+                raise HTTPException(
+                    status_code=422,
+                    detail="hidden_figures: each entry is \"page|label\" (e.g. \"3|Figure 2\")",
+                )
+            paper.hidden_figures = list(dict.fromkeys(keys))  # once each, in order
         save_sidecar(paper, sc)
         return _paper_summary(paper, tier, sc.with_suffix(".pdf").exists())
 

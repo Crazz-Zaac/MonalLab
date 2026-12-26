@@ -119,6 +119,9 @@ class Paper:
     # arXiv tracking (#66). Also additive; empty means "not known to be arXiv".
     arxiv_id: str = ""
     arxiv_version: int | None = None
+    # Detected figures and tables taken off this paper's list (#182), each as
+    # "page|label" (e.g. "3|Figure 2"). Additive; the PDF is never touched.
+    hidden_figures: list[str] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
@@ -148,6 +151,7 @@ class Paper:
             "status": self.status,
             "arxiv_id": self.arxiv_id,
             "arxiv_version": self.arxiv_version,
+            "hidden_figures": self.hidden_figures,
             "schema_version": self.schema_version,
             "highlights": [h.to_dict() for h in self.highlights],
         }
@@ -166,6 +170,7 @@ class Paper:
             status=d.get("status", ""),
             arxiv_id=d.get("arxiv_id", ""),
             arxiv_version=d.get("arxiv_version"),
+            hidden_figures=[str(k) for k in d.get("hidden_figures", []) if isinstance(k, str)],
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )
