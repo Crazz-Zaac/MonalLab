@@ -1274,7 +1274,9 @@ function parseEstimate(text) {
   const s = String(text || "").replace(/\u2212/g, "-").replace(/\b9[05]\s*%\s*(?:CI|confidence interval)\s*:?/ig, " ")
     .replace(/\bCI\s*:?/ig, " ").replace(/^\s*[A-Za-z]{1,6}\s*[=:]?\s*(?=[-+.\d])/, "");
   const n = `(${NUM})`;
-  let m = s.match(new RegExp(`^\\s*${n}\\s*[\\[(,;]?\\s*${n}\\s*(?:,|;|to|–|—|-(?=\\s*[-+.\\d]))\\s*${n}\\s*[\\])]?\\s*$`, "i"));
+  // The estimate must end before a space or a bracket, comma or semicolon:
+  // without that, "2019-2020" split its first number into "201" and "9".
+  let m = s.match(new RegExp(`^\\s*${n}(?=[\\s\\[(,;])\\s*[\\[(,;]?\\s*${n}\\s*(?:,|;|to|–|—|-(?=\\s*[-+.\\d]))\\s*${n}\\s*[\\])]?\\s*$`, "i"));
   if (m) {
     const [est, a, b] = [m[1], m[2], m[3]].map(toNum);
     const lo = Math.min(a, b), hi = Math.max(a, b);

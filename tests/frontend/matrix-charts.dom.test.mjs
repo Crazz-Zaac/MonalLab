@@ -173,3 +173,17 @@ test("every chart is well-formed SVG", async () => {
     assertWellFormed(svgOf(h));
   }
 });
+
+// A number is never split to make an estimate: "2019-2020" read as 201 with a
+// CI of 9 to 2020, so a column of study periods plotted (and pooled) nonsense.
+test("a year range or a run of numbers is not an estimate with a CI", () => {
+  const h = load();
+  const e = (s) => h.lex("parseEstimate")(s);
+  for (const s of ["2019-2020", "2019–2020", "1998 to 2004", "2019 2020 2021", "12-15"]) {
+    assert.equal(e(s), null, s);
+  }
+  // With the estimate set apart, the same forms still read.
+  assert.deepEqual([e("0.45(0.30-0.60)").est, e("0.45(0.30-0.60)").lo], [0.45, 0.3]);
+  assert.equal(e("12 (8-15)").est, 12);
+  assert.equal(e("1,204 (1,100–1,300)").hi, 1300);
+});
