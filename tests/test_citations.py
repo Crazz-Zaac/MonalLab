@@ -6,6 +6,8 @@ resolve half is tested with a stubbed OpenAlex so nothing touches the network.
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -602,3 +604,67 @@ def test_cite_reference_string_reads_back_its_title(authors, year, title):
     assert citations.extract_title(raw) == title
     lead = authors.split(",")[0]
     assert citations._verify(raw, {"title": title, "year": year, "authors": [lead]})
+
+
+# --- Springer's basic author–year style (#189) --------------------------------------
+
+SPRINGER_REFS = (Path(__file__).parent / "data" / "springer_refs.txt").read_text(encoding="utf-8")
+
+
+def test_a_springer_list_is_split_at_each_head():
+    """Nilsson et al. (2022), Data Mining and Knowledge Discovery: 33 references
+    that close on a DOI, not a full stop, read as 6 run-together entries."""
+    out = citations.parse_entries(SPRINGER_REFS)
+    keys = [e["key"] for e in out["entries"]]
+    assert out["style"] == "author-year"
+    assert len(keys) == 33
+    assert keys[:5] == ["akaike1974", "alaee2020", "bagnall2014", "calinsky1974", "chiu2003"]
+    assert keys[-5:] == ["yeh2016", "yoshimura2019", "zhu2016", "zhu2018", "zimmerman2019"]
+    by_key = {e["key"]: e for e in out["entries"]}
+    # Each entry is one reference, from its head to the next.
+    for e in out["entries"]:
+        assert len(re.findall(r"\(\d{4}[a-z]?\)\s", e["raw"])) == 1, e["raw"]
+    # The year is the head's, not a DOI's or a conference's that comes later.
+    assert by_key["alaee2020"]["year"] == 2020 and by_key["nunthanid2012"]["year"] == 2012
+    # Single-author heads and initials after the surname key on the surname.
+    single = {"akaike1974", "huber2021", "hyyrö2001", "mueen2014", "renard2017", "yeh2016"}
+    assert single <= set(by_key)
+
+
+def test_springer_entries_keep_their_text_whole():
+    by_key = {e["key"]: e["raw"] for e in citations.parse_entries(SPRINGER_REFS)["entries"]}
+    # A year broken across lines ("Asoh H (2" / "019)") is rejoined.
+    assert by_key["yoshimura2019"].startswith("Yoshimura G, Kanemura A, Asoh H (2019) Enumerating")
+    # A full stop inside an entry doesn't end it: the DOI after it stays.
+    assert by_key["calinsky1974"].endswith("https://doi.org/10.1080/03610927408827101")
+    # DOIs and URLs broken across lines join without a space, digits included.
+    assert by_key["tanaka2005"].endswith("https://doi.org/10.1007/s10994-005-5829-2")
+    assert by_key["rosenberg2007"].endswith("https://www.aclweb.org/anthology/D07-1043")
+    assert by_key["akaike1974"].endswith("19(6):716–723. https://doi.org/10.1109/TAC.1974.1100705")
+    # Running headers and Springer's closing note are left out.
+    text = " ".join(by_key.values())
+    assert "Practical exploration of industrial" not in text and "F. Nilsson et al." not in text
+    assert "Publisher" not in text
+
+
+def test_a_title_line_with_a_year_in_brackets_is_not_a_head():
+    """A head needs initials among its names: "Data Mining (2019) …" isn't one."""
+    from monallab.ingest.citations import _springer_head
+
+    assert _springer_head("Data Mining (2019) proceedings of the workshop") is None
+    assert _springer_head("Chiu B, Keogh E, Lonardi S (2003) Probabilistic discovery") is not None
+    assert _springer_head("Kipf, T.N. and Welling, M. (2017) Semi-supervised") is not None
+
+
+def test_apa_lists_are_not_taken_for_springer():
+    """APA puts a full stop after the year, so its lists keep their usual parse."""
+    apa = "\n".join([
+        "Kipf, T. N., & Welling, M. (2017). Semi-supervised classification with graph",
+        "convolutional networks. In International Conference on Learning Representations.",
+        "Hamilton, W. L., Ying, R., & Leskovec, J. (2017). Inductive representation learning",
+        "on large graphs. In Advances in Neural Information Processing Systems.",
+        "Velickovic, P., Cucurull, G., & Bengio, Y. (2018). Graph attention networks. In",
+        "International Conference on Learning Representations.",
+    ])
+    keys = [e["key"] for e in citations.parse_entries(apa)["entries"]]
+    assert keys == ["kipf2017", "hamilton2017", "velickovic2018"]

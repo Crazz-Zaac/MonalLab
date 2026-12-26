@@ -1,0 +1,94 @@
+Akaike H (1974) A new look at the statistical model identification. IEEE Trans Autom Control 19(6):716–
+723. https://doi.org/10.1109/TAC.1974.1100705
+123
+Practical exploration of industrial time series using the matrix profile 37
+Alaee S, Kamgar K, Keogh E (2020) Matrix profile XXII: Exact discovery of time series motifs under
+DTW. In: 2020 IEEE International Conference on Data Mining (ICDM), pp 900–905, https://doi.org/
+10.1109/ICDM50108.2020.00099
+Bagnall A, Hills J, Lines J (2014) Finding motif sets in time series. arXiv preprint arXiv:1407.3685 https://
+doi.org/10.48550/ARXIV.1407.3685
+Calinsky T, Harabasz J (1974) A dendrite method for cluster analysis. Commun Stat 3(1):1–27. https://doi.
+org/10.1080/03610927408827101
+Chiu B, Keogh E, Lonardi S (2003) Probabilistic discovery of time series motifs. In: Proceedings of the
+ACM SIGKDD International Conference on Knowledge Discovery and Data Mining. https://doi.org/
+10.1145/956750.956808
+Dau HA, Keogh E (2017) Matrix profile V: A generic technique to incorporate domain knowledge into
+motif discovery. In: Proceedings of the 23rd ACM SIGKDD International Conference on Knowledge
+Discovery and Data Mining. Association for Computing Machinery, New York, NY, USA, KDD ’17,
+p 125-134, https://doi.org/10.1145/3097983.3097993
+Dempster AP, Laird NM, Rubin DB (1977) Maximum likelihood from incomplete data via the EM algorithm.
+J Royal Statist Soc Ser B (Methodological) 39(1):1–38
+Fan Y, Nowaczyk S, Rögnvaldsson T (2015) Evaluation of self-organized approach for predicting compres-
+sor faults in a city bus fleet. In: Procedia Computer Science, Elsevier, pp 447–456
+Fan Y, Nowaczyk S, Rögnvaldsson T, et al (2016) Predicting air compressor failures with echo state networks.
+In: Third European Conference of the Prognostics and Health Management Society 2016, Bilbao, Spain
+Fan Y, Nowaczyk S, Rögnvaldsson T (2020) Transfer learning for remaining useful life prediction based
+on consensus self-organizing models. Reliab Eng Syst Saf 203(107):098
+Fanaee Tork H, Bouguelia MR, Rahat M, et al (2020) Cyclefootprint : a fully automated method for extract-
+ing operation cycles from historical raw data of multiple sensors. In: IoT Streams for Data-Driven
+Predictive Maintenance and IoT, Edge, and Mobile for Embedded Machine Learning, Communications
+in Computer and Information Science, pp 30–44, https://doi.org/10.1007/978-3-030-66770-2_3
+Freedman D, Diaconis P (1981) On the histogram as a density estimator: L2 theory. Zeitschrift für
+Wahrscheinlichkeitstheorie und verwandte Gebiete 57(4):453–476
+Huber S (2021) Persistent homology in data science. In: Haber P, Lampoltshammer T, Mayr M et al (eds)
+Data Science - Analytics and Applications. Springer Fachmedien Wiesbaden, Wiesbaden, pp 81–88
+Hyyrö H (2001) Explaining and Extending the Bit-parallel Algorithm of Myers. University of Tampere,
+Department of Computer and Information Sciences, Julkaisusarja A
+Imani S, Keogh E (2019) Matrix profile XIX: Time series semantic motifs: a new primitive for finding higher-
+level structure in time series. In: 2019 IEEE International Conference on Data Mining (ICDM), pp
+329–338, https://doi.org/10.1109/ICDM.2019.00043
+Keogh E, Lin J (2005) Clustering of time-series subsequences is meaningless: implications for previous
+and future research. Knowl Inf Syst 8(2):154–177
+Lin J, Keogh E, Lonardi S, et al (2002) Finding motifs in time series. In: Proceedings of the Second
+Workshop on Temporal Data Mining, pp 53–68
+Madrid F, Imani S, Mercer R, et al (2019) Matrix profile XX: Finding and visualizing time series motifs
+of all lengths using the matrix profile. In: 2019 IEEE International Conference on Big Knowledge
+(ICBK), pp 175–182, https://doi.org/10.1109/ICBK.2019.00031
+Moody G, Mark R (2001) The impact of the MIT-BIH arrhythmia database. IEEE Eng Med Biol Mag
+20(3):45–50. https://doi.org/10.1109/51.932724
+Mueen A (2014) Time series motif discovery: dimensions and applications. WIREs Data Min Knowl
+Discovery 4(2):152–159. https://doi.org/10.1002/widm.1119
+Nakamura T, Imamura M, Mercer R, et al (2020) Merlin: Parameter-free discovery of arbitrary length
+anomalies in massive time series archives. In: 2020 IEEE International Conference on Data Mining
+(ICDM), pp 1190–1195, https://doi.org/10.1109/ICDM50108.2020.00147
+Nunthanid P, Niennattrakul V, Ratanamahatana CA (2012) Parameter-free motif discovery for time series
+data. In: 2012 9th International Conference on Electrical Engineering/Electronics, Computer, Telecom-
+munications and Information Technology, pp 1–4, https://doi.org/10.1109/ECTICon.2012.6254126
+Renard X (2017) Time series representation for classification : a motif-based approach. PhD thesis, Uni-
+versité Pierre et Marie Curie-Paris VI
+Rosenberg A, Hirschberg J (2007) V-measure: a conditional entropy-based external cluster evaluation
+measure. In: Proceedings of the 2007 Joint Conference on Empirical Methods in Natural Language
+Processing and Computational Natural Language Learning (EMNLP-CoNLL). Association for Com-
+123
+38 F. Nilsson et al.
+putational Linguistics, Prague, Czech Republic, pp 410–420, https://www.aclweb.org/anthology/D07-
+1043
+Satopää V, Albrecht J, Irwin D, et al (2011) Finding a “kneedle” in a haystack: Detecting knee points in sys-
+tem behavior. In: 2011 31st International Conference on Distributed Computing Systems Workshops,
+pp 166–171, https://doi.org/10.1109/ICDCSW.2011.20
+Savitzky A, Golay MJE (1964) Smoothing and differentiation of data by simplified least squares procedures.
+Anal Chem 36(8):1627–1639. https://doi.org/10.1021/ac60214a047
+Tanaka Y, Iwamoto K, Uehara K (2005) Discovery of time-series motif from multidimensional data based
+on MDL principle. Machine Learning - ML 58:269–300. https://doi.org/10.1007/s10994-005-5829-
+2
+Torkamani S, Lohweg V (2017) Survey on time series motif discovery: time series motif discovery. Wiley
+Interdiscipl Rev: Data Mining Knowl Discov 7(2):e1199. https://doi.org/10.1002/widm.1199
+Yeh CM, Zhu Y, Ulanova L, et al (2016) Matrix profile I: all pairs similarity joins for time series: A unifying
+view that includes motifs, discords and shapelets. In: 2016 IEEE 16th International Conference on
+Data Mining (ICDM), pp 1317–1322, https://doi.org/10.1109/ICDM.2016.0179
+Yoshimura G, Kanemura A, Asoh H (2
+019) Enumerating hub motifs in time series based on the matrix
+profile. In: Proceedings of 5th Workshop on Mining and Learning from Time Series (MILETS’19)
+Zhu Y, Zimmerman Z, Senobari NS, et al (2016) Matrix profile II: exploiting a novel algorithm and GPUs to
+break the one hundred million barrier for time series motifs and joins. In: 2016 IEEE 16th International
+Conference on Data Mining (ICDM), pp 739–748, https://doi.org/10.1109/ICDM.2016.0085
+Zhu Y, Yeh CM, Zimmerman Z, et al (2018) Matrix profile XI: Scrimp++: time series motif discovery at
+interactive speeds. In: 2018 IEEE International Conference on Data Mining (ICDM), pp 837–846,
+https://doi.org/10.1109/ICDM.2018.00099
+Zimmerman Z, Kamgar K, Senobari NS, et al (2019) Matrix profile XIV: Scaling time series motif discovery
+with GPUs to break a quintillion pairwise comparisons a day and beyond. In: Proceedings of the ACM
+Symposium on Cloud Computing. Association for Computing Machinery, New York, NY, USA, SoCC
+’19, p 74-86,https://doi.org/10.1145/3357223.3362721
+Publisher’s Note Springer Nature remains neutral with regard to jurisdictional claims in published maps
+and institutional affiliations.
+123

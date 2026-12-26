@@ -46,6 +46,20 @@ _YEAR = re.compile(r"(?<![\d.:/-])(19[5-9]\d|20[0-4]\d)([a-z]?)(?![\d]|\.\d)")
 # A bare page number, alone on its line between entries.
 _PAGE_NUMBER_LINE = re.compile(r"^\d{1,4}$")
 
+# Springer's basic author–year style (#189): every entry opens with its
+# authors as "Surname Initials" and the year in brackets, "Chiu B, Keogh E,
+# Lonardi S (2003) …", "Fanaee Tork H, Bouguelia MR, et al (2020) …", and
+# closes on a DOI or a page range rather than a full stop. The head is the
+# reliable thing to split on: capitalised name tokens only (no lower-case
+# word, no colon), then "(YYYY)" with an optional letter.
+_NAME_TOKEN = r"(?:[A-ZÀ-Þ][A-Za-zÀ-ÿ’'.-]*,?|et\s+al\.?,?|and|&)"
+_SPRINGER_HEAD = re.compile(
+    r"^(?P<names>[A-ZÀ-Þ][A-Za-zÀ-ÿ’'-]+,?(?:\s+" + _NAME_TOKEN + r"){1,40})\s*"
+    r"\((?P<year>(?:19|20)\d\d)(?P<letter>[a-z]?)\)\s"
+)
+# Springer's closing boilerplate, printed after the list.
+_PUBLISHER_NOTE = re.compile(r"(?m)^[ \t]*Publisher[’']s Note\b")
+
 MIN_ENTRIES = 3  # below this, a split is more likely a false positive than a parse
 MAX_QUERY = 300  # a reference string longer than this adds noise, not signal
 MIN_RAW = 25  # authors + title + year never fit in less; shorter is page furniture
@@ -191,6 +205,10 @@ def _lead_surname(raw: str) -> str:
     """
     head = re.split(r",|\s+and\s+|&|(?<=[a-z]{2})\.\s", _norm(raw).strip(), maxsplit=1)[0]
     words = re.findall(r"[A-Za-zÀ-ÿ’'-]{2,}", head)
+    # Springer writes "Yeh CM": initials after the surname, without full
+    # stops. A last word of 2-3 capitals after a name is those, not the name.
+    if len(words) > 1 and re.fullmatch(r"[A-Z]{2,3}", words[-1]):
+        words = words[:-1]
     return words[-1].lower() if words else "ref"
 
 
@@ -295,6 +313,79 @@ def _split_author_year(text: str) -> list[BibEntry]:
     return out
 
 
+def _springer_head(line: str) -> re.Match[str] | None:
+    """A Springer-style head at the start of `line`, if it has one: the names
+    must include initials ("Chiu B", "Kipf T.N."), so a title line such as
+    "Data Mining (2019) …" doesn't count."""
+    m = _SPRINGER_HEAD.match(line + " ")
+    if m and re.search(r"(?:^|\s)(?:[A-Z]{1,3}|(?:[A-Z]\.){1,3}),?(?:\s|$)", m.group("names")):
+        return m
+    return None
+
+
+def _split_springer(text: str) -> list[BibEntry]:
+    """Split a list whose entries all open with a Springer-style head (#189).
+
+    These entries close on a DOI or a page range, often with a full stop in the
+    middle ("… 3(1):1–27. https://doi." / "org/10.1080/…"), so the
+    sentence-end rule of the plain author–year split cuts them in the wrong
+    places. Here an entry runs from one head to the next, and nothing else
+    splits it. Used only when most entries open this way.
+    """
+    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    lines: list[str] = []
+    for ln in raw_lines:
+        # A head broken inside its year: "Asoh H (2" + "019) Enumerating …".
+        broken = lines and re.search(r"\((?:1|2|19|20|20\d|19\d)$", lines[-1])
+        if broken and re.match(r"\d{1,3}\)", ln):
+            lines[-1] += ln
+        else:
+            lines.append(ln)
+    out: list[BibEntry] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        # A DOI or URL broken across lines joins without a space:
+        # "https://doi." + "org/10.1080/…", "…5829-" + "2".
+        joined = ""
+        for part in buf:
+            url_cut = re.search(r"(?:https?:/?|doi)\S*[-/.]$", joined)
+            range_cut = re.search(r"\d–$", joined) and re.match(r"\d", part)  # "716–" + "723"
+            glue = url_cut or range_cut or not joined
+            joined = joined + part if glue else f"{joined} {part}"
+        raw = dehyphenate(joined)
+        buf.clear()
+        if len(raw) < MIN_RAW:
+            return
+        e = _entry("", raw)
+        head = _springer_head(e.raw)
+        if not head:
+            return  # text before the first head: not a reference
+        e.year = int(head.group("year"))
+        e.authors = [_lead_surname(head.group("names"))]
+        e.key = f"{e.authors[0]}{head.group('year')}{head.group('letter')}"
+        out.append(e)
+
+    heads = 0
+    for ln in lines:
+        if _springer_head(ln):
+            heads += 1
+            flush()
+        buf.append(ln)
+    flush()
+    return out if heads >= MIN_ENTRIES else []
+
+
+def _springer_if_most(text: str) -> list[BibEntry]:
+    """The Springer split, when most of the list is in that style: at least
+    half the entries the plain split would find open with a Springer head."""
+    entries = _split_springer(text)
+    if not entries:
+        return []
+    plain = _split_author_year(text)
+    return entries if len(entries) * 2 >= len(plain) else []
+
+
 def _plausible(entries: list[BibEntry]) -> bool:
     """Reject a parse that clearly isn't a bibliography.
 
@@ -325,9 +416,27 @@ def _drop_running_headers(text: str) -> str:
         if sh:
             counts[sh] = counts.get(sh, 0) + 1
     kept = []
+    after_page_number = False
     for ln, sh in zip(lines, shape):
         stripped = ln.strip()
+        # A number alone on its line that finishes a DOI or URL broken at a
+        # dash or slash ("…/s10994-005-5829-" / "2", "…/anthology/D07-" /
+        # "1043") is part of the reference, not a page number.
+        ends_url = kept and re.search(r"(?:doi|https?:)\S*[-/]$", kept[-1].strip())
+        if ends_url and re.fullmatch(r"\d{1,6}", stripped):
+            kept.append(ln)
+            after_page_number = False
+            continue
         if _PAGE_NUMBER_LINE.match(stripped):
+            after_page_number = True
+            continue
+        # A page's running header, printed once here, right after the page
+        # number: "Practical exploration of … matrix profile 37", "38 F. Nilsson
+        # et al.". It starts or ends with the page number and has no year.
+        header_like = (after_page_number and len(stripped) <= 90 and not _YEAR.search(stripped)
+                       and re.search(r"^\d{1,4}\s|\s\d{1,4}$", stripped))
+        after_page_number = False
+        if header_like:
             continue
         if (
             counts.get(sh, 0) >= 2
@@ -348,10 +457,14 @@ def parse_entries(refs_text: str) -> dict[str, Any]:
     fallback, and anything implausible comes back as "none".
     """
     refs_text = _drop_running_headers(_norm(refs_text))
+    note = _PUBLISHER_NOTE.search(refs_text)
+    if note:
+        refs_text = refs_text[: note.start()]
     if refs_text.strip():
         for style, entries in (
             ("numeric", _split_on(_BRACKET_MARKER, refs_text)),
             ("numeric", _split_on(_DOTTED_MARKER, refs_text)),
+            ("author-year", _springer_if_most(refs_text)),
             ("author-year", _split_author_year(refs_text)),
         ):
             if _plausible(entries):
@@ -394,7 +507,8 @@ def _write_cache(path: Path, payload: dict[str, Any]) -> None:
 # Bump whenever parsing changes what it returns: cached parses carry this and
 # are re-done when it differs. (Keyed on the PDF's mtime alone, fixes to the
 # parser never reached papers parsed before them.)
-BIB_PARSER_VERSION = 3  # v3: references further from the end; numbering kept in sequence
+# v4: Springer author–year heads (#189). v3: lists further from the end, numbering in sequence.
+BIB_PARSER_VERSION = 4
 
 
 def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
