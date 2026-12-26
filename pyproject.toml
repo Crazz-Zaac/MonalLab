@@ -7,6 +7,10 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
     "pypdf>=4.0",
+    # pypdf reads the character encoding of embedded CFF (Type 1) fonts, which
+    # maths fonts often are, only with fontTools; without it every such PDF
+    # logs "fontTools is required to fully parse the encoding …". MIT.
+    "fonttools>=4.0",
     "sqlite-vec>=0.1.1",
 ]
 
