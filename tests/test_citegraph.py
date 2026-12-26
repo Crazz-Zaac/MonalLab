@@ -283,3 +283,80 @@ def test_suggested_endpoint_is_cache_only_by_default(tmp_path, monkeypatch):
 
     monkeypatch.setattr("monallab.ingest.openalex.work_by_doi", boom)
     assert TestClient(create_app(proj)).get("/api/suggested").json() == []
+
+
+# --- the reference limit (#176 follow-up) ---------------------------------------
+
+
+def _long_work(n):
+    return {"id": "https://openalex.org/W77", "cited_by_count": 1,
+            "referenced_works": [f"https://openalex.org/W{i}" for i in range(n)]}
+
+
+def test_up_to_200_references_are_fetched(tmp_path, monkeypatch):
+    proj = _project(tmp_path)
+    calls = []
+    _stub(monkeypatch, work=_long_work(150), refs=[], calls=calls)
+    citegraph.graph(proj, "ying2018graph")
+    asked = [c for c in calls if c[0] == "ids"]
+    assert len(asked[0][1]) == 150, "all of them, not the first 60"
+
+
+def test_a_list_cached_under_the_old_limit_is_fetched_again_online(tmp_path, monkeypatch):
+    from monallab.ingest.citations import _cache_path, _write_cache
+
+    proj = _project(tmp_path)
+    old = {"openalex_id": "W77", "referenced_works": [f"W{i}" for i in range(60)],
+           "cited_by_count": 1}
+    _write_cache(_cache_path(proj, "work", "10.1/ying"), old)
+    _write_cache(_cache_path(proj, "refs", "W77"), {"records": [_rec("a", "Old one", oid="W1")]})
+
+    # Offline: the old 60 still serve.
+    calls = []
+    _stub(monkeypatch, work=_long_work(150), refs=[_rec("b", "New one", oid="W2")],
+          calls=calls)
+    out = citegraph.graph(proj, "ying2018graph", allow_network=False)
+    assert [r["title"] for r in out["references"]] == ["Old one"] and calls == []
+
+    # Online: the list was full to the old limit, so it is fetched again, all 150.
+    out = citegraph.graph(proj, "ying2018graph")
+    assert ("work", "10.1/ying") in calls
+    assert len([c for c in calls if c[0] == "ids"][0][1]) == 150
+    assert [r["title"] for r in out["references"]] == ["New one"]
+    # …and from then on it is cached under the new limit: no more requests.
+    calls.clear()
+    citegraph.graph(proj, "ying2018graph")
+    assert [c for c in calls if c[0] in ("work", "ids")] == []
+
+
+def test_a_short_list_cached_before_is_not_fetched_again(tmp_path, monkeypatch):
+    from monallab.ingest.citations import _cache_path, _write_cache
+
+    proj = _project(tmp_path)
+    _write_cache(_cache_path(proj, "work", "10.1/ying"),
+                 {"openalex_id": "W77", "referenced_works": ["W1", "W2"], "cited_by_count": 1})
+    _write_cache(_cache_path(proj, "refs", "W77"), {"records": [_rec("a", "Kept", oid="W1")]})
+    _write_cache(_cache_path(proj, "cites", "W77"), {"records": []})
+    calls = []
+    _stub(monkeypatch, work=_long_work(150), calls=calls)
+    out = citegraph.graph(proj, "ying2018graph")
+    assert calls == [] and [r["title"] for r in out["references"]] == ["Kept"]
+
+
+def test_if_fetching_the_longer_list_fails_the_cached_one_still_serves(tmp_path, monkeypatch):
+    from monallab.ingest import openalex
+    from monallab.ingest.citations import _cache_path, _write_cache
+
+    proj = _project(tmp_path)
+    _write_cache(_cache_path(proj, "work", "10.1/ying"),
+                 {"openalex_id": "W77", "referenced_works": [f"W{i}" for i in range(60)],
+                  "cited_by_count": 1})
+    _write_cache(_cache_path(proj, "refs", "W77"), {"records": [_rec("a", "Old one", oid="W1")]})
+    _write_cache(_cache_path(proj, "cites", "W77"), {"records": []})
+
+    def offline(doi):
+        raise openalex.OpenAlexError("OpenAlex request failed: timed out")
+    monkeypatch.setattr("monallab.ingest.openalex.work_by_doi", offline)
+    out = citegraph.graph(proj, "ying2018graph")
+    assert out["error"] == ""
+    assert [r["title"] for r in out["references"]] == ["Old one"]
