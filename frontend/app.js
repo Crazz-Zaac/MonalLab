@@ -2136,7 +2136,9 @@ function renderPaperInfo() {
     ? `${c.byKey.size} in the PDF's reference list (${c.style === "numeric" ? "numbered" : "author–year"})`
     : "None found in the PDF");
   row("Paper ID", p.paper_id);
-  row("Remove", removeButtons(p));
+  // Under a "Delete" label, the buttons say what goes: the PDF only, or the
+  // paper and its highlights. (The paper list's ⋯ menu keeps the full names.)
+  row("Delete", removeButtons(p, { short: true }));
 }
 
 // ---- Deleting a PDF or a paper, into the trash (#81) --------------------------
@@ -2148,21 +2150,23 @@ const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixe
   : `${(n / 1048576).toFixed(1)} MB`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function removeButtons(p) {
+// The two deletes. `short`: for a row already labelled "Delete" (the Info tab),
+// the buttons name only what goes.
+function removeButtons(p, { short = false } = {}) {
   const wrap = el("span", "remove-acts");
   const title = p.title || p.paper_id;
   if (p.has_pdf) {
-    const b = el("button", "remove-act", "Delete PDF");
+    const b = el("button", "remove-act", short ? "PDF only" : "Delete PDF");
     b.type = "button";
-    // The visible text leads the name (WCAG 2.5.3); the title says which paper.
-    b.setAttribute("aria-label", `Delete PDF of ${title}`);
+    // The visible text is in the name (WCAG 2.5.3); the name says which paper.
+    b.setAttribute("aria-label", short ? `Delete the PDF only, of ${title}` : `Delete PDF of ${title}`);
     b.title = "Move this paper's PDF to the trash; its highlights stay";
     b.addEventListener("click", (e) => { e.stopPropagation(); deleteFromLibrary(p.paper_id, true); });
     wrap.append(b);
   }
-  const d = el("button", "remove-act danger", "Delete");
+  const d = el("button", "remove-act danger", short ? "Paper and highlights" : "Delete");
   d.type = "button";
-  d.setAttribute("aria-label", `Delete ${title}`);
+  d.setAttribute("aria-label", short ? `Delete the paper and highlights of ${title}` : `Delete ${title}`);
   d.title = "Move this paper, its PDF and its highlights to the trash";
   d.addEventListener("click", (e) => { e.stopPropagation(); deleteFromLibrary(p.paper_id, false); });
   wrap.append(d);

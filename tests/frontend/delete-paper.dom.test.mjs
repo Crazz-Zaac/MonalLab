@@ -60,6 +60,29 @@ test("the paper list and the reader's Info tab both carry the actions", async ()
   assert.equal(h.$$("#paper-info .remove-act").length, 2);
 });
 
+// In the Info tab the row says "Delete" and its buttons say what goes; the ⋯
+// menu, with no row label, keeps the full names.
+test("the Info tab's Delete row names what each button takes", async () => {
+  const { h } = await app();
+  const state = h.lex("state");
+  state.paper = { ...PAPER };
+  h.lex("renderPaperInfo")();
+  const btns = [...h.$$("#paper-info .remove-act")];
+  assert.deepEqual(btns.map((b) => b.textContent), ["PDF only", "Paper and highlights"]);
+  assert.deepEqual(btns.map((b) => b.getAttribute("aria-label")),
+    ["Delete the PDF only, of GCN", "Delete the paper and highlights of GCN"]);
+  // Each visible text is in its accessible name (WCAG 2.5.3).
+  for (const b of btns) assert.ok(b.getAttribute("aria-label").toLowerCase().includes(b.textContent.toLowerCase()));
+  // The row's label (the <dt> before the buttons' <dd>).
+  const dts = [...h.$$("#paper-info dt")].map((d) => d.textContent);
+  assert.equal(dts.at(-1), "Delete");
+  assert.equal(dts.includes("Remove"), false, "no Remove label any more");
+  // Without a PDF, only the paper delete.
+  state.paper = { ...PAPER, has_pdf: false };
+  h.lex("renderPaperInfo")();
+  assert.deepEqual([...h.$$("#paper-info .remove-act")].map((b) => b.textContent), ["Paper and highlights"]);
+});
+
 test("the confirmation names the files, their sizes and what happens to the highlights", async () => {
   const { h } = await app({ answer: false });
   const msg = h.lex("deleteMessage");
