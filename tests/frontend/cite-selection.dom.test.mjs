@@ -111,3 +111,32 @@ test("∑ LaTeX and Cite are offered for any selection", async () => {
   assert.equal(h.$("#make-latex").hasAttribute("hidden"), false);
   assert.equal(h.$("#make-cite").textContent, "Cite");
 });
+
+// A pinned card stays what Cite opened: passing over a detected marker on the
+// way to × neither replaces it nor leaves the marker's card stuck open.
+test("hovering a citation marker leaves a card opened with Cite alone", async () => {
+  const kipf = { key: "kipf2017", year: 2017, authors: ["kipf"], raw: "Kipf TN, Welling M (2017) Semi-supervised classification with GCNs." };
+  const { h } = await reader({ entries: [...BROKEN, kipf] });
+  h.ctx.getSelection = h.win.getSelection = () => ({
+    toString: () => "Yeh et al. 2016", rangeCount: 1,
+    getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 100, top: 200, right: 180, bottom: 214, width: 80, height: 14 }) }),
+  });
+  await h.run("citeFromSelection()");
+  await h.settle(5);
+  const marker = h.document.createElement("span");
+  marker.dataset.keys = "kipf2017";
+  marker.getBoundingClientRect = () => ({ left: 10, top: 10, right: 30, bottom: 24, width: 20, height: 14 });
+  h.document.body.append(marker);
+  h.ctx.__marker = marker;
+  await h.run("showCiteCard(__marker)");
+  await h.settle(5);
+  assert.equal(h.$("#cite-card .cite-key").textContent, "Yeh et al. 2016", "still the Cite card");
+  h.$("#cite-card .cite-close").click();
+  // Closed: a hover shows the marker's card again, and it is not pinned.
+  await h.run("showCiteCard(__marker)");
+  await h.settle(5);
+  const card = h.$("#cite-card");
+  assert.equal(card.hidden, false);
+  assert.match(card.textContent, /Kipf/);
+  assert.equal(card.hasAttribute("data-pinned"), false, "a hover card is never pinned");
+});

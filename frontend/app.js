@@ -4621,6 +4621,10 @@ function positionCiteCard(card, marker) {
 }
 
 async function showCiteCard(marker) {
+  // A card opened with Cite stays put until ×, Esc or a click away: passing
+  // over a citation marker on the way doesn't replace it (nor inherit its pin).
+  const open = $("#cite-card");
+  if (open.dataset.pinned && !open.hidden) return;
   clearTimeout(citeHideTimer);
   const cites = state.cites;
   if (!cites) return;
