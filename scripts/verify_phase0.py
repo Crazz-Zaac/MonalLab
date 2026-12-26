@@ -105,7 +105,7 @@ def main() -> int:
                 failures += 1
 
             # --- 4. semantic search returns results --------------------------
-            query = "long-range dependencies"
+            query = "context across a long sentence"
             sem = idx.search_semantic(db, query, k=5)
             if sem:
                 ok(f"semantic search returned {len(sem)} results for {query!r}")

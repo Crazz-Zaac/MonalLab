@@ -237,15 +237,15 @@
         <div class="demo">
           <div class="pane">
             <h3>Semantic search</h3>
-            <div class="q">monal search "long-range dependencies"</div>
+            <div class="q">monal search "context across a long sentence"</div>
             <div class="hit">Recurrent models process tokens one after another, which makes it hard to relate words that sit far apart in a passage.
               <small>Attention Is All You Need · p.2</small>
             </div>
           </div>
           <div class="pane">
             <h3>Keyword search</h3>
-            <div class="q">monal search "long-range dependencies" --keyword</div>
-            <div class="miss">No results: the highlight shares no words with the query.</div>
+            <div class="q">monal search "context across a long sentence" --keyword</div>
+            <div class="miss">No results: the highlight shares no key words with the query.</div>
           </div>
         </div>
         <p class="note">This is the demo bundled with MonalLab (<code>monal seed</code>): try both searches on the sample papers in under a minute.</p>
@@ -356,7 +356,7 @@ pip install -e ".[web]"</pre>
 cd ~/research/demo
 monal seed
 
-monal search "long-range dependencies"</pre>
+monal search "context across a long sentence"</pre>
           </div>
           <div class="step">
             <h3><span class="n">3</span>Open the reader</h3>

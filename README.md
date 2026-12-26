@@ -131,13 +131,13 @@ reading:
 monal init ~/research/demo && cd ~/research/demo
 monal seed            # copies sample papers + highlights, builds the index
 
-# Semantic search finds it; keyword search finds nothing (no shared words):
-monal search "long-range dependencies"
-monal search "long-range dependencies" --keyword
+# Semantic search finds it; keyword search finds nothing (no shared key words):
+monal search "context across a long sentence"
+monal search "context across a long sentence" --keyword
 ```
 
 The Attention highlight ("...hard to relate words that sit far apart...") shares
-no words with the query "long-range dependencies" — so it surfaces under
+no key words with the query "context across a long sentence", so it comes first under
 semantic search and is invisible to keyword search. That gap *is* the wedge.
 
 (Use `monal seed --no-index` to copy the samples without needing Ollama yet.)
