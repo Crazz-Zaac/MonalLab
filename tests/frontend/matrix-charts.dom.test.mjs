@@ -187,3 +187,16 @@ test("a year range or a run of numbers is not an estimate with a CI", () => {
   assert.equal(e("12 (8-15)").est, 12);
   assert.equal(e("1,204 (1,100–1,300)").hi, 1300);
 });
+
+test("a paper with no authors is labelled by its title, cut at a word with an ellipsis", async () => {
+  const h = load();
+  await h.settle(5);
+  const label = h.lex("chartLabel");
+  assert.equal(label({ title: "Notes on Reading Scientific Papers Carefully", authors: [], year: null }),
+    "Notes on Reading Scientific…");
+  // Cut mid-word, it goes back to the last whole word.
+  assert.equal(label({ title: "Notes on Reading Scientifically Sound Papers", authors: [] }),
+    "Notes on Reading…");
+  assert.equal(label({ title: "Short title", authors: [], year: 2024 }), "Short title 2024");
+  assert.equal(label({ title: "Supercalifragilisticexpialidociousnessesque", authors: [] }), "Supercalifragilisticexpiali…");
+});
