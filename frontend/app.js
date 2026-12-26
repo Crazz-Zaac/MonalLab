@@ -4355,6 +4355,7 @@ function matchBox(index, start, end, box) {
 function drawPageCitations(p) {
   if (!p || !p.citeLayer) return;
   p.citeLayer.innerHTML = "";
+  drawLinkedCitations(p);
   const cites = state.cites;
   if (!cites || !cites.byKey.size) return;
   const textLayer = p.div.querySelector(".textLayer");
@@ -4383,6 +4384,26 @@ function drawPageCitations(p) {
       .replace(/\s+/g, " ").replace(/\[\s*/, "[").replace(/\s*\]/, "]").replace(/\s*([,;])\s*/g, "$1 ");
     b.setAttribute("aria-label", `Citation ${label} — show reference`);
     p.citeLayer.appendChild(b);
+  }
+}
+
+// Citations linked by hand (Cite → Link here): one marker per line of the
+// selection, all opening the same card. Drawn whatever detection found.
+function drawLinkedCitations(p) {
+  for (const link of (state.paper && state.paper.cite_links) || []) {
+    if (link.page !== p.num) continue;
+    const label = (link.refs || []).map((r) => r.label).join("; ") || link.text;
+    for (const r of link.rects || []) {
+      const b = el("button", "cite-marker linked");
+      b.type = "button";
+      b.style.left = (r.x * 100) + "%";
+      b.style.top = (r.y * 100) + "%";
+      b.style.width = (r.w * 100) + "%";
+      b.style.height = (r.h * 100) + "%";
+      b.dataset.link = link.id;
+      b.setAttribute("aria-label", `Citation ${label}, linked by you — show reference`);
+      p.citeLayer.appendChild(b);
+    }
   }
 }
 
@@ -4625,6 +4646,7 @@ async function showCiteCard(marker) {
   // over a citation marker on the way doesn't replace it (nor inherit its pin).
   const open = $("#cite-card");
   if (open.dataset.pinned && !open.hidden) return;
+  if (marker.dataset.link) return showLinkedCiteCard(marker);
   clearTimeout(citeHideTimer);
   const cites = state.cites;
   if (!cites) return;
@@ -4725,6 +4747,8 @@ async function citeFromSelection() {
   if (!text.trim()) return;
   const range = sel.getRangeAt(0).getBoundingClientRect();
   const anchor = { getBoundingClientRect: () => range };
+  const page = selectionPage(sel);
+  const rects = page ? selectionRects(page) : [];
   $("#floating").hidden = true;
   const entries = citeEntriesFor(text);
   const card = $("#cite-card");
@@ -4756,11 +4780,98 @@ async function citeFromSelection() {
     let rec = null;
     try { rec = await resolveCite(entry); } catch (err) { rec = { found: false, error: err.message }; }
     if (token !== citeShowToken) return;
+    entry.found = !!(rec && rec.found);
+    if (rec && rec.title) entry.title = rec.title;
     // Keys here are labels like "Yeh et al. 2016": compared, not put in a selector.
     const box = [...card.querySelectorAll(".cite-entry")].find((x) => x.dataset.key === entry.key);
     if (box) fillCiteBlock(box, rec, entry, single);
   }));
-  if (token === citeShowToken && !card.hidden) positionCiteCard(card, anchor);
+  if (token !== citeShowToken || card.hidden) return;
+  // Link here: keep this citation as a marker on the page from now on. Not
+  // for a selection detection already marks (all of it in the reference list).
+  const found = entries.filter((e) => e.found);
+  const detected = citationsIn(text).every((c) => (c.key && state.cites && state.cites.byKey.has(c.key))
+    || (c.surname && resolveAuthorYearKey(c.surname, c.year, c.letter)));
+  if (found.length && page && rects.length && !(detected && citationsIn(text).length)) {
+    const row = el("div", "cite-actions cite-link-row");
+    const link = el("button", "cite-act", "Link here");
+    link.type = "button";
+    link.title = "Keep this citation as a marker on the page, as if it had been detected";
+    link.addEventListener("click", async () => {
+      link.disabled = true;
+      try {
+        await saveCiteLink(page, rects, text.replace(/\s+/g, " ").trim().slice(0, 500),
+          found.map((e) => ({ label: e.key.slice(0, 200), query: e.raw.slice(0, 2000), title: (e.title || "").slice(0, 500) })));
+        row.textContent = "";
+        row.append(el("span", "cite-linked-note", "✓ Linked: it is a marker on the page from now on"));
+        const s = window.getSelection();
+        if (s && s.removeAllRanges) s.removeAllRanges();
+      } catch (e) {
+        link.disabled = false;
+        setStatus("could not link it: " + e.message, "error");
+      }
+    });
+    row.append(link);
+    card.append(row);
+  }
+  positionCiteCard(card, anchor);
+}
+
+// The card of a citation you linked: the same lookups Cite made (cached, so
+// offline too), and Remove link.
+async function showLinkedCiteCard(marker) {
+  clearTimeout(citeHideTimer);
+  const link = ((state.paper && state.paper.cite_links) || []).find((c) => c.id === marker.dataset.link);
+  if (!link) return;
+  const card = $("#cite-card");
+  const token = ++citeShowToken;
+  card.innerHTML = "";
+  const entries = (link.refs || []).map((r) => ({ key: r.label, raw: r.query }));
+  for (const e of entries) card.append(citeBlock(e));
+  const row = el("div", "cite-actions cite-link-row");
+  const unlink = el("button", "cite-act", "Remove link");
+  unlink.type = "button";
+  unlink.title = "Take this marker off the page (the paper and your library are untouched)";
+  unlink.addEventListener("click", () => removeCiteLink(link.id));
+  row.append(el("span", "cite-linked-note", "Linked by you"), unlink);
+  card.append(row);
+  card.hidden = false;
+  positionCiteCard(card, marker);
+  await Promise.all(entries.map(async (entry) => {
+    let rec = null;
+    try { rec = await resolveCite(entry); } catch (err) { rec = { found: false, error: err.message }; }
+    if (token !== citeShowToken) return;
+    const box = [...card.querySelectorAll(".cite-entry")].find((x) => x.dataset.key === entry.key);
+    if (box) fillCiteBlock(box, rec, entry, entries.length === 1);
+  }));
+  if (token === citeShowToken && !card.hidden) positionCiteCard(card, marker);
+}
+
+async function saveCiteLink(page, rects, text, refs) {
+  const link = await api(`/api/papers/${encodeURIComponent(state.paperId)}/cite-links`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ page, rects, text, refs }),
+  });
+  state.paper.cite_links = [...(state.paper.cite_links || []), link];
+  const p = state.pages[page - 1];
+  if (p && p.rendered) drawPageCitations(p);
+  return link;
+}
+
+async function removeCiteLink(id) {
+  try {
+    await api(`/api/papers/${encodeURIComponent(state.paperId)}/cite-links/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (e) {
+    setStatus("could not remove the link: " + e.message, "error");
+    return;
+  }
+  const link = (state.paper.cite_links || []).find((c) => c.id === id);
+  state.paper.cite_links = (state.paper.cite_links || []).filter((c) => c.id !== id);
+  hideCiteCard();
+  const p = link && state.pages[link.page - 1];
+  if (p && p.rendered) drawPageCitations(p);
+  setStatus("Link removed");
 }
 
 // ---- Text selection → highlight -------------------------------------------

@@ -21,7 +21,7 @@ from typing import Any
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__, config
@@ -59,6 +59,20 @@ class Rect(BaseModel):
     y: float
     w: float
     h: float
+
+
+class CiteRefIn(BaseModel):
+    label: str = Field(min_length=1, max_length=200)  # "Yeh et al. 2016"
+    query: str = Field(min_length=1, max_length=2000)  # what the card looks up
+    title: str = Field(default="", max_length=500)  # the work found, for lists
+
+
+class CiteLinkIn(BaseModel):
+    """An in-text citation linked by hand (Cite → Link here)."""
+    page: int = Field(ge=1)
+    rects: list[Rect] = Field(min_length=1, max_length=20)
+    text: str = Field(default="", max_length=500)
+    refs: list[CiteRefIn] = Field(min_length=1, max_length=20)
 
 
 class HighlightIn(BaseModel):
@@ -1049,6 +1063,38 @@ def create_app(project: Project | None = None) -> FastAPI:
         paper.source_pdf = pdf.name
         save_sidecar(paper, dest / f"{pid}.json")
         return {"paper_id": pid, "title": title, "tier": body.tier}
+
+    # --- citations linked by hand ---------------------------------------------
+
+    @app.post("/api/papers/{paper_id}/cite-links")
+    def add_cite_link(paper_id: str, body: CiteLinkIn) -> dict[str, Any]:
+        """Keep an in-text citation that detection missed, so it is a marker
+        from now on. Rects are page fractions, as for highlights."""
+        sc, _tier, paper = _resolve(proj, paper_id)
+        for r in body.rects:
+            if not (0 <= r.x <= 1 and 0 <= r.y <= 1 and 0 < r.w <= 1 and 0 < r.h <= 1):
+                raise HTTPException(status_code=422,
+                                    detail="rects are fractions of the page (0 to 1)")
+        taken = {c.get("id") for c in paper.cite_links}
+        n = len(paper.cite_links) + 1
+        while f"c_{n:04d}" in taken:
+            n += 1
+        link = {"id": f"c_{n:04d}", "page": body.page,
+                "rects": [r.model_dump() for r in body.rects], "text": body.text.strip(),
+                "refs": [r.model_dump() for r in body.refs]}
+        paper.cite_links.append(link)
+        save_sidecar(paper, sc)
+        return link
+
+    @app.delete("/api/papers/{paper_id}/cite-links/{link_id}")
+    def delete_cite_link(paper_id: str, link_id: str) -> dict[str, Any]:
+        sc, _tier, paper = _resolve(proj, paper_id)
+        kept = [c for c in paper.cite_links if c.get("id") != link_id]
+        if len(kept) == len(paper.cite_links):
+            raise HTTPException(status_code=404, detail=f"no linked citation {link_id}")
+        paper.cite_links = kept
+        save_sidecar(paper, sc)
+        return {"deleted": link_id}
 
     @app.post("/api/papers/{paper_id}/highlights")
     def add_highlight(

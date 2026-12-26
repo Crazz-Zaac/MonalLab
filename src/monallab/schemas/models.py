@@ -127,6 +127,10 @@ class Paper:
     # Detected figures and tables taken off this paper's list (#182), each as
     # "page|label" (e.g. "3|Figure 2"). Additive; the PDF is never touched.
     hidden_figures: list[str] = field(default_factory=list)
+    # In-text citations linked by hand (Cite → Link here): where they are and
+    # what to look up. Each {"id", "page", "rects", "text", "refs": [{"label",
+    # "query", "title"}]}. Additive; detection draws the rest.
+    cite_links: list[dict[str, Any]] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
@@ -159,6 +163,7 @@ class Paper:
             # Only when there are some, so a sidecar nobody removed a figure
             # from saves exactly as before (no new line in every diff).
             **({"hidden_figures": self.hidden_figures} if self.hidden_figures else {}),
+            **({"cite_links": self.cite_links} if self.cite_links else {}),
             "schema_version": self.schema_version,
             "highlights": [h.to_dict() for h in self.highlights],
         }
@@ -178,6 +183,8 @@ class Paper:
             arxiv_id=d.get("arxiv_id", ""),
             arxiv_version=d.get("arxiv_version"),
             hidden_figures=_str_list(d.get("hidden_figures")),
+            cite_links=[c for c in d.get("cite_links") or [] if isinstance(c, dict)]
+            if isinstance(d.get("cite_links"), list) else [],
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )

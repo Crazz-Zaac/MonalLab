@@ -140,3 +140,96 @@ test("hovering a citation marker leaves a card opened with Cite alone", async ()
   assert.match(card.textContent, /Kipf/);
   assert.equal(card.hasAttribute("data-pinned"), false, "a hover card is never pinned");
 });
+
+// ---- Link here: a citation kept as a marker ------------------------------------
+
+async function linkable() {
+  const r = await reader();
+  const { h } = r;
+  const state = h.lex("state");
+  state.paper = { paper_id: "nilsson2022practical", highlights: [] };
+  // Page 3, rendered, with its citation layer.
+  const { withRenderedPages } = await import("./harness.mjs");
+  withRenderedPages(h, 3);
+  for (const p of state.pages) {
+    p.citeLayer = h.document.createElement("div");
+    p.citeLayer.className = "cite-layer";
+    p.div.appendChild(p.citeLayer);
+  }
+  h.ctx.getSelection = h.win.getSelection = () => ({
+    toString: () => "Yeh et al. 2016", rangeCount: 1, anchorNode: state.pages[2].div,
+    removeAllRanges() {},
+    getRangeAt: () => ({
+      getBoundingClientRect: () => ({ left: 100, top: 1800, right: 180, bottom: 1814, width: 80, height: 14 }),
+      getClientRects: () => [{ left: 100, top: 1800, right: 180, bottom: 1814, width: 80, height: 14 }],
+    }),
+  });
+  const posted = [];
+  const base = h.ctx.fetch;
+  h.ctx.fetch = (url, opts = {}) => {
+    if (url.endsWith("/cite-links") && opts.method === "POST") {
+      const body = JSON.parse(opts.body);
+      posted.push(body);
+      return ok({ id: "c_0001", ...body });
+    }
+    if (url.includes("/cite-links/") && opts.method === "DELETE") { posted.push("DELETE " + url); return ok({ deleted: "c_0001" }); }
+    return base(url, opts);
+  };
+  return { ...r, state, posted };
+}
+const linkBtn = (h) => [...h.$$("#cite-card button")].find((b) => b.textContent === "Link here");
+
+test("Link here keeps the citation: saved with its place and lookups, and drawn as a marker", async () => {
+  const { h, state, posted } = await linkable();
+  await h.run("citeFromSelection()");
+  await h.settle(5);
+  const btn = linkBtn(h);
+  assert.equal(!!btn, true, "offered once the work was found");
+  btn.click();
+  await h.settle(5);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].page, 3);
+  assert.equal(posted[0].text, "Yeh et al. 2016");
+  assert.equal(posted[0].rects.length, 1);
+  assert.deepEqual(posted[0].refs.map((r) => r.label), ["Yeh et al. 2016"]);
+  assert.match(posted[0].refs[0].query, /^Chin-Chia Michael Yeh.*Matrix Profile I/);
+  assert.match(posted[0].refs[0].title, /^Looked up: /);
+  assert.match(h.$("#cite-card .cite-linked-note").textContent, /^✓ Linked/);
+  const markers = state.pages[2].citeLayer.querySelectorAll(".cite-marker");
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].classList.contains("linked"), true);
+  assert.equal(markers[0].getAttribute("aria-label"), "Citation Yeh et al. 2016, linked by you — show reference");
+});
+
+test("a linked marker opens its card with Remove link, which takes it off the page", async () => {
+  const { h, state, posted } = await linkable();
+  state.paper.cite_links = [{ id: "c_0001", page: 3, text: "Yeh et al. 2016",
+    rects: [{ x: 0.1, y: 0.2, w: 0.1, h: 0.02 }],
+    refs: [{ label: "Yeh et al. 2016", query: "Yeh (2016) Matrix Profile I", title: "Matrix Profile I" }] }];
+  h.lex("drawPageCitations")(state.pages[2]);
+  const marker = state.pages[2].citeLayer.querySelector(".cite-marker");
+  await h.lex("showCiteCard")(marker);
+  await h.settle(5);
+  assert.equal(h.$("#cite-card .cite-key").textContent, "Yeh et al. 2016");
+  assert.match(h.$("#cite-card .cite-title").textContent, /^Looked up: Yeh \(2016\)/);
+  const remove = [...h.$$("#cite-card button")].find((b) => b.textContent === "Remove link");
+  remove.click();
+  await h.settle(5);
+  assert.deepEqual(posted, ["DELETE /api/papers/nilsson2022practical/cite-links/c_0001"]);
+  assert.equal(state.pages[2].citeLayer.querySelectorAll(".cite-marker").length, 0);
+  assert.equal(h.$("#cite-card").hidden, true);
+});
+
+test("Link here isn't offered for a citation detection already marks, or one not found", async () => {
+  const kipf = { key: "kipf2017", year: 2017, authors: ["kipf"], raw: "Kipf TN, Welling M (2017) GCNs." };
+  const { h } = await linkable();
+  h.lex("state").cites = { style: "author-year", byKey: new Map([["kipf2017", kipf]]) };
+  h.ctx.getSelection = h.win.getSelection = () => ({
+    toString: () => "Kipf and Welling (2017)", rangeCount: 1, anchorNode: h.lex("state").pages[2].div, removeAllRanges() {},
+    getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 0, top: 1800, right: 50, bottom: 1810, width: 50, height: 10 }),
+      getClientRects: () => [{ left: 0, top: 1800, right: 50, bottom: 1810, width: 50, height: 10 }] }),
+  });
+  await h.run("citeFromSelection()");
+  await h.settle(5);
+  assert.equal(linkBtn(h), undefined, "already a marker");
+});

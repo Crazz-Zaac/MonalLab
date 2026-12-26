@@ -1735,3 +1735,9 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .cite-none { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-s); }
 /* "∑ LaTeX" is always offered; it stands out when the selection's fonts are maths. */
 #make-latex.likely { border-color: var(--sel); color: var(--sel-text); }
+
+/* Citations linked by hand: a marker like a detected one, dotted so you can
+   tell; and the card's link row. */
+.cite-marker.linked { box-shadow: none; border-bottom: 1px dotted var(--sel-text); }
+.cite-link-row { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
+.cite-linked-note { color: var(--muted); font-size: var(--fs-s); margin-right: auto; }
