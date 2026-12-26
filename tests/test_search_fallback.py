@@ -191,7 +191,8 @@ def test_status_reports_ollama_the_index_and_the_library(tmp_path, monkeypatch):
     client.post("/api/reindex")
     st = client.get("/api/status").json()
     assert st["ollama"]["state"] == "off"
-    assert st["index"] == {"highlights": 3, "keyword": 3, "vectors": 0, "error": ""}
+    assert st["index"] == {"highlights": 3, "keyword": 3, "vectors": 0, "error": "",
+                           "outdated": False}
     assert st["library"]["papers"] == 1 and st["library"]["root"] == str(proj.root)
     assert st["trash_days"] == config.TRASH_DAYS and st["trash_items"] == 0
 

@@ -351,7 +351,8 @@ def test_search_skips_an_ink_mark_without_a_note_and_indexes_one_with(tmp_path, 
     monkeypatch.setattr(index_mod, "embed", fake_embed)
     db = index_mod.connect(proj.index_db)
     assert index_mod.rebuild(db, proj) == 2
-    assert seen == ["a passage", "circled the ablation"]
+    doc = index_mod.task_prefixes()["document"]  # "search_document: " for nomic (#116)
+    assert seen == [doc + "a passage", doc + "circled the ablation"]
     hits = index_mod.search_keyword(db, "ablation")
     assert [h[0] for h in hits] == ["p"]
     assert hits[0][-1] == "h_0003", "a hit names its highlight"
