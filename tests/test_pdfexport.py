@@ -70,7 +70,7 @@ def _close(a, b, tol=0.05):
 def test_a_text_highlight_is_a_highlight_annotation_over_its_text(tmp_path):
     data, counts = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [_text()])
     assert counts == {"highlights": 1, "ink": 0, "notes": 0, "skipped": 0}
-    (a,) = _annots(data, 1)
+    a, icon = _annots(data, 1)
     assert a["/Subtype"] == "/Highlight"
     # Top-left, top-right, bottom-left, bottom-right, in PDF points (y up).
     assert _close([float(v) for v in a["/QuadPoints"]],
@@ -82,6 +82,35 @@ def test_a_text_highlight_is_a_highlight_annotation_over_its_text(tmp_path):
     ap = a["/AP"]["/N"].get_object()
     assert ap["/Subtype"] == "/Form" and b" f" in ap.get_data()
     assert ap["/Resources"]["/ExtGState"]["/GS0"]["/BM"] == "/Multiply"
+    # Its note also as an icon, which most viewers show without a hover.
+    assert icon["/Subtype"] == "/Text" and icon["/Contents"] == "Key result"
+    assert icon["/AP"]["/N"].get_object()["/Subtype"] == "/Form"
+
+
+def test_a_notes_icon_sits_in_the_nearer_margin_level_with_its_mark(tmp_path):
+    left = _text(hid="l")  # x 100..300 of 612: the left half
+    right = Highlight(id="r", text="t", page=1, note="Right side", color="pink",
+                      rects=[{"x": 350 / W, "y": 100 / H, "w": 200 / W, "h": 12 / H}])
+    bare = _text(hid="n", note="")  # no note: no icon
+    data, _ = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), [left, right, bare])
+    icons = {a["/Contents"]: [float(v) for v in a["/Rect"]]
+             for a in _annots(data, 1) if a["/Subtype"] == "/Text"}
+    assert set(icons) == {"Key result", "Right side"}
+    lx0, _, lx1, ltop = icons["Key result"]
+    rx0, _, rx1, rtop = icons["Right side"]
+    assert lx1 < 100 and rx0 > 550  # in the margins, beside the text
+    assert ltop == pytest.approx(692, abs=0.5) and rtop == pytest.approx(692, abs=0.5)
+    assert lx1 - lx0 == pytest.approx(pdfexport.ICON)
+
+
+def test_notes_close_together_are_stacked_not_overlapped(tmp_path):
+    hs = [_text(hid=f"h{i}", note=f"note {i}") for i in range(3)]  # all on one line
+    data, _ = pdfexport.annotated_pdf(_pdf(tmp_path / "p.pdf"), hs)
+    tops = sorted((float(a["/Rect"][3]), float(a["/Rect"][1]))
+                  for a in _annots(data, 1) if a["/Subtype"] == "/Text")
+    assert len(tops) == 3
+    for (top_a, bottom_a), (top_b, _bottom_b) in zip(tops[1:], tops[:-1], strict=True):
+        assert top_b <= bottom_a  # each below the one above
 
 
 def test_ink_marks_are_ink_square_circle_and_line_annotations(tmp_path):
@@ -129,7 +158,7 @@ def test_no_marks_gives_a_clean_copy_and_highlights_without_a_page_are_counted(t
     assert [a.get_object()["/Subtype"] for a in out.pages[0]["/Annots"]] == ["/Link"]
     # ...and with a highlight, the existing link stays beside it.
     data, _ = pdfexport.annotated_pdf(src, [_text()])
-    assert [a["/Subtype"] for a in _annots(data, 1)] == ["/Link", "/Highlight"]
+    assert [a["/Subtype"] for a in _annots(data, 1)] == ["/Link", "/Highlight", "/Text"]
 
 
 def test_a_highlight_with_no_place_on_its_page_is_a_margin_note(tmp_path):
@@ -205,7 +234,7 @@ def test_the_api_downloads_the_annotated_copy(proj):
     assert r.headers["content-disposition"] == 'attachment; filename="paper1.annotated.pdf"'
     assert json.loads(r.headers["x-monal-export"]) == {
         "highlights": 1, "ink": 1, "notes": 0, "skipped": 0}
-    assert len(_annots(r.content, 1)) == 1 and len(_annots(r.content, 2)) == 6
+    assert len(_annots(r.content, 1)) == 2 and len(_annots(r.content, 2)) == 6
     assert client.get("/api/papers/nopdf/annotated.pdf").status_code == 404
     assert client.get("/api/papers/nobody/annotated.pdf").status_code == 404
 
