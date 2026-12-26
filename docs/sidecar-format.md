@@ -45,6 +45,15 @@ from then on. Each entry is
 `rects` are page fractions, as for highlights, and `query` is the reference
 string the card looks up. It is written only when it has entries.
 
+**Digitized figure data (#101).** `digitized` holds data read off a figure
+by hand, one entry per figure: `{"figure": "3|Figure 2", "page": 3, "label":
+"Figure 2", "region": {...}, "axes": {"x": [two ticks], "y": [two ticks],
+"xlog": false, "ylog": false}, "series": [{"name", "color", "points": [[x,
+y], ...]}], "updated_at": "..."}`. Ticks and points are fractions of the
+figure's crop; data values are worked out from the ticks when read, never
+stored, and are estimates, not the authors' data. It is written only when it
+has entries.
+
 ## A text highlight
 
 ```json
