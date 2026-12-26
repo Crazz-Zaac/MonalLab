@@ -38,12 +38,20 @@ test("the export downloads <paper>.annotated.pdf and says what is in it", async 
     "Exported vaswani2017attention.annotated.pdf with 3 highlights and 1 ink mark.");
 });
 
-test("no marks: a clean copy, and highlights without a position are counted", async () => {
-  const { h } = await app(() => pdf({ highlights: 0, ink: 0, skipped: 2 }));
+test("no marks: a clean copy, and highlights without a page are counted", async () => {
+  const { h } = await app(() => pdf({ highlights: 0, ink: 0, notes: 0, skipped: 2 }));
   await h.lex("exportAnnotatedPdf")("x");
   await h.settle(5);
   assert.equal(h.$("#status").textContent, "Exported x.annotated.pdf: a clean copy, as this paper "
-    + "has no marks on its pages (2 highlights without a position on the page left out).");
+    + "has no marks on its pages (2 highlights without a page left out).");
+});
+
+test("highlights with no place on the page are counted as margin notes", async () => {
+  const { h } = await app(() => pdf({ highlights: 8, ink: 5, notes: 2, skipped: 0 }));
+  await h.lex("exportAnnotatedPdf")("liu2019hyperbolic");
+  await h.settle(5);
+  assert.equal(h.$("#status").textContent,
+    "Exported liu2019hyperbolic.annotated.pdf with 8 highlights, 5 ink marks and 2 margin notes.");
 });
 
 test("a server error is shown, and nothing is downloaded", async () => {

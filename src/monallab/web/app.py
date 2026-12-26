@@ -128,6 +128,9 @@ class HighlightPatch(BaseModel):
     strokes: list[Any] | None = None
     # Add an ink mark to the highlight lists, or take it off (page only).
     listed: bool | None = None
+    # Where a text highlight sits on its page, for one saved without (an
+    # imported or CLI-added highlight): the reader finds its text and sends it.
+    rects: list[Rect] | None = Field(default=None, max_length=200)
 
 
 HIGHLIGHT_KINDS = {"text", "ink"}
@@ -1297,6 +1300,15 @@ def create_app(project: Project | None = None) -> FastAPI:
                 raise HTTPException(status_code=400,
                                     detail="only an ink mark can be kept off the lists")
             h.listed = body.listed
+        if body.rects is not None:
+            if h.kind == "ink":
+                raise HTTPException(status_code=400,
+                                    detail="an ink mark's box comes from its strokes")
+            for r in body.rects:
+                if not (0 <= r.x <= 1 and 0 <= r.y <= 1 and 0 < r.w <= 1 and 0 < r.h <= 1):
+                    raise HTTPException(status_code=422,
+                                        detail="rects are fractions of the page (0 to 1)")
+            h.rects = [r.model_dump() for r in body.rects]
         if body.note is not None:
             h.note = body.note
             if h.kind == "ink" and h.note.strip():
@@ -1318,6 +1330,8 @@ def create_app(project: Project | None = None) -> FastAPI:
                "latex_source": h.latex_source}
         if h.kind == "ink":
             out.update(kind="ink", strokes=h.strokes, rects=h.rects, listed=h.listed)
+        elif body.rects is not None:
+            out["rects"] = h.rects
         return out
 
     @app.get("/api/latex/status")

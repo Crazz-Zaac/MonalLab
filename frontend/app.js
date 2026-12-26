@@ -2864,7 +2864,10 @@ async function renderPage(p) {
     } catch (e) {
       // A cancelled text layer (page freed mid-render) is not a render failure.
     }
-    if (p.citeLayer === citeLayer) drawPageCitations(p);
+    if (p.citeLayer === citeLayer) {
+      drawPageCitations(p);
+      placeUnplacedHighlights(p);
+    }
     p.rendered = true;
     // An equation/figure capture in progress covers pages as they (re)render.
     if (activeCapture) activeCapture.addPage(p);
@@ -4430,6 +4433,110 @@ function matchBox(index, start, end, box) {
     w: (right - left) / box.width,
     h: (bottom - top) / box.height,
   };
+}
+
+// ---- Highlights saved without a position on the page --------------------------
+
+// A highlight added with `monal add`, imported from another tool, or made
+// before highlights kept their geometry has its text and page but no rects, so
+// it can't be drawn, exported into a PDF (#124) or jumped to. When its page's
+// text layer is ready, find the text there and keep where it is.
+const placeTried = new Set(); // "<paper>/<highlight>": looked for once per visit
+
+// Letters and digits only, lower case, ligatures unfolded ("ﬁ" -> "fi"), with
+// a map back to the original string: the PDF's text layer and a highlight's
+// saved text differ in spaces, line-end hyphens, quotes and dashes.
+function foldedText(text) {
+  let s = "";
+  const map = [];
+  for (let i = 0; i < text.length; i++) {
+    const f = text[i].normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
+    for (const c of f) { s += c; map.push(i); }
+  }
+  return { s, map };
+}
+
+// [start, end) of `needle` in the text layer's joined text, or null. A long
+// highlight whose middle differs (maths, a footnote mark) is found by its
+// first and last words.
+function findHighlightText(index, needle) {
+  const hay = foldedText(index.text);
+  const n = foldedText(needle).s;
+  if (n.length < 12) return null; // too short to be sure it's this one
+  let a = hay.s.indexOf(n), b = a + n.length;
+  if (a < 0 && n.length >= 80) {
+    const head = n.slice(0, 40), tail = n.slice(-40);
+    a = hay.s.indexOf(head);
+    const t = a < 0 ? -1 : hay.s.indexOf(tail, a + head.length);
+    if (t < 0 || t + tail.length - a > n.length * 1.5) return null;
+    b = t + tail.length;
+  }
+  if (a < 0) return null;
+  return { start: hay.map[a], end: hay.map[b - 1] + 1 };
+}
+
+// The text between two joined-text offsets as one rect per line, as fractions
+// of the page, the way a selection is saved.
+function lineRects(index, start, end, box) {
+  const a = locate(index, start, false);
+  const b = locate(index, end, true);
+  const range = document.createRange();
+  try {
+    range.setStart(a.node, a.offset);
+    range.setEnd(b.node, b.offset);
+  } catch (e) {
+    return [];
+  }
+  const lines = [];
+  for (const r of range.getClientRects()) {
+    if (r.width < 1 || r.height < 1) continue;
+    const mid = r.top + r.height / 2;
+    const line = lines.find((l) => mid > l.top && mid < l.bottom);
+    if (line) {
+      line.left = Math.min(line.left, r.left); line.right = Math.max(line.right, r.right);
+      line.top = Math.min(line.top, r.top); line.bottom = Math.max(line.bottom, r.bottom);
+    } else {
+      lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+  }
+  const round = (v) => Math.round(v * 1e5) / 1e5;
+  return lines.map((l) => ({
+    x: round((l.left - box.left) / box.width), y: round((l.top - box.top) / box.height),
+    w: round((l.right - l.left) / box.width), h: round((l.bottom - l.top) / box.height),
+  })).filter((r) => r.w > 0 && r.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= 1.001 && r.y + r.h <= 1.001)
+    .map((r) => ({ ...r, w: Math.min(r.w, 1 - r.x), h: Math.min(r.h, 1 - r.y) }));
+}
+
+async function placeUnplacedHighlights(p) {
+  const paper = state.paper;
+  if (!paper || !p) return;
+  const todo = (paper.highlights || []).filter((h) => h.kind !== "ink" && h.page === p.num
+    && !(h.rects && h.rects.length) && (h.text || "").trim()
+    && !placeTried.has(`${paper.paper_id}/${h.id}`));
+  if (!todo.length) return;
+  const textLayer = p.div.querySelector(".textLayer");
+  const box = p.div.getBoundingClientRect();
+  if (!textLayer || !box.width || !box.height) return;
+  const index = textLayerIndex(textLayer);
+  if (!index.nodes.length) return;
+  let placed = 0;
+  for (const h of todo) {
+    placeTried.add(`${paper.paper_id}/${h.id}`);
+    const at = findHighlightText(index, h.text);
+    const rects = at ? lineRects(index, at.start, at.end, box) : [];
+    if (!rects.length) continue;
+    try {
+      await patchHighlight(paper.paper_id, h.id, { rects });
+      h.rects = rects;
+      placed++;
+    } catch (e) {
+      // Not saved (an older server, say): it simply stays unplaced.
+    }
+  }
+  if (placed && state.paper === paper) {
+    drawPageHighlights(p);
+    renderHighlights(); // sorted by place on the page now
+  }
 }
 
 // Place a focusable button over each in-text citation. This is an overlay, not
@@ -7846,9 +7953,11 @@ async function exportAnnotatedPdf(paperId) {
     try { n = JSON.parse(res.headers.get("X-Monal-Export") || "{}"); } catch (e) { /* counts are optional */ }
     const name = `${paperId}.annotated.pdf`;
     downloadBlob(await res.blob(), name);
-    const marks = [plural(n.highlights || 0, "highlight"), plural(n.ink || 0, "ink mark")].join(" and ");
-    const left = n.skipped ? ` (${plural(n.skipped, "highlight")} without a position on the page left out)` : "";
-    setStatus(n.highlights || n.ink ? `Exported ${name} with ${marks}${left}.`
+    const parts = [plural(n.highlights || 0, "highlight"), plural(n.ink || 0, "ink mark")];
+    if (n.notes) parts.push(plural(n.notes, "margin note"));
+    const marks = parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+    const left = n.skipped ? ` (${plural(n.skipped, "highlight")} without a page left out)` : "";
+    setStatus(n.highlights || n.ink || n.notes ? `Exported ${name} with ${marks}${left}.`
       : `Exported ${name}: a clean copy, as this paper has no marks on its pages${left}.`);
   } catch (e) {
     setStatus("Couldn't export the annotated PDF: " + e.message, "error");
@@ -8008,7 +8117,7 @@ let editorSeq = 0;
 // The note is stored and edited as plain text. Markdown is welcome *in* it, but
 // it is deliberately never rendered as HTML — these notes are written by the
 // user and read back into the DOM, so rendering would mean innerHTML.
-function highlightEditor(h, paperId, onSaved) {
+function highlightEditor(h, paperId, onSaved, draft = null) {
   const wrap = el("div", "hl-edit");
   const uid = `he${++editorSeq}`;
   const status = el("span", "hl-edit-status");
@@ -8044,11 +8153,18 @@ function highlightEditor(h, paperId, onSaved) {
   note.value = h.note || "";
   note.placeholder = "Why does this matter? (Markdown welcome)";
   let noteTimer = null;
-  note.addEventListener("input", () => {
+  const scheduleSave = () => {
     clearTimeout(noteTimer);
     status.textContent = "…";
     noteTimer = setTimeout(() => save({ note: note.value }), 600);
-  });
+  };
+  note.addEventListener("input", scheduleSave);
+  // Reopened after a re-render with text typed since the last save: keep it,
+  // and save it too.
+  if (draft !== null && draft !== note.value) {
+    note.value = draft;
+    scheduleSave();
+  }
   // Don't lose a note the user navigates away from mid-debounce.
   note.addEventListener("blur", () => {
     clearTimeout(noteTimer);
@@ -8123,18 +8239,31 @@ function highlightEditor(h, paperId, onSaved) {
 }
 
 // Toggle an editor under `card`, for the highlight `h`.
-function toggleHighlightEditor(card, h, paperId, onSaved) {
+function toggleHighlightEditor(card, h, paperId, onSaved, { focus = true, draft = null } = {}) {
   const open = card.querySelector(".hl-edit");
   if (open) { open.remove(); return null; }
-  const ed = highlightEditor(h, paperId, onSaved);
+  const ed = highlightEditor(h, paperId, onSaved, draft);
   card.append(ed);
   const ta = ed.querySelector("textarea");
-  if (ta) ta.focus();
+  if (ta && focus) ta.focus();
   return ed;
 }
 
 function renderHighlights() {
   const box = $("#highlights");
+  // A note being written stays open through a re-render (a save refreshes the
+  // panel), with what's typed, the caret and the focus where they were.
+  const reopen = [...box.querySelectorAll(".hl")].filter((c) => c.querySelector(".hl-edit")).map((c) => {
+    const ta = c.querySelector(".hl-edit textarea");
+    const act = document.activeElement;
+    return {
+      hid: c.dataset.hid, note: ta ? ta.value : null,
+      sel: ta ? [ta.selectionStart, ta.selectionEnd] : null,
+      focus: act && act.closest && act.closest(".hl") === c
+        ? (act === ta ? "note" : act.nodeName === "INPUT" ? "tag" : "other") : null,
+    };
+  });
+  const scrollers = [box, box.parentElement].filter(Boolean).map((n) => [n, n.scrollTop]);
   box.innerHTML = "";
   const all = (state.paper && state.paper.highlights) || [];
   // In page order (#177), top to bottom on a page, as you read the paper: not
@@ -8235,6 +8364,22 @@ function renderHighlights() {
   }
   if (pageOnly) box.appendChild(pageOnlyNote());
   markHereCards();
+  for (const r of reopen) {
+    const card = [...box.querySelectorAll(".hl")].find((c) => c.dataset.hid === r.hid);
+    const h = ((state.paper && state.paper.highlights) || []).find((x) => x.id === r.hid);
+    if (!card || !h) continue;
+    const ed = toggleHighlightEditor(card, h, state.paperId, () => refreshCurrentPaperMeta(),
+      { focus: false, draft: r.note });
+    const ta = ed && ed.querySelector("textarea");
+    if (r.focus === "note" && ta) {
+      ta.focus({ preventScroll: true });
+      if (r.sel && r.sel[0] != null && ta.setSelectionRange) ta.setSelectionRange(r.sel[0], r.sel[1]);
+    } else if (r.focus === "tag") {
+      const inp = ed.querySelector("input");
+      if (inp) inp.focus({ preventScroll: true });
+    }
+  }
+  for (const [n, top] of scrollers) n.scrollTop = top;
 }
 
 // The notes on the page you are reading stand out; the rest step back.
