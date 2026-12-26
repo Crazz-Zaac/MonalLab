@@ -134,7 +134,8 @@ test("each row's actions sit in one ⋯ menu that opens, closes and keeps Delete
   more[0].click();
   assert.equal(more[0].getAttribute("aria-expanded"), "true");
   const items = () => [...h.$$(".row-menu")].map((m) => [...m.querySelectorAll("button")].map((b) => b.textContent));
-  assert.deepEqual(items(), [["Open in Reader", "Show details", "Copy citation", "Show its highlights", "Delete PDF", "Delete"]]);
+  assert.deepEqual(items(), [["Open in Reader", "Show details", "Copy citation", "Show its highlights",
+    "Export annotated PDF", "Delete PDF", "Delete"]]);
   assert.equal(h.$(".row-menu").getAttribute("role"), "menu");
   // A paper with no PDF offers to find one instead, and has no "Delete PDF".
   // Opening another closes the first: one menu at a time.

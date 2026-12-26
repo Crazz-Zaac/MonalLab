@@ -796,6 +796,32 @@ def create_app(project: Project | None = None) -> FastAPI:
             pdf = _repaired_pdf(proj, paper_id, pdf)
         return FileResponse(str(pdf), media_type="application/pdf")
 
+    @app.get("/api/papers/{paper_id}/annotated.pdf")
+    def annotated_pdf(paper_id: str) -> Response:
+        """A copy of the PDF with the paper's highlights and ink marks as PDF
+        annotations (#124). The original file is only read."""
+        import json
+
+        from ..core import pdfexport
+
+        sc, _tier, paper = _resolve(proj, paper_id)
+        pdf = sc.with_suffix(".pdf")
+        if not pdf.exists():
+            raise HTTPException(status_code=404, detail="no PDF for this paper")
+        try:
+            # A damaged PDF's repaired copy, when there is one (#197): the same
+            # pages, without pypdf rebuilding the broken xref on every export.
+            data, counts = pdfexport.annotated_pdf(_readable_pdf(proj, paper_id, pdf),
+                                                   paper.highlights)
+        except pdfexport.ExportError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        name = pdfexport.export_name(paper_id)
+        return Response(data, media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Monal-Export": json.dumps(counts),
+            "Cache-Control": "no-store",
+        })
+
     @app.get("/api/papers/{paper_id}/citations")
     def get_citations(paper_id: str) -> dict[str, Any]:
         """Parsed bibliography, for mapping in-text markers to entries.

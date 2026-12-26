@@ -244,6 +244,7 @@ def test_server_reads_a_pdfs_repaired_copy_when_there_is_one(tmp_path, monkeypat
     import logging
     import os
 
+    from monallab.core import pdfexport
     from monallab.ingest import citations, figures, outline
     from monallab.web.app import _repaired_cache_path
 
@@ -257,13 +258,15 @@ def test_server_reads_a_pdfs_repaired_copy_when_there_is_one(tmp_path, monkeypat
                         lambda p, pid, path, title="": seen.append(path) or {"entries": []})
     monkeypatch.setattr(figures, "figures",
                         lambda p, pid, path: seen.append(path) or {"figures": []})
+    monkeypatch.setattr(pdfexport, "annotated_pdf", lambda path, hls: seen.append(path) or (
+        b"%PDF-1.4", {"highlights": 0, "ink": 0, "skipped": 0}))
     client = TestClient(create_app(proj))
     assert logging.getLogger("pypdf.anything").getEffectiveLevel() >= logging.ERROR, \
         "pypdf's warnings about quirks it handled are not shown"
 
     def read_all():
         seen.clear()
-        for route in ("citations", "outline", "figures"):
+        for route in ("citations", "outline", "figures", "annotated.pdf"):
             assert client.get(f"/api/papers/demo2020/{route}").status_code == 200
         return {p.name for p in seen}, {p.parent.name for p in seen}
 
