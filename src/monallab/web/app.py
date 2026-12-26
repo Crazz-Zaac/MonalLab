@@ -809,7 +809,10 @@ def create_app(project: Project | None = None) -> FastAPI:
         if not pdf.exists():
             raise HTTPException(status_code=404, detail="no PDF for this paper")
         try:
-            data, counts = pdfexport.annotated_pdf(pdf, paper.highlights)
+            # A damaged PDF's repaired copy, when there is one (#197): the same
+            # pages, without pypdf rebuilding the broken xref on every export.
+            data, counts = pdfexport.annotated_pdf(_readable_pdf(proj, paper_id, pdf),
+                                                   paper.highlights)
         except pdfexport.ExportError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         name = pdfexport.export_name(paper_id)
