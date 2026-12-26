@@ -103,6 +103,11 @@ class Highlight:
         )
 
 
+def _str_list(v: Any) -> list[str]:
+    """The strings of a JSON list; anything else (a lone string, a number) is []."""
+    return [k for k in v if isinstance(k, str)] if isinstance(v, list) else []
+
+
 @dataclass
 class Paper:
     paper_id: str
@@ -151,7 +156,9 @@ class Paper:
             "status": self.status,
             "arxiv_id": self.arxiv_id,
             "arxiv_version": self.arxiv_version,
-            "hidden_figures": self.hidden_figures,
+            # Only when there are some, so a sidecar nobody removed a figure
+            # from saves exactly as before (no new line in every diff).
+            **({"hidden_figures": self.hidden_figures} if self.hidden_figures else {}),
             "schema_version": self.schema_version,
             "highlights": [h.to_dict() for h in self.highlights],
         }
@@ -170,7 +177,7 @@ class Paper:
             status=d.get("status", ""),
             arxiv_id=d.get("arxiv_id", ""),
             arxiv_version=d.get("arxiv_version"),
-            hidden_figures=[str(k) for k in d.get("hidden_figures", []) if isinstance(k, str)],
+            hidden_figures=_str_list(d.get("hidden_figures")),
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )
