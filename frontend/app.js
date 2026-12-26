@@ -10297,7 +10297,8 @@ async function importZotero() {
     $("#zot-foot").hidden = true;
     await refreshLibrary();
     renderPapers();
-    setStatus(`Imported from Zotero: ${bits.join("; ")} — run Reindex to search the new highlights`);
+    // The server adds the imported highlights to search after replying.
+    setStatus(`Imported from Zotero: ${bits.join("; ")}. The new highlights are searchable by keyword now.`);
   } catch (e) {
     zotMessage("Import failed: " + e.message, true);
   } finally {

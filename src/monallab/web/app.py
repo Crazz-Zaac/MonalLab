@@ -409,6 +409,23 @@ def _sync_index_for(proj: Project, paper: Any, h: Any) -> None:
         db.close()
 
 
+def _index_imported(proj: Project, paper_ids: list[str]) -> None:
+    """Put the highlights a Zotero import brought (ids z_<key>) into search, as
+    a saved highlight is: keyword at once, by meaning if Ollama answers. Never
+    raises; a Reindex fills in what this couldn't."""
+    papers = _paper_map(proj)
+    for pid in dict.fromkeys(paper_ids):
+        if pid not in papers:
+            continue
+        try:
+            paper = load_sidecar(papers[pid][0])
+        except (OSError, ValueError):
+            continue
+        for h in paper.highlights:
+            if h.id.startswith("z_"):
+                _sync_index_for(proj, paper, h)
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
@@ -573,12 +590,16 @@ def create_app(project: Project | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail=str(e)) from e
 
     @app.post("/api/zotero/import")
-    def zotero_import(body: ZoteroImportIn) -> dict[str, Any]:
-        """Items in the chosen collections, with their PDFs and annotations."""
+    def zotero_import(body: ZoteroImportIn, background: BackgroundTasks) -> dict[str, Any]:
+        """Items in the chosen collections, with their PDFs and annotations.
+        The imported highlights go into search after the reply, as a saved
+        highlight does (keyword at once, by meaning if Ollama answers)."""
         from ..ingest import zotero
 
         try:
-            return zotero.import_items(proj, body.collections or None, tier=body.tier)
+            out = zotero.import_items(proj, body.collections or None, tier=body.tier)
+            background.add_task(_index_imported, proj, out.get("papers") or [])
+            return out
         except zotero.ZoteroUnavailable as e:
             raise HTTPException(status_code=503, detail=str(e)) from e
         except zotero.ZoteroError as e:

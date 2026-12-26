@@ -193,7 +193,7 @@ monal export pdf vaswani2017attention   # -> vaswani2017attention.annotated.pdf
 # From Zotero 7 (its local API, on this computer; turn it on in Zotero → Settings →
 # Advanced): items, their PDFs, and your highlights and notes. Re-running updates.
 monal import zotero --list                 # the collections
-monal import zotero -c "Thesis"            # one collection (repeatable); none: everything
+monal import zotero -c "Literature review" # one collection (repeatable); none: everything
 ```
 
 ## Reading UI (Phase 1, optional)

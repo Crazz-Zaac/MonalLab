@@ -255,3 +255,29 @@ def test_the_cli(fake, proj, capsys):
     assert "1 item(s): 1 added" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no Zotero collection"):
         cli.main(["import", "zotero", "-c", "Nope"])
+
+
+def test_imported_highlights_are_searchable_without_a_reindex(fake, proj, monkeypatch):
+    """As a highlight saved in the reader is: the import puts what it brought
+    into keyword search after replying (and by meaning when Ollama answers)."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    pytest.importorskip("sqlite_vec")
+    from fastapi.testclient import TestClient
+
+    from monallab.llm.embeddings import EmbeddingError
+    from monallab.storage import index as index_mod
+    from monallab.web import create_app
+
+    def down(*_a, **_kw):
+        raise EmbeddingError("Ollama off")
+
+    monkeypatch.setattr(index_mod, "embed", down)
+    client = TestClient(create_app(proj))
+    client.post("/api/zotero/import", json={"collections": ["COLA"]})
+    db = index_mod.connect(proj.index_db)
+    try:
+        hits = [r[-1] for r in index_mod.search_keyword(db, "Motivated by these results", k=5)]
+    finally:
+        db.close()
+    assert hits == ["z_ANN1"]
