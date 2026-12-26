@@ -4414,10 +4414,15 @@ let citeShowToken = 0;
 
 function hideCiteCard() {
   clearTimeout(citeHideTimer);
-  $("#cite-card").hidden = true;
+  const card = $("#cite-card");
+  card.hidden = true;
+  delete card.dataset.pinned;
+  card.removeAttribute("data-pinned");
 }
 
 function scheduleHideCiteCard() {
+  // A card opened from a selection (Cite) stays until Esc, × or a click away.
+  if ($("#cite-card").dataset.pinned) return;
   clearTimeout(citeHideTimer);
   // A grace period so the pointer can travel from the marker into the card.
   citeHideTimer = setTimeout(hideCiteCard, 220);
@@ -4616,6 +4621,10 @@ function positionCiteCard(card, marker) {
 }
 
 async function showCiteCard(marker) {
+  // A card opened with Cite stays put until ×, Esc or a click away: passing
+  // over a citation marker on the way doesn't replace it (nor inherit its pin).
+  const open = $("#cite-card");
+  if (open.dataset.pinned && !open.hidden) return;
   clearTimeout(citeHideTimer);
   const cites = state.cites;
   if (!cites) return;
@@ -4645,6 +4654,113 @@ async function showCiteCard(marker) {
     if (box) fillCiteBlock(box, rec, entry, single);
   }));
   if (token === citeShowToken && !card.hidden) positionCiteCard(card, marker);
+}
+
+// ---- Cite: a citation or reference you select ------------------------------
+// Detection draws markers only where an in-text citation resolves to a parsed
+// reference; when the reference list couldn't be read (#189), or the style
+// isn't recognised, nothing is clickable. Selecting the citation ("Yeh et al.
+// 2016", "[12]") or the reference itself and pressing Cite finds the work:
+//   1. numbers and surname + year, against the PDF's reference list;
+//   2. else surname + year against this paper's references in OpenAlex,
+//      which name every cited work with its authors and year;
+//   3. else the selected text as a reference string, looked up in OpenAlex.
+
+// The citations in a selection: [{ key? , surname?, year?, letter? }, …].
+function citationsIn(text) {
+  const out = [];
+  const t = text.replace(/\s+/g, " ").trim();
+  for (const m of t.matchAll(CITE_NUMERIC)) for (const k of expandNumericKeys(m[1])) out.push({ key: k, label: `[${k}]` });
+  if (out.length) return out;
+  // "(A et al., 2019; B, 2020)", "A et al. (2019)", or bare "A et al. 2019".
+  const bare = t.replace(/^[([]+|[)\].,;]+$/g, "");
+  const parts = bare.split(/\s*;\s*/);
+  for (const part of parts) {
+    const m = CITE_PART.exec(part.trim()) || CITE_PART.exec(part.trim().replace(/\((\d{4}[a-z]?)\)$/, "$1"));
+    if (m) out.push({ surname: m[1], year: Number(m[2]), letter: m[3] || "", label: part.trim() });
+  }
+  if (out.length) return out;
+  for (const m of t.matchAll(CITE_NARRATIVE)) out.push({ surname: m[1], year: Number(m[2]), letter: m[3] || "", label: m[0] });
+  return out;
+}
+
+const surnameOf = (name) => refFold(String(name || "").split(/\s+/).pop()).replace(/[^a-z-]/g, "");
+
+// This paper's OpenAlex reference whose first author and year match.
+function openAlexRefFor(surname, year) {
+  const refs = (state.citegraph && state.citegraph.references) || [];
+  const want = refFold(surname).replace(/[^a-z-]/g, "");
+  const hits = refs.filter((r) => r.year && Math.abs(r.year - year) <= 1 && (r.authors || []).length
+    && surnameOf(r.authors[0]) === want);
+  hits.sort((a, b) => Math.abs(a.year - year) - Math.abs(b.year - year));
+  return hits[0] || null;
+}
+
+// What a Cite on `text` will show: entries for the card, each with a raw
+// string to look up (as hovering a detected marker does).
+function citeEntriesFor(text) {
+  const cites = state.cites && state.cites.byKey;
+  const found = citationsIn(text);
+  const entries = [];
+  for (const c of found) {
+    if (c.key && cites && cites.has(c.key)) { entries.push(cites.get(c.key)); continue; }
+    if (c.surname) {
+      const key = resolveAuthorYearKey(c.surname, c.year, c.letter);
+      if (key && cites.get(key)) { entries.push(cites.get(key)); continue; }
+      const rec = openAlexRefFor(c.surname, c.year);
+      if (rec) {
+        entries.push({ key: c.label, raw: [(rec.authors || []).join(", "), rec.year ? `(${rec.year})` : "", rec.title].filter(Boolean).join(" ") });
+        continue;
+      }
+    }
+    entries.push({ key: c.label, raw: "", missing: true });
+  }
+  if (!found.length && text.trim().length >= 25) entries.push({ key: "Selected reference", raw: text.replace(/\s+/g, " ").trim() });
+  return entries;
+}
+
+async function citeFromSelection() {
+  const sel = window.getSelection();
+  const text = sel ? sel.toString() : "";
+  if (!text.trim()) return;
+  const range = sel.getRangeAt(0).getBoundingClientRect();
+  const anchor = { getBoundingClientRect: () => range };
+  $("#floating").hidden = true;
+  const entries = citeEntriesFor(text);
+  const card = $("#cite-card");
+  const token = ++citeShowToken;
+  clearTimeout(citeHideTimer);
+  card.innerHTML = "";
+  card.dataset.pinned = "1";
+  const close = el("button", "cite-close", "×");
+  close.type = "button";
+  close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", hideCiteCard);
+  card.append(close);
+  if (!entries.length) {
+    card.append(el("p", "cite-none", "Select a citation such as “Yeh et al. 2016” or “[12]”, or a whole reference from the list, then press Cite."));
+  }
+  for (const e of entries) {
+    if (e.missing) {
+      const box = el("div", "cite-entry");
+      box.append(el("div", "cite-key", e.key),
+        el("p", "cite-none", "Not found in this paper's references. Select its entry in the reference list and press Cite to look it up."));
+      card.append(box);
+    } else card.append(citeBlock(e));
+  }
+  card.hidden = false;
+  positionCiteCard(card, anchor);
+  close.focus();
+  const single = entries.length === 1;
+  await Promise.all(entries.filter((e) => !e.missing).map(async (entry) => {
+    let rec = null;
+    try { rec = await resolveCite(entry); } catch (err) { rec = { found: false, error: err.message }; }
+    if (token !== citeShowToken) return;
+    // Keys here are labels like "Yeh et al. 2016": compared, not put in a selector.
+    const box = [...card.querySelectorAll(".cite-entry")].find((x) => x.dataset.key === entry.key);
+    if (box) fillCiteBlock(box, rec, entry, single);
+  }));
+  if (token === citeShowToken && !card.hidden) positionCiteCard(card, anchor);
 }
 
 // ---- Text selection → highlight -------------------------------------------
@@ -7352,17 +7468,23 @@ function latexFromSelection() {
   convertRegion(page, unionRect(rects), { rects, text });
 }
 
-// Show "∑ LaTeX" in the selection popup only when the selection holds maths.
+// "∑ LaTeX" is offered for any selection: the maths-font check misses
+// equations set in ordinary fonts, and then there was no way to ask. When the
+// check does see maths, the button says so (and stands out a little).
 let selectionMathsToken = 0;
 async function updateSelectionMaths(page) {
   const button = $("#make-latex");
   const token = ++selectionMathsToken;
-  button.hidden = true;
+  button.hidden = false;
+  button.classList.remove("likely");
+  button.title = "Read this selection as LaTeX";
   if (!page || !state.pdfDoc) return;
   const rects = selectionRects(page);
   if (!rects.length) return;
   const maths = await regionHasMaths(page, rects);
-  if (token === selectionMathsToken) button.hidden = !maths;
+  if (token !== selectionMathsToken || !maths) return;
+  button.classList.add("likely");
+  button.title = "This selection contains maths: get it as LaTeX";
 }
 
 // The LaTeX block on a highlight card: rendered equation, where it came from,
@@ -8637,6 +8759,12 @@ document.querySelectorAll(".navlink").forEach((a) => {
 syncLayoutControls();
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
+$("#make-cite").addEventListener("click", citeFromSelection);
+// A pinned card (opened by Cite) closes on a click anywhere outside it.
+document.addEventListener("mousedown", (e) => {
+  const card = $("#cite-card");
+  if (card.dataset.pinned && !card.hidden && !card.contains(e.target) && !e.target.closest?.("#floating")) hideCiteCard();
+});
 $("#eq-mode").addEventListener("click", startEquationCapture);
 $("#ink-btn").addEventListener("click", () => toggleInkMenu());
 for (const [btn, mode] of [["#ink-fab", "annotate"], ["#ink-fab-hl", "highlight"]]) $(btn).addEventListener("click", () => {

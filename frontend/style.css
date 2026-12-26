@@ -1725,3 +1725,13 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .hlc-eq .katex-display > .katex { text-align: left; }
 /* A rendered equation isn't a quoted passage: no quote marks around it. */
 .hlc:not(.ink) > .hlc-text.hlc-eq::before, .hlc:not(.ink) > .hlc-text.hlc-eq::after { content: none; }
+
+/* Cite on a selection: the card stays until × (or Esc, or a click away). */
+.cite-close {
+  float: right; margin: -4px -4px 0 8px; padding: 0 7px; line-height: 1.6;
+  background: none; border-color: transparent; color: var(--muted); font-size: var(--fs-l);
+}
+.cite-close:hover { color: var(--text); }
+.cite-none { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-s); }
+/* "∑ LaTeX" is always offered; it stands out when the selection's fonts are maths. */
+#make-latex.likely { border-color: var(--sel); color: var(--sel-text); }
