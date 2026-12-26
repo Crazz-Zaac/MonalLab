@@ -241,6 +241,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 #vmain{flex:1;min-width:0;display:flex;flex-direction:column;padding:6px;background:var(--bg)}
 #vbox{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--panel);border:2px solid var(--bd);border-radius:8px;overflow:hidden}
 #vbox:fullscreen{border:0;border-radius:0}
+#welcome .try{margin-top:14px}#welcome .try .mut{display:block;margin-top:6px;font-size:12px}
 #vpair{flex:1;min-height:0;display:flex;gap:3px;background:var(--bd)}
 #vstage,#vstageB{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden;background:#000;cursor:pointer;touch-action:none}
 #vstageB[hidden]{display:none}
@@ -305,7 +306,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </div>
 
 <div id="lib">
-  <div class="bar">
+  <div class="bar" hidden>
     <input type="search" id="q" placeholder="Search" aria-label="Search name or folder" title="Search name or folder" style="width:120px">
     <select id="fext" title="File type"></select>
     <select id="filt" title="Filter">
@@ -331,6 +332,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <div id="welcome"><div>
       <h2>Drop images, videos or a folder anywhere</h2>
       <p>Or use <b>Open folder</b> / <b>Add files</b> above. Use <b>+ Add folder</b> to load a second folder and compare the two file by file. Videos show here too (hover to preview) and play in the <b>Videos</b> tab. Nothing is uploaded; files stay on this computer. Opened folders stay in sync as you add files to them.</p>
+      <p class="try"><button type="button" id="bSample">Try a sample</button> <span class="mut">Six small images and a processed version of each, drawn here in the browser, opened side by side in Compare.</span></p>
       <div id="recent" hidden></div>
     </div></div>
   </div>
@@ -388,7 +390,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </div>
 
 <div id="vid" hidden>
-  <div class="bar">
+  <div class="bar" hidden>
     <input type="search" id="vq" placeholder="Search videos" aria-label="Search videos" style="width:150px">
     <select id="vfilt" title="Filter">
       <option value="all">All videos</option><option value="new">Not watched</option><option value="seen">Watched</option><option value="flag">Flagged</option>
@@ -416,10 +418,10 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <div id="vmain"><div id="vbox">
       <div class="ph">
         <span class="pn" id="vname">No video</span><span class="mut" id="vmeta"></span>
-        <button type="button" aria-label="Flag this video" id="vFlag" class="flag" title="Flag (X)">⚑</button>
-        <span class="stars" id="vStars" title="Rate (1–5, 0 clears)"><i data-r="1">★</i><i data-r="2">★</i><i data-r="3">★</i><i data-r="4">★</i><i data-r="5">★</i></span>
-        <button type="button" id="vSeen" title="Mark watched / not watched (W)">✓ Watched</button>
-        <button type="button" aria-label="Move this video to the trash" id="vDel" class="danger" title="Move this video to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button>
+        <button type="button" aria-label="Flag this video" id="vFlag" class="flag" hidden title="Flag (X)">⚑</button>
+        <span class="stars" id="vStars" hidden title="Rate (1–5, 0 clears)"><i data-r="1">★</i><i data-r="2">★</i><i data-r="3">★</i><i data-r="4">★</i><i data-r="5">★</i></span>
+        <button type="button" id="vSeen" hidden title="Mark watched / not watched (W)">✓ Watched</button>
+        <button type="button" aria-label="Move this video to the trash" id="vDel" class="danger" hidden title="Move this video to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button>
       </div>
       <div id="vpair">
       <div id="vstage">
@@ -435,7 +437,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
         <div class="empty" id="vemptyB"><div class="dz">Click here, then pick a video in the list (or press N / P) to show it in pane B.</div></div>
       </div>
       </div>
-      <div id="vctl">
+      <div id="vctl" hidden>
         <div id="vseekw"><input type="range" id="vseek" min="0" max="1" step="any" value="0" aria-label="Seek video"><div id="vticks"></div><div id="vtip" hidden><canvas width="160" height="90"></canvas><span></span></div></div>
         <div class="vrow">
           <button type="button" id="vPrev" title="Previous video (P or ↑)">⏮ Prev</button>
@@ -1051,7 +1053,7 @@ function refreshView(){
   const exts=[...new Set(all.map(o=>o.ext))].sort(),fe=$('#fext');
   fe.innerHTML='<option value="">All types</option>'+(S.items.length&&V.list.length?'<option value="@img">Images only</option><option value="@vid">Videos only</option>':'')+exts.map(x=>`<option value="${x}">${x.toUpperCase()}</option>`).join('');
   fe.value=exts.includes(S.fext)||(S.fext[0]==='@'&&S.items.length&&V.list.length)?S.fext:(S.fext='');
-  $('#welcome').hidden=all.length>0;libV.set(S.lview);sideV.set(S.view);
+  $('#welcome').hidden=all.length>0;$('#lib > .bar').hidden=!all.length;/* nothing to search, sort or act on yet */libV.set(S.lview);sideV.set(S.view);
   const ni=S.items.length,nv=V.list.length,tot=[ni?ni+' image'+(ni===1?'':'s'):'',nv?nv+' video'+(nv===1?'':'s'):''].filter(Boolean).join(' · ');
   $('#count').textContent=all.length?(v.length===all.length?tot:v.length+' of '+all.length+' files'):'';
   selChanged();logical().forEach(hdr)}
@@ -1156,6 +1158,35 @@ function zoomAt(P,f,mx,my){const v=S.sync?S.shared:P.view,g=geom(P),fx=(mx-g.x)/
 function fit(){S.shared={z:1,cx:.5,cy:.5};panes.forEach(P=>P.view={z:1,cx:.5,cy:.5});requestPlace()}
 function oneToOne(){const P=panes[S.active];if(!P.w)return;const z=1/geom(P).fit;if(S.sync)S.shared.z=z;else P.view.z=z;requestPlace()}
 function setSync(on){const A=panes[S.active];if(on)S.shared={...A.view};else panes.forEach(P=>P.view={...S.shared});S.sync=on;$('#bSync').classList.toggle('on',on);requestPlace()}
+
+/* ---------- a sample to try (the empty Library) ---------- */
+/* Six small landscapes and a "processed" copy of each (stronger contrast and
+   colour), drawn on a canvas: nothing is downloaded and nothing is written to
+   disk. They load like dropped files, as sample/original/scene-N.png and
+   sample/processed/scene-N.png, so the two folders pair up by name. */
+function sampleScene(i,processed){const W=480,H=320,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+  let seed=i*9301+49297;const rnd=()=>(seed=(seed*233280+49297)%2147483647)/2147483647;
+  const sky=g.createLinearGradient(0,0,0,H*.65),hue=190+i*14;sky.addColorStop(0,`hsl(${hue},55%,72%)`);sky.addColorStop(1,`hsl(${hue+20},45%,88%)`);
+  g.fillStyle=sky;g.fillRect(0,0,W,H);
+  g.fillStyle=`hsl(${40+i*6},90%,62%)`;g.beginPath();g.arc(60+rnd()*(W-120),40+rnd()*60,18+rnd()*14,0,7);g.fill();
+  for(let k=0;k<3;k++){g.fillStyle=`hsl(${100+i*9+k*12},${35+k*10}%,${42-k*8}%)`;g.beginPath();g.moveTo(0,H);
+    const base=H*(.55+k*.12);for(let x=0;x<=W;x+=24)g.lineTo(x,base-Math.sin(x/70+rnd()*2+k)*22*(1+rnd()));g.lineTo(W,H);g.fill()}
+  for(let k=0;k<2+i%3;k++){const x=40+rnd()*(W-90),y=H*.6+rnd()*40;g.fillStyle=`hsl(${20+k*30},35%,${55+k*5}%)`;g.fillRect(x,y,34,24);
+    g.fillStyle='hsl(5,45%,38%)';g.beginPath();g.moveTo(x-4,y);g.lineTo(x+17,y-16);g.lineTo(x+38,y);g.fill()}
+  if(processed){const d=g.getImageData(0,0,W,H),a=d.data;/* contrast 1.35, saturation 1.4, by hand: ctx.filter isn't everywhere */
+    for(let p=0;p<a.length;p+=4){let r=a[p],gg=a[p+1],b=a[p+2];const l=.299*r+.587*gg+.114*b;
+      r=l+(r-l)*1.4;gg=l+(gg-l)*1.4;b=l+(b-l)*1.4;a[p]=(r-128)*1.35+128;a[p+1]=(gg-128)*1.35+128;a[p+2]=(b-128)*1.35+128}
+    g.putImageData(d,0,0)}
+  return new Promise(res=>c.toBlob(res,'image/png'))}
+async function loadSample(){const btn=$('#bSample');if(btn)btn.disabled=true;
+  try{const files=[],t=Date.UTC(2026,0,1);
+    for(let i=1;i<=6;i++)for(const kind of['original','processed']){const blob=await sampleScene(i,kind==='processed'),
+      f=new File([blob],'scene-'+i+'.png',{type:'image/png',lastModified:t});try{Object.defineProperty(f,'_p',{value:'sample/'+kind+'/scene-'+i+'.png'})}catch(e){}files.push(f)}
+    await addFiles(files,{quiet:true});
+    const a=S.items.find(o=>o.path==='sample/original/scene-1.png'),b=S.items.find(o=>o.path==='sample/processed/scene-1.png');
+    if(a&&b){S.n=2;$('#npanes').value=2;openCompare([a.id,b.id])}
+    toast('Sample loaded: sample/original and sample/processed, 6 images each. Try Swipe or Blend, and ←/→ to step through.')}
+  finally{if(btn)btn.disabled=false}}
 
 /* ---------- stepping and pairing ---------- */
 function nextId_(id,d){const N=S.view.length;if(!N)return null;const i=S.pos.get(id);if(i==null)return S.view[d>0?0:N-1].id;return S.view[((i+d)%N+N)%N].id}
@@ -1485,7 +1516,11 @@ function refreshVids(){const q=V.q.toLowerCase(),f=V.filt;
     v.sort(by[V.sort]);V.view=v;v.forEach(o=>addRow(o,0))}
   V.pos=new Map(V.view.map((o,i)=>[o.id,i]));box.textContent='';box.append(fr);
   $('#vcount').textContent=V.list.length?(v.length===V.list.length?v.length+(v.length===1?' video':' videos'):v.length+' of '+V.list.length+' videos'):'';
-  $('#vempty').hidden=!!V.cur;revealCur()}
+  $('#vempty').hidden=!!V.cur;vChrome();revealCur()}
+/* With no videos loaded, no filters or player options; with none open, no
+   playback bar and no marks to set (flag, stars, watched, delete). */
+function vChrome(){$('#vid > .bar').hidden=!V.list.length;$('#vctl').hidden=!V.cur;
+  for(const s of['#vFlag','#vStars','#vSeen','#vDel'])$(s).hidden=!V.cur}
 function vRow(o,r){refreshTiles(o);r=r||$('#vlist .vr[data-id="'+o.id+'"]');if(!r)return;const cur=V.cur===o;
   r.classList.toggle('cur',cur);r.classList.toggle('bad',o.bad);r.classList.toggle('seen',o.watched);
   $('.st',r).textContent=cur?'▶':o.bad?'⚠':o.watched?'✓':o.pos>1?'◐':'';
@@ -1497,8 +1532,8 @@ function revealCur(){const r=V.cur&&$('#vlist .vr[data-id="'+V.cur.id+'"]');if(r
 function openVid(o,play){const v=vv();if(V.cur&&V.cur!==o)saveCurPos();const prev=V.cur;V.cur=o||null;
   if(V.url)URL.revokeObjectURL(V.url);V.url=null;V.fpsS=[];V.lastMF=null;V.vt=0;V.stepN=null;vZoom(1,0,0);$('#vmsg').hidden=true;
   if(prev&&prev!==o)vRow(prev);
-  if(!o){v.removeAttribute('src');v.load();$('#vempty').hidden=false;vHead();vUI();return}
-  $('#vempty').hidden=true;V.wantPlay=!!play;V.url=URL.createObjectURL(o.file);v.src=V.url;
+  if(!o){v.removeAttribute('src');v.load();$('#vempty').hidden=false;vChrome();vHead();vUI();return}
+  $('#vempty').hidden=true;vChrome();V.wantPlay=!!play;V.url=URL.createObjectURL(o.file);v.src=V.url;
   if(V.sort==='name'&&(ancestors(o.dir).some(p=>V.closed.has(p))||(prev&&prev.dir!==o.dir))){ancestors(o.dir).forEach(p=>V.closed.delete(p));refreshVids()}
   vRow(o);revealCur();vHead();vUI()}
 function saveCurPos(){const o=V.cur,v=vv();if(!o||!o.dur||o.bad)return;o.pos=v.ended?0:v.currentTime;saveV(o,true);vRow(o)}
@@ -1848,7 +1883,7 @@ function init(){
   $('#fj').onchange=e=>{if(e.target.files[0])importJSON(e.target.files[0]);e.target.value='';$('#popExp').hidden=true};
   document.addEventListener('pointerdown',e=>{if(!e.target.closest('.pop,#bAdj,#bExp,#vGrabSet,.more'))$$('.pop').forEach(p=>p.hidden=true)});
   $$('.pop.menu').forEach(m=>m.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.disabled)m.hidden=true}));
-  $('#bLMore').onclick=e=>popup(e.currentTarget,$('#popLMore'));$('#vVMore').onclick=e=>popup(e.currentTarget,$('#popVMore'));
+  $('#bLMore').onclick=e=>popup(e.currentTarget,$('#popLMore'));$('#bSample').onclick=loadSample;$('#vVMore').onclick=e=>popup(e.currentTarget,$('#popVMore'));
   $('#bTrash').onclick=$('#vTrash').onclick=emptyTrash;$('#bLExt').onclick=()=>{if(!S.lview.some(o=>o.vid&&S.sel.has(o.id))){toast('Select one or more videos first');return}openExtract('lib')};
   /* background work in the top bar: folder reading, thumbnails, video info */
   setInterval(()=>{const pv=V.list.filter(o=>!o.dur&&!o.bad&&!o.probed).length,parts=[];if(S.reading)parts.push('Reading '+S.reading+'…');

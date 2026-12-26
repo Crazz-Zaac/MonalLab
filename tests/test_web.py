@@ -197,3 +197,18 @@ def test_cache_headers(tmp_path):
     # Vendored PDF.js is large and effectively static — cache it hard.
     cc = client.get("/vendor/pdfjs/NOTICE.md").headers["cache-control"]
     assert "max-age=31536000" in cc and "no-store" not in cc
+
+
+def test_vision_starts_empty_without_idle_controls_and_offers_a_sample(tmp_path):
+    """An empty Vision shows what to do, not greyed-out tools (#20 follow-up):
+    the Library and Videos bars, the playback bar and the video marks start
+    hidden, and the welcome card offers a sample drawn in the browser."""
+    html = TestClient(create_app(_project_with_paper(tmp_path))).get("/vision/").text
+    assert '<div id="lib">\n  <div class="bar" hidden>' in html
+    assert '<div id="vid" hidden>\n  <div class="bar" hidden>' in html
+    assert '<div id="vctl" hidden>' in html
+    for mark in ('id="vFlag" class="flag" hidden', 'id="vStars" hidden', 'id="vSeen" hidden',
+                 'id="vDel" class="danger" hidden'):
+        assert mark in html
+    assert 'id="bSample">Try a sample</button>' in html
+    assert "sample/'+kind+'/scene-'+i+'.png" in html, "samples pair up by folder and name"
