@@ -200,3 +200,13 @@ def test_arxiv_is_the_publisher_of_a_preprint_not_its_journal(proj):
     text = citestyles.format_one(proj, "apa", item)["text"]
     assert "In arXiv" not in text
     assert "block models. arXiv. https://doi.org/10.48550/arxiv.2003.00982" in text
+
+
+def test_a_lower_case_venue_keeps_its_acronyms_upper_case():
+    item = citestyles.csl_item("x", {
+        "title": "X", "authors": ["Ann Smith"], "year": 2020,
+        "venue": "ieee transactions on pattern analysis and machine intelligence"})
+    assert item["container-title"] == (
+        "IEEE Transactions on Pattern Analysis and Machine Intelligence")
+    assert citestyles.csl_item("y", {"title": "Y", "venue": "proceedings of the acm on databases"}
+                               )["container-title"] == "Proceedings of the ACM on Databases"

@@ -110,6 +110,13 @@ def _name(raw: str) -> dict[str, str]:
 
 _SMALL = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
 
+# Acronyms a lower-case venue may start with: "ieee transactions on …" is
+# "IEEE Transactions on …", not "Ieee Transactions on …".
+_ACRONYMS = {w.lower(): w for w in (
+    "IEEE", "ACM", "SIAM", "PLOS", "BMC", "JMLR", "AAAI", "IJCAI", "ICML", "ICLR",
+    "CVPR", "ICCV", "ECCV", "KDD", "SIGIR", "SIGKDD", "SIGMOD", "VLDB", "WWW", "ACL",
+    "EMNLP", "NAACL", "NeurIPS", "NIPS", "AISTATS", "UAI", "COLT", "IJCNN", "ICASSP")}
+
 
 def _venue_case(venue: str) -> str:
     """"neural information processing systems" -> "Neural Information Processing
@@ -118,7 +125,8 @@ def _venue_case(venue: str) -> str:
     if venue != venue.lower():
         return venue
     words = venue.split(" ")
-    return " ".join(w if (i and w in _SMALL) else w[:1].upper() + w[1:]
+    return " ".join(_ACRONYMS[w] if w in _ACRONYMS
+                    else w if (i and w in _SMALL) else w[:1].upper() + w[1:]
                     for i, w in enumerate(words))
 
 
