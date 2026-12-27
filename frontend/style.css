@@ -1714,6 +1714,20 @@ button.primary:disabled { opacity: .6; }
 button.danger { color: var(--danger-text); border-color: var(--danger-line); }
 button.danger:disabled { color: var(--muted); border-color: var(--line); }
 button.danger-solid { background: var(--danger-solid); color: var(--on-danger); border-color: var(--danger-solid); font-weight: 600; }
+
+/* The app's own confirm and prompt (askDialog), in place of the browser's. */
+.app-dialog {
+  width: min(460px, calc(100vw - 32px)); padding: 20px 22px 18px; border: 1px solid var(--line);
+  border-radius: var(--radius-l); background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg);
+}
+.app-dialog::backdrop { background: var(--scrim); }
+.app-dialog h2 { margin: 0 0 8px; font-size: var(--fs-read); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.app-dialog p { margin: 0; color: var(--muted); font-size: var(--fs-m); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.app-dialog p:empty { display: none; }
+.app-dialog-field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; font-size: var(--fs-s); color: var(--muted); }
+.app-dialog-field[hidden] { display: none; }
+.app-dialog-field input { width: 100%; box-sizing: border-box; color: var(--text); }
+.app-dialog-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .confirm-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
   padding: 10px 12px; margin: 6px 0; font-size: var(--fs-m);

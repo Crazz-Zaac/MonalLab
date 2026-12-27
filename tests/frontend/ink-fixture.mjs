@@ -60,7 +60,7 @@ export async function reader(highlights = [TEXT_HL, CIRCLE]) {
   await h.settle(5);
   h.ctx.cancelAnimationFrame = (id) => clearTimeout(id);
   const confirms = [];
-  h.ctx.confirm = (msg) => { confirms.push(msg); return h.confirmAnswer !== false; };
+  h.ctx.appConfirm = async (o) => { confirms.push(`${o.title}\n${o.message || ""}`); return h.confirmAnswer !== false; };
   const server = { paper_id: "kipf2017", title: "GCN", highlights: plain(highlights) };
   const asked = serve(h, server);
   const state = h.lex("state");

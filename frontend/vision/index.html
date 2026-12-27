@@ -515,6 +515,16 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <div class="acts"><button type="button" id="rCancel">Cancel</button><button type="button" id="rOk" class="on">Rename</button></div>
 </dialog>
 
+<!-- The page's own confirm and prompt (ask() below), in place of the browser's. -->
+<dialog id="dAsk" aria-labelledby="askTitle" aria-describedby="askMsg">
+  <form method="dialog" id="askForm">
+    <h3 id="askTitle"></h3>
+    <p id="askMsg" class="mut" style="margin-top:0;white-space:pre-line"></p>
+    <label id="askField" hidden><span id="askLabel"></span><input type="text" id="askIn" autocomplete="off"></label>
+    <div class="acts"><button type="button" id="askNo">Cancel</button><button type="submit" id="askOk" class="pri">OK</button></div>
+  </form>
+</dialog>
+
 <dialog id="dDel">
   <h3>Empty trash</h3>
   <p id="delMsg" style="margin-top:0"></p>
@@ -813,11 +823,23 @@ function closeAll(keep){S.roots.filter(r=>r!==keep).forEach(closeRoot);closeIds(
 const DS={byFolder:new Map()};
 async function loadDatasets(){try{const r=await fetch('../api/datasets');if(!r.ok)return;const d=await r.json();
   DS.byFolder=new Map((d.datasets||[]).filter(x=>x.vision_folder).map(x=>[x.vision_folder,x]));renderFolders();panes.forEach(hdr)}catch(e){}}
-async function registerDataset(r){const name=prompt('Register “'+r.name+'” as a dataset. Its name:',r.name);if(name==null||!name.trim())return;
+async function registerDataset(r){const name=await askText({title:'Register “'+r.name+'” as a dataset',message:'Its record goes under Experiments → Datasets, where you add its source, version and licence.',label:'Name',value:r.name,ok:'Register'});if(name==null)return;
   try{const res=await fetch('../api/datasets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name.trim(),vision_folder:r.name,source:r.name})});
     if(!res.ok)throw new Error('the server said '+res.status);const d=await res.json();DS.byFolder.set(r.name,d);renderFolders();panes.forEach(hdr);
     toast('“'+d.name+'” is a dataset now: add its source, version and licence under Experiments → Datasets')}
   catch(e){toast('Not registered: '+e.message)}}
+/* The page's own confirm and prompt: true / the text typed (trimmed), or null for
+   Cancel, Esc or a click outside. One at a time. */
+const ASK={done:null};
+function ask({title,message='',ok='OK',danger=false,input=null,label=''}){
+  const d=$('#dAsk');if(ASK.done)ASK.done(null);
+  $('#askTitle').textContent=title;$('#askMsg').textContent=message;$('#askMsg').hidden=!message;
+  $('#askField').hidden=input==null;$('#askLabel').textContent=label;$('#askIn').value=input==null?'':String(input);
+  const b=$('#askOk');b.textContent=ok;b.className=danger?'kill':'pri';const back=document.activeElement;
+  return new Promise(res=>{ASK.done=v=>{ASK.done=null;if(d.open)d.close();try{back&&back.focus&&back.focus()}catch(e){}res(v)};
+    d.showModal();if(input!=null){$('#askIn').focus();$('#askIn').select()}else b.focus()})}
+const askYes=async o=>(await ask(o))!==null;
+const askText=async o=>{const v=await ask({ok:'Save',...o,input:o.value??''});return v===null||!String(v).trim()?null:String(v).trim()};
 const datasetOf=o=>{const r=rootOf(o);return r&&!r.handle._run?DS.byFolder.get(r.name):null};
 /* An experiment's outputs (#74): the folder its run writes plots to, read through
    the server (the browser can't open a folder by its path). It acts as an opened
@@ -1154,7 +1176,7 @@ function mkPane(i){
     const base={t,c:S.color,w:S.lw,x1:clamp(m.fx,0,1),y1:clamp(m.fy,0,1)};
     if(t==='erase'){for(let k=o.annos.length-1;k>=0;k--)if(hit(P,o.annos[k],m.mx,m.my)){const a=o.annos.splice(k,1)[0];S.undo.push({del:[[o.id,a,k]]});annosChanged([o]);break}return}
     if(t==='mark'){commit(P,base);return}
-    if(t==='text'){setTimeout(()=>{const s=prompt('Annotation text');if(s&&s.trim())commit(P,{...base,s:s.trim()})},0);return}
+    if(t==='text'){setTimeout(async()=>{const s=await askText({title:'Add a text annotation',label:'Text',ok:'Add'});if(s)commit(P,{...base,s})},0);return}
     base.x2=base.x1;base.y2=base.y1;if(t==='pen')base.p=[base.x1,base.y1];
     drag={k:'draw',a:base,sx:m.mx,sy:m.my,lx:m.mx,ly:m.my};S.draft={P,a:base};vp.setPointerCapture(e.pointerId)});
   vp.addEventListener('pointermove',e=>{if(!P.w)return;const m=at(e);S.hover={fx:m.fx,fy:m.fy};
@@ -1945,7 +1967,7 @@ function init(){
   $('#bRen').onclick=openRename;$('#rPat').oninput=$('#rStart').oninput=renPreview;$('#rCancel').onclick=()=>$('#dRen').close();$('#rOk').onclick=doRename;
   $('#rPat').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();doRename()}};
   $('#bSave').onclick=()=>{const t=renTargets();if(t.length>20){toast('Save handles up to 20 images at a time');return}t.forEach((o,i)=>setTimeout(()=>dl(o.file,o.name),i*250))};
-  const rem=()=>{const ids=selIds();if(!ids.length||!confirm('Remove '+ids.length+' file'+(ids.length===1?'':'s')+' from the viewer?\nFiles on disk are not deleted.'))return;
+  const rem=async()=>{const ids=selIds();if(!ids.length||!await askYes({title:'Remove '+ids.length+' file'+(ids.length===1?'':'s')+' from the viewer?',message:'Files on disk are not deleted.',ok:'Remove'}))return;
     const vids=ids.filter(id=>V.byId.has(id));for(const id of vids){const o=V.byId.get(id),r=rootOf(o);if(r)r.skip.add(o.src)}removeVids(vids);removeItems(ids.filter(id=>S.byId.has(id)),true)};$('#bRem').onclick=rem;
   const del=()=>trashFiles(selIds());$('#bDel').onclick=del;$('#delCancel').onclick=()=>$('#dDel').close();
   /* collapsing leaves a strip on the left edge; clicking it brings the list back */
@@ -1996,6 +2018,10 @@ function init(){
   $('#bSaveA').onclick=openSaveAnnotated;$('#saCancel').onclick=()=>$('#dSaveA').close();
   $('#saName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#saNew').click()}});
   $('#bClr').onclick=()=>{const o=S.byId.get(panes[S.active].id);if(!o||!o.annos.length)return;const old=o.annos.map((a,k)=>[o.id,a,k]);o.annos=[];S.undo.push({del:old});annosChanged([o])};
+  $('#askForm').addEventListener('submit',e=>{e.preventDefault();if(ASK.done)ASK.done($('#askField').hidden?true:$('#askIn').value)});
+  $('#askNo').onclick=()=>{if(ASK.done)ASK.done(null)};
+  $('#dAsk').addEventListener('cancel',e=>{e.preventDefault();if(ASK.done)ASK.done(null)});
+  $('#dAsk').addEventListener('click',e=>{if(e.target===$('#dAsk')&&ASK.done)ASK.done(null)});
   $('#bHelp').onclick=()=>$('#dHelp').showModal();$('#hClose').onclick=()=>$('#dHelp').close();
   $('#bWipe').onclick=()=>{DB.clear('thumb');toast('Saved thumbnails cleared')};
   /* The theme is the app's (its menu sets it): follow a change made there. */

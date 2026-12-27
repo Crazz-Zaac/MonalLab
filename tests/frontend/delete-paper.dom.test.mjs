@@ -28,7 +28,8 @@ async function app({ answer = true } = {}) {
   h.calls.fetches.length = 0;
   h.ctx.location = h.win.location; // app.js uses the bare global
   const asked = [];
-  h.ctx.confirm = (msg) => { asked.push(msg); return answer; };
+  // The app's own dialog (askDialog), answered here: its title and text.
+  h.ctx.appConfirm = async (o) => { asked.push(`${o.title}\n${o.message || ""}`); return answer; };
   return { h, asked };
 }
 
