@@ -203,7 +203,7 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
 .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; height: 100dvh; }
 /* The menu: the space strip on the left edge, that space's pages beside it. */
 .nav {
-  display: grid; grid-template-columns: 70px minmax(0, 1fr); min-height: 0;
+  display: grid; grid-template-columns: 70px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; min-height: 0;
   background: var(--panel); border-right: 1px solid var(--line);
 }
 .navmenu { display: flex; flex-direction: column; gap: 2px; padding: 12px 10px; overflow-y: auto; min-width: 0; }
@@ -222,6 +222,30 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
   display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0;
   background: var(--bg); border-right: 1px solid var(--line);
 }
+.spacebar { grid-column: 1; grid-row: 1; }
+.navmenu { grid-column: 2; grid-row: 1 / span 2; }
+/* The strip's foot: Trash, Settings, theme. Quieter than the spaces: a smaller
+   icon and label, no sheen; the open page (Trash, Settings) gets a tint. */
+.strip-foot {
+  grid-column: 1; grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 0 12px; background: var(--bg); border-right: 1px solid var(--line);
+}
+.strip-btn {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  width: 100%; padding: 4px 0; border: 0; border-radius: 0; background: none; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: var(--fs-2xs); font-weight: 600; line-height: 1.1;
+  white-space: nowrap; text-decoration: none;
+}
+.strip-btn .nt-glyph {
+  display: grid; place-items: center; width: 32px; height: 26px; border-radius: 8px;
+  font-size: var(--fs-read); line-height: 1;
+}
+.strip-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.strip-btn:hover { color: var(--text); }
+.strip-btn:hover .nt-glyph { background: var(--panel-2); }
+.strip-btn[aria-current] { color: var(--text); }
+.strip-btn[aria-current] .nt-glyph { background: color-mix(in srgb, var(--sel) 22%, transparent); }
+.strip-btn:focus-visible { outline-offset: -2px; }
 .brand-mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 8px; border-radius: 10px; }
 .brand-mark:hover { background: var(--panel-2); }
 .brand-mark .brand-logo { height: 30px; }
@@ -1003,7 +1027,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 /* --- Collapsible navigation and reader panel (#82) ------------------------- */
 /* Snap, not animate: the reader re-fits the page to the new width, and a grid
    transition would hand it a width that is still changing. */
-/* The menu's foot: theme, reindex, collapse; quiet buttons, the same in the rail. */
+/* The menu's foot: Collapse, a quiet button, the same in the rail. */
 .nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 1px; padding-top: 8px; }
 .nav-toggle {
   display: flex; align-items: center; gap: 8px; justify-content: flex-start;
@@ -1019,6 +1043,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 :root[data-nav="rail"] .nav { display: flex; flex-direction: column; }
 :root[data-nav="rail"] .spacebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0 8px; }
 :root[data-nav="rail"] .navmenu { padding: 8px 6px; flex: 1; }
+:root[data-nav="rail"] .strip-foot { border-right: 0; border-top: 1px solid var(--line); padding: 6px 0 8px; }
 :root[data-nav="rail"] .navmenu > .brand { display: none; }
 :root[data-nav="rail"] .space-tab span, :root[data-nav="rail"] .space-note {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
@@ -1602,9 +1627,6 @@ button.primary:disabled { opacity: .6; }
 .hlc-actions .del.confirm { background: var(--danger-solid); border-color: var(--danger-solid); color: var(--on-danger); }
 
 /* --- Trash (a link at the foot of the menu, and its page) --- */
-.navlink-trash { text-decoration: none; }
-.navlink-trash svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.navlink-trash[aria-current] { color: var(--text); background: color-mix(in srgb, var(--sel) 15%, transparent); }
 .tr-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .tr-row {
   display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 4px 16px; align-items: start;
@@ -1683,12 +1705,12 @@ button.primary:disabled { opacity: .6; }
 @container (max-width: 560px) { .st-row { grid-template-columns: 1fr; } }
 /* The Settings link, marked when search is limited (Ollama off, index behind). */
 #nav-settings-link { position: relative; }
+#nav-settings-link .nt-glyph { position: relative; }
 #nav-settings-link[data-degraded] .nt-glyph::after {
-  content: ""; position: absolute; width: 7px; height: 7px; margin: -3px 0 0 -3px;
-  border-radius: 50%; background: var(--notice); box-shadow: 0 0 0 2px var(--panel);
+  content: ""; position: absolute; top: 2px; right: 6px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--notice); box-shadow: 0 0 0 2px var(--bg);
 }
 .search-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.navlink-trash svg, #nav-settings-link svg { width: 16px; height: 16px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ptable .col-year { width: 4.5em; }
 
 /* Deleting for good: a quiet red button, and a strip under the row asking first. */

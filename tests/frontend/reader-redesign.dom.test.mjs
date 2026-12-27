@@ -28,12 +28,13 @@ async function reader() {
 const cards = (h) => [...h.$$("#highlights .hl")];
 const clean = (t) => t.replace(/\s+/g, " ").trim();
 
-test("there is no top bar; Trash, Settings and the theme sit at the foot of the menu", async () => {
+test("there is no top bar; Trash, Settings and the theme sit at the foot of the space strip", async () => {
   const h = load();
   await h.settle(5);
   assert.equal(h.$(".topbar"), null);
   // Reindex moved into Settings (and stays in Ctrl K).
-  assert.deepEqual([...h.$(".nav-foot").children].map((b) => b.id), ["nav-trash-link", "nav-settings-link", "theme", "nav-toggle"]);
+  assert.deepEqual([...h.$(".strip-foot").children].map((b) => b.id), ["nav-trash-link", "nav-settings-link", "theme"]);
+  assert.deepEqual([...h.$(".nav-foot").children].map((b) => b.id), ["nav-toggle"]);
   h.run('setTheme("night")');
   assert.equal(h.$("#theme .nt-label").textContent, "Night");
   assert.equal(h.$("#theme .nt-glyph").textContent, "✦");
