@@ -117,16 +117,19 @@ def test_vision_page_served(tmp_path):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
 
-    # The library's left navigation reaches every view and Vision…
+    # The library's left navigation reaches every view and Vision's workspaces,
+    # which open in the app beside the menu (a frame of /vision/)…
     library = client.get("/").text
     for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
-                 'href="vision/#images"', 'href="vision/#compare"', 'href="vision/#videos"'):
+                 'href="#/vision/images"', 'href="#/vision/compare"', 'href="#/vision/videos"',
+                 'id="vision-frame"'):
         assert href in library
-    # …and Vision's space strip (as in the library's menu) links back to it.
-    assert 'class="apptabs spacebar"' in r.text and 'aria-current="page"' in r.text
-    assert 'href="../#/home"' in r.text and ">Literature<" in r.text
-    # Vision opens the workspace named in its URL (sidebar deep links).
-    assert "#compare" in r.text and "hashchange" in r.text
+    # …so Vision has no menu of its own, and opened on its own it moves into
+    # the app at the same workspace.
+    assert "spacebar" not in r.text and 'id="bTheme"' not in r.text
+    assert 'location.replace("../#/vision/" + m)' in r.text
+    # It opens the workspace named in its URL, and tells the app of a switch.
+    assert "#compare" in r.text and "hashchange" in r.text and "monalVision" in r.text
 
 
 def test_highlight_text_is_dehyphenated(tmp_path):

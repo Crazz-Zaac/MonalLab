@@ -22,7 +22,7 @@ test("the menu opens on Literature; Experiments holds Vision, the log and datase
   assert.equal(shut(h, "#space-literature"), false);
   assert.equal(shut(h, "#space-experiments"), true);
   assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
-    ["vision/#images", "vision/#compare", "vision/#videos", "#/experiments", "#/datasets"]);
+    ["#/vision/images", "#/vision/compare", "#/vision/videos", "#/experiments", "#/datasets"]);
   assert.equal([...h.$$("#space-literature .navlink[data-view]")].map((a) => a.dataset.view).join(" "),
     "home papers highlights map matrix claims");
 });
@@ -76,4 +76,43 @@ test("opening the experiment log or datasets shows the Experiments menu", async 
     assert.equal(shut(h, "#view-" + view), false);
     assert.equal(h.$(`.navlink[data-view="${view}"]`).getAttribute("aria-current"), "page");
   }
+});
+
+test("Vision opens beside the menu, in the Experiments space, at the workspace in the route", async () => {
+  const h = await app();
+  h.win.location.hash = "#/vision/compare";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(shut(h, "#view-vision"), false);
+  assert.equal(shut(h, "#view-home"), true);
+  assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
+  assert.equal(shut(h, "#space-experiments"), false);
+  assert.equal(h.$("#vision-frame").getAttribute("src"), "vision/#compare");
+  const current = [...h.$$("#space-experiments .navlink")].filter((a) => a.getAttribute("aria-current") === "page");
+  assert.deepEqual(current.map((a) => a.getAttribute("href")), ["#/vision/compare"]);
+  assert.equal(h.document.title, "Vision: compare · MonalLab");
+});
+
+test("a workspace switched inside Vision moves the menu with it; other pages leave it loaded", async () => {
+  const h = await app();
+  h.win.location.hash = "#/vision/images";
+  await h.run("route()");
+  await h.settle(5);
+  const frameWin = {};
+  h.$("#vision-frame").contentWindow = frameWin;
+  const send = (data, source = frameWin, origin = h.win.location.origin) =>
+    h.windowListeners.get("message").forEach((fn) => fn({ type: "message", data, source, origin }));
+  send({ monalVision: "videos" }, {}); // not from the frame: ignored
+  send({ monalVision: "nonsense" });
+  let current = () => [...h.$$("#space-experiments .navlink")].filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.dataset.vmode);
+  assert.deepEqual(current(), ["images"]);
+  send({ monalVision: "videos" });
+  assert.deepEqual(current(), ["videos"]);
+
+  h.win.location.hash = "#/highlights";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(shut(h, "#view-vision"), true);
+  assert.equal(h.$("#vision-frame").getAttribute("src"), "vision/#images", "the frame is kept, not reloaded");
+  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
 });

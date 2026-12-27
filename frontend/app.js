@@ -646,9 +646,9 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "experiments", "datasets", "trash", "settings", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "experiments", "datasets", "vision", "trash", "settings", "reader"];
 // Views of the Experiments space (#158); the rest are Literature.
-const EXP_VIEWS = new Set(["experiments", "datasets"]);
+const EXP_VIEWS = new Set(["experiments", "datasets", "vision"]);
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -675,9 +675,8 @@ function parseRoute() {
 }
 
 // ---- Spaces: Literature | Experiments --------------------------------------------
-// The menu shows one space's pages. Every view of this page is Literature, so
-// opening one shows Literature; Experiments holds Vision (its own page) and,
-// later, the experiment log and datasets.
+// The menu shows one space's pages: opening a view shows its space.
+// Experiments holds Vision, the experiment log and datasets.
 const SPACES = [["literature", "#space-lit", "#space-literature"], ["experiments", "#space-exp", "#space-experiments"]];
 
 function setSpace(space) {
@@ -699,13 +698,15 @@ function showView(view) {
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
   if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
   document.querySelectorAll(".navlink[data-view], #nav-trash-link, #nav-settings-link").forEach((a) => {
-    if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    // Vision's three links share a view: only the open workspace is current.
+    if (a.dataset.view === view && (!a.dataset.vmode || a.dataset.vmode === visionView.mode)) a.setAttribute("aria-current", "page");
     // An open paper is inside Papers: "true" marks the section, not the page.
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   });
   syncResumeLink();
   applyNavLayout();
+  if (view !== "vision") pauseVision();
   if (view !== "reader") {
     $("#floating").hidden = true;
     hideCiteCard();
@@ -716,7 +717,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", experiments: "Experiment log", datasets: "Datasets", trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", experiments: "Experiment log", datasets: "Datasets", vision: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -738,7 +739,9 @@ async function route() {
     location.replace(id ? "#/paper/" + encodeURIComponent(id) : "#/papers");
     return;
   }
+  if (r.view === "vision") visionView.mode = VISION_MODES.includes(r.id) ? r.id : "images";
   showView(r.view);
+  if (r.view === "vision") return openVision();
   if (r.view === "highlights") {
     hlsView.q = r.params.get("q") || "";
     hlsView.paper = r.params.get("paper") || null;
@@ -782,6 +785,49 @@ function renderCurrentView() {
   else if (currentView === "trash") renderTrashView();
   else if (currentView === "settings") renderSettingsView();
 }
+
+// ---- Vision (Experiments) ----------------------------------------------------
+// vision/index.html is its own page; it runs in a frame in #view-vision so the
+// menu stays beside it. The frame is loaded on the first visit and kept, so
+// switching views keeps its open folders and position. Its workspace follows
+// the route (#/vision/images | compare | videos), and a switch made inside it
+// comes back as a message so the menu and the address follow.
+const VISION_MODES = ["images", "compare", "videos"];
+const VISION_TITLES = { images: "Vision: images", compare: "Vision: compare", videos: "Vision: videos" };
+const visionView = { mode: "images" };
+
+function openVision() {
+  const frame = $("#vision-frame");
+  if (!frame.getAttribute("src")) frame.setAttribute("src", "vision/#" + visionView.mode);
+  else {
+    try {
+      const w = frame.contentWindow;
+      // replace(): a fragment change, without an entry in the history.
+      if (w.location.hash !== "#" + visionView.mode) w.location.replace(new URL("#" + visionView.mode, w.location.href).href);
+    } catch (e) { /* not loaded yet: the src carries the workspace */ }
+  }
+  try { frame.focus(); } catch (e) { /* no focus without a window */ }
+}
+
+// Leaving Vision stops a playing video (the frame stays loaded, out of view).
+function pauseVision() {
+  try {
+    const doc = $("#vision-frame").contentDocument;
+    if (doc) doc.querySelectorAll("video").forEach((v) => v.pause());
+  } catch (e) { /* not loaded */ }
+}
+
+window.addEventListener("message", (e) => {
+  const mode = e.data && e.data.monalVision;
+  if (e.origin !== location.origin || !VISION_MODES.includes(mode)) return;
+  if (e.source !== $("#vision-frame").contentWindow) return;
+  visionView.mode = mode;
+  if (currentView !== "vision") return;
+  if (location.hash !== "#/vision/" + mode) {
+    try { history.replaceState(null, "", "#/vision/" + mode); } catch (err) { /* no history */ }
+  }
+  showView("vision");
+});
 
 // A link to the route we're already on doesn't fire hashchange; re-run it so
 // e.g. "Open at p.5" still jumps when that paper is already open.
@@ -10939,7 +10985,7 @@ function cmdkActions(q, actionsOnly) {
     { label: "Go to the topic map", run: go("#/map") },
     { label: "Go to the synthesis table", run: go("#/matrix") },
     { label: "Go to the argument map", run: go("#/claims") },
-    { label: "Open Vision (images)", run: () => { location.href = "vision/#images"; } },
+    { label: "Open Vision (images)", run: () => { location.hash = "#/vision/images"; } },
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
     { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },
     { label: "Import a .bib or CSL-JSON file…", run: () => $("#papers-importbib").click() },

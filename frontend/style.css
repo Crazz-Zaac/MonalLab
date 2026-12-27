@@ -278,6 +278,8 @@ kbd {
 /* ---- Views ---------------------------------------------------------------- */
 .view { flex: 1; min-height: 0; }
 .page-view { overflow-y: auto; }
+.vision-view:not([hidden]) { display: flex; }
+.vision-view iframe { flex: 1; min-width: 0; border: 0; display: block; background: var(--bg); }
 .page-inner { max-width: 1180px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
 h1 { font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; line-height: 1.2; margin: 0; letter-spacing: -.005em; }
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }

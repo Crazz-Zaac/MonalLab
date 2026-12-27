@@ -11,6 +11,13 @@
      name, read once so an existing choice isn't lost. Default: dark, as in the
      reader (both ignore prefers-color-scheme so the two never disagree). -->
 <script>
+  // Vision lives inside the app, in the Experiments space (#/vision/...), so
+  // the menu and the other spaces stay in view. Opened on its own (an old
+  // bookmark, a typed URL), it moves into the app at the same workspace.
+  if (window.top === window) {
+    var m = { "#compare": "compare", "#videos": "videos" }[location.hash] || "images";
+    location.replace("../#/vision/" + m);
+  }
   try {
     var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
     document.documentElement.setAttribute(
@@ -51,24 +58,6 @@ button.kill{background:var(--warn);border-color:var(--warn);color:#fff}
 #recent{margin-top:14px}#recent button{margin:0 4px 4px 0}
 input[type=range]{accent-color:var(--acc);width:110px;vertical-align:middle}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--bd);flex:none}
-.brand{display:flex;align-items:center;gap:7px;text-decoration:none;color:var(--tx);font-size:15px;font-weight:700;letter-spacing:-.01em;margin-right:4px}
-.brand-logo{height:20px;width:auto;display:block}
-/* The space strip (as in the main app's menu): fixed on the left edge, the
-   page beside it. The space you are in wears the monal's sheen. */
-body{padding-left:70px}
-.spacebar{position:fixed;z-index:40;left:0;top:0;bottom:0;width:70px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--bg);border-right:1px solid var(--bd)}
-.brand-mark{display:grid;place-items:center;width:40px;height:40px;margin-bottom:8px;border-radius:10px}
-.brand-mark:hover{background:var(--panel2)}
-.brand-mark .brand-logo{height:30px}
-:root[data-theme=light] .brand-on-dark,:root:not([data-theme=light]) .brand-on-light{display:none}
-.space-tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;padding:6px 0 5px;color:var(--mut);text-decoration:none;font-size:10.5px;font-weight:600;line-height:1.1;white-space:nowrap}
-.space-tab svg{width:36px;height:30px;padding:6px 9px;box-sizing:border-box;border-radius:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.space-tab:hover{color:var(--tx)}
-.space-tab:hover svg{background:var(--panel2)}
-.space-tab.on{color:var(--tx)}
-.space-tab.on svg{background:var(--sheen);color:#fff}
-.space-tab.on::before{content:"";position:absolute;left:0;top:6px;width:3px;height:30px;border-radius:0 3px 3px 0;background:var(--sheen)}
-.space-tab:focus-visible{outline:2px solid var(--acct);outline-offset:-2px}
 .sp{flex:1}
 .sep{width:1px;height:20px;background:var(--bd);margin:0 2px}
 .mut{color:var(--mut)}
@@ -281,15 +270,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </style>
 </head>
 <body>
-<!-- The space strip, as in the reader's menu: one icon per space on the left
-     edge. Here they are links between pages (Literature is the main app). -->
-<nav class="apptabs spacebar" aria-label="Spaces">
-  <a class="brand-mark" href="../#/home" aria-label="MonalLab home"><img class="brand-logo brand-on-dark" src="../assets/MonalLab-mark-outlined.svg" alt=""><img class="brand-logo brand-on-light" src="../assets/MonalLab-mark.svg" alt=""></a>
-  <a class="apptab space-tab" href="../#/home" title="Literature: papers, highlights, the review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg><span>Literature</span></a>
-  <a class="apptab space-tab on" href="./" aria-current="page" title="Experiments: Vision (compare images, review videos, grab frames)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg><span>Experiments</span></a>
-</nav>
 <div class="bar" id="top">
-  <a class="brand" href="../#/home"><span>MonalLab</span></a>
   <div class="tabs"><button type="button" id="tLib" class="on" title="Library (G)">Library</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
   <button type="button" id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
   <button type="button" id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
@@ -301,7 +282,6 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <span id="busy" hidden><i class="spin"></i><span id="busyT"></span></span>
   <span class="mut" id="count"></span>
   <button type="button" aria-label="Help and shortcuts" id="bHelp" title="Shortcuts and help">?</button>
-  <button type="button" title="Switch theme (light / dark / night)" id="bTheme">Theme</button>
 </div>
 
 <div id="sortBar" hidden>
@@ -843,7 +823,7 @@ function renderFolders(){const box=$('#folders');if(!box)return;box.textContent=
     t.textContent=label;c.title=title;x.textContent='×';x.title='Close: take these files out of view (nothing is deleted)';x.onclick=close;c.append(t,x);box.append(c)};
   for(const r of S.roots){const n=S.items.filter(o=>o.root===r.id).length+V.list.filter(o=>o.root===r.id).length;chip('📁 '+r.name,r.name+' · '+n+' files (subfolders included)',()=>closeRoot(r));
     const c=box.lastChild,ds=DS.byFolder.get(r.name);
-    if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_blank';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
+    if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_top';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
     else{const b=document.createElement('button');b.type='button';b.className='dsb';b.textContent='+ Dataset';b.title='Register this folder as a dataset in the project';b.onclick=()=>registerDataset(r);c.insertBefore(b,c.lastChild)}}
   const loose=S.items.filter(o=>!o.root).length+V.list.filter(o=>!o.root).length;
   if(loose)chip('Single files ('+loose+')',loose+' files added with Add files or dropped on the page',()=>closeIds(o=>!o.root))}
@@ -1833,12 +1813,15 @@ function vidKey(e,k){const sh=e.shiftKey,v=vv();
 
 /* ---------- wiring ---------- */
 function setMode(m){if(S.mode==='vid'&&m!=='vid')vv().pause();document.body.classList.toggle('vmode',m==='vid');
-  S.mode=m;try{history.replaceState(null,'',{lib:'#images',cmp:'#compare',vid:'#videos'}[m])}catch(e){}$('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
+  S.mode=m;try{history.replaceState(null,'',{lib:'#images',cmp:'#compare',vid:'#videos'}[m])}catch(e){}
+  /* Tell the app, so its menu and address follow a switch made here. */
+  try{if(parent!==window)parent.postMessage({monalVision:{lib:'images',cmp:'compare',vid:'videos'}[m]},location.origin)}catch(e){}
+  $('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
   $('#tLib').classList.toggle('on',m==='lib');$('#tCmp').classList.toggle('on',m==='cmp');$('#tVid').classList.toggle('on',m==='vid');
   if(m==='vid'){if(!V.cur&&V.view.length)openVid(V.view.find(o=>!o.bad)||V.view[0],false);else revealCur();return}
   if(m==='cmp'){if(logical().every(P=>P.id==null)&&S.view.length)logical().forEach((P,i)=>S.view[i]&&setPane(P,S.view[i].id));applyMode();updateTools()}}
-const VIS_THEMES=['light','dark','night'],VIS_GLYPH={light:'☀ Light',dark:'☾ Dark',night:'✦ Night'};
-function setTheme(t){if(!VIS_THEMES.includes(t))t='dark';document.documentElement.dataset.theme=t;const b=$('#bTheme');if(b){b.textContent=VIS_GLYPH[t];b.title='Theme: '+t+' — click to switch (light / dark / night)'}try{localStorage.setItem('monal-theme',t)}catch(e){}}
+const VIS_THEMES=['light','dark','night'];
+function setTheme(t){if(!VIS_THEMES.includes(t))t='dark';document.documentElement.dataset.theme=t;}
 function popup(btn,pop){const open=pop.hidden;$$('.pop').forEach(p=>p.hidden=true);if(!open)return;pop.hidden=false;const r=btn.getBoundingClientRect();
   pop.style.top=r.bottom+4+'px';pop.style.left=Math.max(6,Math.min(r.left,innerWidth-pop.offsetWidth-6))+'px'}
 function init(){
@@ -1847,7 +1830,7 @@ function init(){
   $('#swatches').innerHTML=INK.map((c,i)=>`<button type="button" aria-label="Drawing colour" class="sw${i?'':' on'}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join(' ');
   new ResizeObserver(requestPlace).observe(host);
   $('#tLib').onclick=()=>setMode('lib');$('#tCmp').onclick=()=>setMode('cmp');$('#tVid').onclick=()=>setMode('vid');initVideo();
-  // Deep links from the main app's sidebar: vision/#images, #compare, #videos.
+  // The app opens a workspace by its hash: #images, #compare, #videos.
   const modeFromHash=()=>{const m={'#images':'lib','#library':'lib','#compare':'cmp','#videos':'vid'}[location.hash];if(m&&m!==S.mode)setMode(m)};
   modeFromHash();addEventListener('hashchange',modeFromHash);
   $('#fo').onchange=$('#fi').onchange=e=>{if(e.target.id==='fo'){S.pickedFolder=true;if(!S.foAdd)closeAll(null);syncUI()}addFiles([...e.target.files]);e.target.value=''};
@@ -1963,9 +1946,8 @@ function init(){
   $('#bClr').onclick=()=>{const o=S.byId.get(panes[S.active].id);if(!o||!o.annos.length)return;const old=o.annos.map((a,k)=>[o.id,a,k]);o.annos=[];S.undo.push({del:old});annosChanged([o])};
   $('#bHelp').onclick=()=>$('#dHelp').showModal();$('#hClose').onclick=()=>$('#dHelp').close();
   $('#bWipe').onclick=()=>{DB.clear('thumb');toast('Saved thumbnails cleared')};
-  $('#bTheme').onclick=()=>setTheme(VIS_THEMES[(VIS_THEMES.indexOf(document.documentElement.dataset.theme)+1)%VIS_THEMES.length]);
-  /* The <head> script already applied the shared theme; just sync the button. */
-  setTheme(document.documentElement.dataset.theme||'dark');
+  /* The theme is the app's (its menu sets it): follow a change made there. */
+  addEventListener('storage',e=>{if(e.key==='monal-theme'&&e.newValue)setTheme(e.newValue)});
   addEventListener('dragover',e=>e.preventDefault());
   addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.types.includes('application/x-monallab'))return;grabDrop(e.dataTransfer)()});
   addEventListener('keydown',e=>{const t=e.target;if(t.tagName==='TEXTAREA'||(t.tagName==='INPUT'&&/text|search|number/.test(t.type))||t.isContentEditable||$('dialog[open]'))return;
