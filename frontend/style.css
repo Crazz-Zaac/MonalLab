@@ -224,7 +224,10 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
 }
 .brand-mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 8px; border-radius: 10px; }
 .brand-mark:hover { background: var(--panel-2); }
-.brand-mark .brand-logo { height: 26px; }
+.brand-mark .brand-logo { height: 30px; }
+/* One mark per theme: outlined on the dark ones (dark is the default). */
+:root[data-theme="light"] .brand-on-dark,
+:root:not([data-theme="light"]) .brand-on-light { display: none; }
 .spaces { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .space-tab {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px;

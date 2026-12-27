@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MonalLab</title>
   <!-- Without this the browser requests /favicon.ico and 404s. -->
-  <link rel="icon" type="image/png" href="assets/MonalLab-favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/MonalLab-favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/MonalLab-favicon-16.png" />
   <!-- Apply the saved theme before the stylesheet paints, so there's no flash
        of the default (dark) theme when light/night is chosen. "monal-theme" is
        shared with Vision, so switching in either tool carries to the other;
@@ -50,7 +51,10 @@
            (Vision now; an experiment log and datasets later, #158). -->
       <div class="spacebar">
       <a class="brand-mark" href="#/home" aria-label="MonalLab home">
-        <img class="brand-logo" src="assets/MonalLab-mark.png" alt="" />
+        <!-- The outlined mark on the dark themes, where the navy would sink into
+             the panel; the plain one on the light theme. -->
+        <img class="brand-logo brand-on-dark" src="assets/MonalLab-mark-outlined.svg" alt="" />
+        <img class="brand-logo brand-on-light" src="assets/MonalLab-mark.svg" alt="" />
       </a>
       <div class="spaces" role="tablist" aria-label="Space" aria-orientation="vertical" id="spaces">
         <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"

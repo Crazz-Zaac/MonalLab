@@ -57,7 +57,8 @@ body{padding-left:70px}
 .spacebar{position:fixed;z-index:40;left:0;top:0;bottom:0;width:70px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0;background:var(--bg);border-right:1px solid var(--bd)}
 .brand-mark{display:grid;place-items:center;width:40px;height:40px;margin-bottom:8px;border-radius:10px}
 .brand-mark:hover{background:var(--panel2)}
-.brand-mark .brand-logo{height:26px}
+.brand-mark .brand-logo{height:30px}
+:root[data-theme=light] .brand-on-dark,:root:not([data-theme=light]) .brand-on-light{display:none}
 .space-tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;padding:6px 0 5px;color:var(--mut);text-decoration:none;font-size:10.5px;font-weight:600;line-height:1.1;white-space:nowrap}
 .space-tab svg{width:36px;height:30px;padding:6px 9px;box-sizing:border-box;border-radius:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .space-tab:hover{color:var(--tx)}
@@ -281,7 +282,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 <!-- The space strip, as in the reader's menu: one icon per space on the left
      edge. Here they are links between pages (Literature is the main app). -->
 <nav class="apptabs spacebar" aria-label="Spaces">
-  <a class="brand-mark" href="../#/home" aria-label="MonalLab home"><img class="brand-logo" src="../assets/MonalLab-mark.png" alt=""></a>
+  <a class="brand-mark" href="../#/home" aria-label="MonalLab home"><img class="brand-logo brand-on-dark" src="../assets/MonalLab-mark-outlined.svg" alt=""><img class="brand-logo brand-on-light" src="../assets/MonalLab-mark.svg" alt=""></a>
   <a class="apptab space-tab" href="../#/home" title="Literature: papers, highlights, the review"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg><span>Literature</span></a>
   <a class="apptab space-tab on" href="./" aria-current="page" title="Experiments: Vision (compare images, review videos, grab frames)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg><span>Experiments</span></a>
 </nav>
