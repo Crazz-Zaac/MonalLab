@@ -209,3 +209,29 @@ def test_an_experiments_outputs_folder_lists_and_serves_its_plots_and_nothing_el
     client.put(f"/api/experiments/{e['id']}", json={**e, "outputs": "runs/missing"})
     r = client.get(f"/api/experiments/{e['id']}/outputs").json()
     assert r["exists"] is False and r["files"] == []
+
+
+def test_output_files_are_served_sandboxed_and_a_huge_folder_isnt_walked_whole(proj, monkeypatch):
+    """An SVG from a run's folder, opened on its own, must not run script as the
+    app; and a folder set to a big tree stops being listed past a limit."""
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    out = proj.root / "runs" / "svg"
+    out.mkdir(parents=True)
+    (out / "evil.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'>"
+                                  "<script>alert(1)</script></svg>")
+    client = TestClient(create_app(proj))
+    e = client.post("/api/experiments", json={"title": "SVG run", "outputs": "runs/svg"}).json()
+    got = client.get(f"/api/experiments/{e['id']}/outputs/files/evil.svg")
+    assert got.status_code == 200
+    csp = got.headers["content-security-policy"]
+    assert "sandbox" in csp and "default-src 'none'" in csp, "no script runs in it"
+    assert got.headers["x-content-type-options"] == "nosniff"
+
+    for i in range(30):
+        (out / f"plot-{i:02d}.png").write_bytes(b"x")
+    monkeypatch.setattr(ex, "MAX_SCANNED", 10)
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert r["truncated"] is True and len(r["files"]) == 0, "stopped before walking all of it"

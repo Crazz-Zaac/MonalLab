@@ -512,6 +512,10 @@ OUTPUT_IMAGES = frozenset("jpg jpeg png gif webp bmp svg tif tiff avif ico heic 
 OUTPUT_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv avi wmv mpg mpeg mts m2ts 3gp flv asf".split())
 OUTPUT_EXT = OUTPUT_IMAGES | OUTPUT_VIDEOS
 MAX_OUTPUTS = 2000
+# Entries a listing may look at. The folder can be any path and Visualization
+# lists it again every few seconds: pointed at a big tree (a home folder),
+# a listing would otherwise walk all of it each time.
+MAX_SCANNED = 50000
 
 
 def outputs_dir(project: Any, item: dict[str, Any]) -> Path | None:
@@ -542,8 +546,13 @@ def list_outputs(project: Any, item: dict[str, Any], limit: int = MAX_OUTPUTS) -
     if not out["exists"]:
         return out
     files = []
+    scanned = 0
     for top, dirs, names in os.walk(d, followlinks=False):
         dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        scanned += len(dirs) + len(names)
+        if scanned > MAX_SCANNED:
+            out["truncated"] = True
+            break
         for name in sorted(names):
             if not _is_output(name):
                 continue

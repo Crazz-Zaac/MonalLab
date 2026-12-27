@@ -784,8 +784,16 @@ def create_app(project: Project | None = None) -> FastAPI:
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no such output") from e
         kind = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
-        # Written while the run goes on: always ask again.
-        return FileResponse(str(fp), media_type=kind, headers={"Cache-Control": "no-cache"})
+        # Written while the run goes on: always ask again. These files come from
+        # outside the app (a plotting script, a downloaded dataset): an SVG
+        # opened on its own must not run script as the app, so they are served
+        # sandboxed, and never sniffed as another type.
+        return FileResponse(str(fp), media_type=kind, headers={
+            "Cache-Control": "no-cache",
+            "Content-Security-Policy": "default-src 'none'; img-src data:; "
+                                       "style-src 'unsafe-inline'; media-src 'self'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     @app.get("/api/zotero/status")
     def zotero_status() -> dict[str, Any]:
