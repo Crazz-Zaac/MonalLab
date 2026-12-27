@@ -131,3 +131,25 @@ test("the clearance follows the pill's real height (taller with a sideways scrol
   ro.cb([{ target: bar }]);
   assert.equal(clear(), "101px");
 });
+
+// With the colour and width menu open above the pill, a message clears the
+// menu too ("Pen mark erased" sat on the colours), and drops back when it closes.
+test("the clearance includes the colour menu while it is open", async () => {
+  const h = load();
+  await h.settle(5);
+  const bar = h.$("#ink-bar"), menu = h.$("#ink-menu");
+  const ro = h.calls.resizeObservers.find((o) => o.elements.includes(bar));
+  assert.ok(ro.elements.includes(menu), "the menu is watched too");
+  const clear = () => h.document.documentElement.style.getPropertyValue("--toast-clear");
+  bar.offsetHeight = 54;
+  menu.offsetHeight = 180;
+  menu.hidden = true;
+  ro.cb([{ target: menu }]);
+  assert.equal(clear(), "86px", "menu closed: just above the pill");
+  menu.hidden = false;
+  ro.cb([{ target: menu }]);
+  assert.equal(clear(), `${54 + 32 + 180 + 12}px`, "menu open: above the menu, 12 px over the pill");
+  menu.hidden = true;
+  ro.cb([{ target: menu }]);
+  assert.equal(clear(), "86px", "and back when it closes");
+});
