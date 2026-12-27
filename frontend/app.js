@@ -109,12 +109,20 @@ function setStatus(msg, kind) {
 
 // The toast clears the drawing tools' pill by the pill's real height (its 20 px
 // off the foot plus a 12 px gap): on a narrow page a sideways scrollbar makes
-// it taller than the 54 px the CSS fallback assumes.
+// it taller than the 54 px the CSS fallback assumes. With the colour menu open
+// above the pill (12 px up), it clears that too, or "Pen mark erased" would sit
+// over the colours.
+function toastClearance() {
+  const bar = $("#ink-bar"), menu = $("#ink-menu");
+  const h = bar ? bar.offsetHeight : 0;
+  if (!h) return;
+  const m = menu && !menu.hidden ? menu.offsetHeight : 0;
+  document.documentElement.style.setProperty("--toast-clear", `${h + 32 + (m ? m + 12 : 0)}px`);
+}
 if (typeof ResizeObserver !== "undefined" && $("#ink-bar")) {
-  new ResizeObserver(() => {
-    const h = $("#ink-bar").offsetHeight;
-    if (h) document.documentElement.style.setProperty("--toast-clear", `${h + 32}px`);
-  }).observe($("#ink-bar"));
+  const ro = new ResizeObserver(toastClearance);
+  ro.observe($("#ink-bar"));
+  if ($("#ink-menu")) ro.observe($("#ink-menu")); // shown or hidden, its size changes
 }
 
 async function api(path, opts) {
