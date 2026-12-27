@@ -1,0 +1,165 @@
+"""Experiments and datasets (#158): plain JSON files, links to papers,
+highlights and claims resolved on read, found again from the paper or claim,
+runs imported from a script's JSON or CSV, and exported with citations."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from monallab.core.project import Project
+from monallab.schemas import Highlight, Paper, save_sidecar
+from monallab.storage import claims
+from monallab.storage import experiments as ex
+
+
+@pytest.fixture
+def proj(tmp_path):
+    p = Project(tmp_path)
+    p.init()
+    save_sidecar(Paper(paper_id="he2016resnet", title="Deep Residual Learning",
+                       authors=["Kaiming He", "Xiangyu Zhang"], year=2016, highlights=[
+                           Highlight(id="h_0001", text="Shortcuts ease deep training",
+                                     page=2)]), p.open_access / "he2016resnet.json")
+    save_sidecar(Paper(paper_id="fisher1936iris", title="Taxonomic measurements",
+                       authors=["R. A. Fisher"], year=1936), p.open_access / "fisher1936iris.json")
+    claims.save(p, {"claims": [{"id": "c-small", "text": "Deep nets need shortcuts"}]})
+    return p
+
+
+RUN = {"title": "ResNet-18 baseline", "date": "2026-12-01", "status": "done",
+       "question": "Does a 3B model extract cohort criteria as well as an 8B one?",
+       "settings": {"model": "resnet18", "chunk size": 512, "top-k": 5},
+       "results": [["F1", 0.81], ["latency (s)", 2.4]],
+       "links": [{"kind": "paper", "paper_id": "he2016resnet", "role": "method"},
+                 {"kind": "highlight", "paper_id": "he2016resnet", "highlight_id": "h_0001"},
+                 {"kind": "claim", "claim_id": "c-small"},
+                 {"kind": "paper", "paper_id": "he2016resnet", "role": "method"},  # twice: once
+                 {"kind": "nonsense"}]}
+
+
+def test_create_normalizes_and_writes_one_file_per_experiment(proj):
+    e = ex.create(proj, "experiment", RUN)
+    assert e["id"] == "resnet-18-baseline"
+    assert e["settings"] == [["model", "resnet18"], ["chunk size", "512"], ["top-k", "5"]]
+    assert e["results"] == [["F1", "0.81"], ["latency (s)", "2.4"]]
+    assert [(link["kind"], link["role"]) for link in e["links"]] == [
+        ("paper", "method"), ("highlight", "related"), ("claim", "tests")]
+    path = proj.root / "experiments" / "resnet-18-baseline.json"
+    assert json.loads(path.read_text())["title"] == "ResNet-18 baseline"
+    assert ex.create(proj, "experiment", RUN)["id"] == "resnet-18-baseline-2"
+    bad = ex.create(proj, "experiment", {"status": "exploded", "date": "yesterday"})
+    assert (bad["title"], bad["status"], bad["date"]) == ("Untitled experiment", "planned", "")
+
+
+def test_links_resolve_and_are_found_from_the_paper_and_the_claim(proj):
+    d = ex.create(proj, "dataset", {"name": "Iris", "source": "https://archive.ics.uci.edu/dataset/53/iris",
+                                    "licence": "CC BY 4.0",
+                                    "links": [{"kind": "paper", "paper_id": "fisher1936iris",
+                                               "role": "data"}]})
+    e = ex.create(proj, "experiment", {**RUN, "datasets": [d["id"]]})
+    r = ex.resolve(proj, e["links"])
+    assert [(x["label"], x["missing"]) for x in r] == [
+        ("He et al. (2016)", False), ("He et al. (2016)", False), ("Claim", False)]
+    assert r[1]["detail"] == "Shortcuts ease deep training" and r[1]["page"] == 2
+    assert r[2]["detail"] == "Deep nets need shortcuts"
+    found = ex.uses(proj, paper_id="he2016resnet")["experiments"][0]
+    assert found["roles"] == ["method", "related"]
+    assert ex.uses(proj, claim_id="c-small")["experiments"][0]["id"] == e["id"]
+    assert ex.uses(proj, paper_id="fisher1936iris") == {
+        "experiments": [], "datasets": [{"id": "iris", "name": "Iris", "roles": ["data"]}]}
+    assert ex.used_by(proj, "iris")[0]["id"] == e["id"]
+    # A deleted dataset leaves the experiments that used it.
+    assert ex.delete(proj, "dataset", "iris") is True
+    assert ex.get(proj, "experiment", e["id"])["datasets"] == []
+    # A link to something gone shows as missing.
+    missing = ex.resolve(proj, ex._links([{"kind": "paper", "paper_id": "gone2020"}]))
+    assert missing[0]["missing"] is True
+
+
+def test_import_from_a_scripts_json_and_csv():
+    fields = ex.parse_import(json.dumps({"title": "run 7", "settings": {"lr": 0.001},
+                                         "accuracy": 0.93, "loss": 0.21}))
+    assert fields["title"] == "run 7"
+    assert ex._pairs(fields["results"]) == [["accuracy", "0.93"], ["loss", "0.21"]]
+    kv = ex.parse_import("section,key,value\nsetting,model,bert\nresult,f1,0.8\n")
+    assert kv == {"settings": [["model", "bert"]], "results": [["f1", "0.8"]]}
+    assert ex.parse_import("key,value\nf1,0.8\n") == {"settings": [], "results": [["f1", "0.8"]]}
+    table = ex.parse_import("fold,f1\n1,0.8\n2,0.82\n")
+    assert table == {"table": {"columns": ["fold", "f1"], "rows": [["1", "0.8"], ["2", "0.82"]]}}
+    with pytest.raises(ex.ExperimentError, match="not valid JSON"):
+        ex.parse_import("{oops", "run.json")
+
+
+def test_exports_csv_and_markdown_with_citations(proj):
+    e = ex.create(proj, "experiment", RUN)
+    ex.create(proj, "experiment", {"title": "baseline", "settings": {"model": "8b"},
+                                   "results": {"F1": 0.84}})
+    csv_text = ex.to_csv(ex.list_items(proj, "experiment"))
+    head = csv_text.splitlines()[0]
+    assert head == ("id,title,date,status,question,datasets,sources,setting: model,"
+                    "setting: chunk size,setting: top-k,result: F1,result: latency (s)")
+    md = ex.to_markdown([e], {}, {e["id"]: ex.resolve(proj, e["links"])})
+    assert "## ResNet-18 baseline" in md
+    assert "| model | resnet18 |" in md
+    assert "- Method from: [@he2016resnet]" in md
+    assert "- Tests: claim \u201cDeep nets need shortcuts\u201d" in md
+
+
+def test_the_api(proj):
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    client = TestClient(create_app(proj))
+    e = client.post("/api/experiments", json=RUN).json()
+    got = client.get(f"/api/experiments/{e['id']}").json()
+    assert got["cite_keys"] == ["he2016resnet"] and len(got["resolved"]) == 3
+    put = client.put(f"/api/experiments/{e['id']}", json={**got, "status": "running"}).json()
+    assert put["status"] == "running" and put["created_at"] == e["created_at"]
+    assert client.get("/api/experiments").json()["experiments"][0]["id"] == e["id"]
+    assert client.get("/api/uses", params={"paper_id": "he2016resnet"}).json()["experiments"]
+    bib = client.get(f"/api/experiments/{e['id']}/bib")
+    assert bib.text.startswith("@") and "he2016resnet" in bib.text
+    imp = client.post("/api/experiments/import", json={"filename": "run-12.json",
+                                                       "text": '{"results": {"F1": 0.9}}'}).json()
+    assert (imp["title"], imp["status"], imp["results"]) == ("run-12", "done", [["F1", "0.9"]])
+    into = client.post("/api/experiments/import", json={"into": e["id"], "filename": "r.csv",
+                                                        "text": "key,value\nF1,0.85\nrecall,0.7\n"})
+    assert into.json()["results"] == [["F1", "0.85"], ["latency (s)", "2.4"], ["recall", "0.7"]]
+    md = client.get("/api/experiments/export", params={"format": "md", "ids": e["id"]})
+    assert md.headers["content-disposition"] == 'attachment; filename="experiments.md"'
+    d = client.post("/api/datasets", json={"name": "Iris", "vision_folder": "iris-images"})
+    assert d.json()["vision_folder"] == "iris-images"
+    assert client.get("/api/datasets").json()["datasets"][0]["used_by"] == []
+    assert client.delete(f"/api/experiments/{e['id']}").status_code == 200
+    assert client.get(f"/api/experiments/{e['id']}").status_code == 404
+    # The routes don't shadow the other single-segment ones.
+    assert client.get("/api/matrix").status_code == 200
+    assert client.get("/api/claims").status_code == 200
+    # Found again from the paper and from the claim.
+    assert client.get("/api/papers/he2016resnet").json()["uses"]["experiments"] == []  # deleted
+    e2 = client.post("/api/experiments", json=RUN).json()
+    paper = client.get("/api/papers/he2016resnet").json()
+    assert [x["id"] for x in paper["uses"]["experiments"]] == [e2["id"]]
+    card = client.get("/api/claims").json()["claims"][0]
+    assert [(x["id"], x["roles"]) for x in card["uses"]["experiments"]] == [(e2["id"], ["tests"])]
+
+
+def test_a_new_item_takes_its_first_real_title_as_its_id(proj):
+    e = ex.create(proj, "experiment", {"title": "New experiment"})
+    d = ex.create(proj, "dataset", {"name": "New dataset"})
+    assert (e["id"], d["id"]) == ("new-experiment", "new-dataset")
+    ex.update(proj, "experiment", e["id"], {**e, "datasets": [d["id"]]})
+    d2 = ex.update(proj, "dataset", d["id"], {**d, "name": "Iris"})
+    assert d2["id"] == "iris"
+    assert ex.get(proj, "dataset", "new-dataset") is None
+    assert ex.get(proj, "experiment", "new-experiment")["datasets"] == ["iris"]
+    e2 = ex.update(proj, "experiment", "new-experiment", {"title": "ResNet-18"})
+    assert e2["id"] == "resnet-18" and e2["created_at"] == e["created_at"]
+    # Named once, it keeps its id: links and addresses use it.
+    again = ex.update(proj, "experiment", "resnet-18", {"title": "ResNet-18, second try"})
+    assert again["id"] == "resnet-18"
+    assert sorted(p.name for p in (proj.root / "experiments").glob("*.json")) == ["resnet-18.json"]

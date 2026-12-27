@@ -243,6 +243,9 @@ literature/
 /claims.json
 /settings.json
 /credits.json
+# The experiment log and datasets (one JSON file each), written there too.
+/experiments/
+/datasets/
 
 # Local Docker workspace mount
 /workspace/

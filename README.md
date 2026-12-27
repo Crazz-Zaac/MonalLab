@@ -200,6 +200,20 @@ Figures exported from the reader (PNG, or Copy with credit) carry their credit a
 paper's licence (from OpenAlex or arXiv) inside the PNG, and go on the project's
 credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures tab.
 
+## Experiments
+
+Beside Literature, the **Experiments** space holds Vision and your research runs:
+
+- **Experiment log** — one entry per run or study: question, settings, results (and a small
+  table), notes, status. Compare runs side by side (differences marked), log a run from a
+  file a script writes (`{"settings": {...}, "results": {...}}` JSON, or a `key,value` CSV),
+  and export the log as CSV or Markdown with `[@key]` citations.
+- **Datasets** — source, version, licence, size, notes, and the experiments that use each.
+  A Vision folder can be registered as a dataset.
+- Both link to papers, highlights and claims; a paper's Info tab and a claim card list the
+  experiments and datasets that use them. Stored as `experiments/*.json` and
+  `datasets/*.json` beside `matrix.json`, one file each.
+
 ## Reading UI (Phase 1, optional)
 
 A local web app for reading PDFs and highlighting *in the app* — selections are

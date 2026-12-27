@@ -1,0 +1,150 @@
+/**
+ * Experiments and datasets (#158), through the real index.html with a fake
+ * server: the log, a new experiment edited and saved, settings and results,
+ * links to papers and claims, comparing runs with differences marked,
+ * datasets and what uses them, and the links shown on a paper and a claim.
+ *
+ * Assertions compare strings, numbers and booleans only, never elements.
+ */
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { load } from "./harness.mjs";
+
+const EXP = (id, title, status, settings, results, extra = {}) => ({ schema_version: 1, id, title, date: "2026-12-01",
+  status, question: "", settings, results, table: null, notes: "", datasets: [], links: [], created_at: "x", updated_at: "x", ...extra });
+
+async function app() {
+  const h = load();
+  await h.settle(5);
+  h.ctx.location = h.win.location;
+  const db = {
+    experiments: [EXP("resnet-18", "ResNet-18", "done", [["model", "resnet18"], ["top-k", "5"]], [["F1", "0.81"]]),
+      EXP("resnet-50", "ResNet-50", "done", [["model", "resnet50"], ["top-k", "5"]], [["F1", "0.84"], ["latency", "4.1"]])],
+    datasets: [{ id: "iris", name: "Iris", source: "https://archive.ics.uci.edu/dataset/53/iris", version: "2.2", licence: "CC BY 4.0",
+      size: "", notes: "", vision_folder: "", links: [], created_at: "x", updated_at: "x" }],
+  };
+  const puts = [];
+  const ok = (j) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
+  h.ctx.fetch = (url, opts = {}) => {
+    const m = url.match(/^\/api\/(experiments|datasets)(?:\/([^/?]+))?/);
+    if (m && !["export", "import"].includes(m[2])) {
+      const [, coll, id] = m;
+      if (!id && opts.method === "POST") {
+        const body = JSON.parse(opts.body);
+        const item = coll === "experiments" ? EXP("new-experiment", body.title, "planned", [], [], { date: body.date })
+          : { ...db.datasets[0], id: "new-dataset", name: body.name };
+        db[coll].push(item);
+        return ok(item);
+      }
+      if (!id) return ok({ [coll]: db[coll].map((x) => ({ ...x, used_by: [] })) });
+      const item = db[coll].find((x) => x.id === decodeURIComponent(id));
+      if (opts.method === "PUT") {
+        const body = JSON.parse(opts.body);
+        puts.push(body);
+        Object.assign(item, body);
+        return ok(item);
+      }
+      return ok({ ...item, resolved: [], cite_keys: [], used_by: coll === "datasets" ? [{ id: "resnet-18", title: "ResNet-18", status: "done", date: "" }] : [] });
+    }
+    if (url === "/api/claims") return ok({ claims: [{ id: "c-small", text: "Deeper networks need shortcuts", links: [] }] });
+    return ok([]);
+  };
+  const lib = h.lex("lib");
+  lib.papers.push({ paper_id: "he2016resnet", title: "Deep Residual Learning", authors: ["Kaiming He", "X. Zhang"], year: 2016 });
+  lib.byId.set("he2016resnet", lib.papers.at(-1));
+  return { h, db, puts };
+}
+
+async function go(h, hash) {
+  h.win.location.hash = hash;
+  await h.run("route()");
+  await h.settle(10);
+}
+
+const cells = (h, sel) => [...h.document.querySelectorAll(sel)].map((tr) => [...tr.querySelectorAll("th, td")].map((c) => c.textContent));
+
+test("the log lists experiments, and Compare needs two ticked", async () => {
+  const { h } = await app();
+  await go(h, "#/experiments");
+  assert.equal(h.$("#ex-count").textContent, "2 experiments");
+  assert.equal(h.$("#nav-experiments").textContent, "2");
+  assert.deepEqual(cells(h, "#ex-body .ex-table tbody tr").map((r) => r.slice(1, 4)),
+    [["ResNet-18", "2026-12-01", "Done"], ["ResNet-50", "2026-12-01", "Done"]]);
+  const cmp = [...h.document.querySelectorAll("#ex-body .ex-bar button")].find((b) => b.textContent.startsWith("Compare"));
+  assert.equal(cmp.disabled, true);
+  const ticks = [...h.document.querySelectorAll("#ex-body .ex-table tbody input")];
+  for (const t of ticks) { t.checked = true; t.dispatchEvent({ type: "change" }); }
+  assert.equal(`${cmp.textContent} ${cmp.disabled}`, "Compare 2 false");
+});
+
+test("Compare puts settings and results side by side and marks what differs", async () => {
+  const { h } = await app();
+  await go(h, "#/experiments/compare?ids=resnet-18,resnet-50");
+  const rows = cells(h, "#ex-body .ex-compare tbody tr");
+  assert.deepEqual(rows.filter((r) => ["model", "top-k", "F1", "latency"].includes(r[0])),
+    [["model", "resnet18", "resnet50"], ["top-k", "5", "5"], ["F1", "0.81", "0.84"], ["latency", "—", "4.1"]]);
+  const diff = [...h.document.querySelectorAll("#ex-body .ex-compare tr.ex-diff")].map((tr) => tr.querySelector("th").textContent);
+  assert.deepEqual(diff, ["model", "F1", "latency"]);
+  assert.equal(h.$("#ex-body .ex-legend").textContent, "3 rows differ, marked. — means not recorded for that run.");
+});
+
+test("a new experiment opens in the editor; edits save on their own", async () => {
+  const { h, puts } = await app();
+  await go(h, "#/experiments");
+  [...h.document.querySelectorAll("#ex-body .ex-bar button")].find((b) => b.textContent === "New experiment").click();
+  await h.settle(10);
+  assert.equal(h.win.location.hash, "#/experiments/new-experiment");
+  await go(h, "#/experiments/new-experiment");
+  const q = h.$("#ex-body .ex-textarea");
+  q.value = "Does a 3B model do as well?";
+  q.dispatchEvent({ type: "input" });
+  const add = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelector(".ex-add");
+  add.click();
+  const [k, v] = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelectorAll(".ex-input");
+  k.value = "model"; k.dispatchEvent({ type: "input" });
+  v.value = "resnet18"; v.dispatchEvent({ type: "input" });
+  // Link a paper and a claim.
+  const linkBox = h.$("#ex-body .ex-link-add");
+  linkBox.querySelector("button").click();
+  const kind = linkBox.querySelector("select");
+  kind.value = "claim";
+  kind.dispatchEvent({ type: "change" });
+  await h.settle(10);
+  linkBox.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 700));
+  await h.settle(10);
+  const saved = JSON.parse(JSON.stringify(puts.at(-1)));
+  assert.equal(saved.question, "Does a 3B model do as well?");
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.settings)), [["model", "resnet18"]]);
+  assert.deepEqual(saved.links.map((l) => [l.kind, l.paper_id, l.claim_id, l.role]),
+    [["paper", "he2016resnet", "", "method"], ["claim", "", "c-small", "tests"]]);
+  assert.equal(h.$("#ex-body .ex-save").textContent, "Saved");
+  assert.deepEqual([...h.document.querySelectorAll("#ex-body .ex-link .ex-link-what")].map((a) => a.textContent),
+    ["He et al. (2016), Deep Residual Learning", "Claim: Deeper networks need shortcuts"]);
+});
+
+test("a dataset lists the experiments that use it", async () => {
+  const { h } = await app();
+  await go(h, "#/datasets");
+  assert.deepEqual(cells(h, "#ds-body .ex-table tbody tr")[0].slice(0, 4), ["Iris", "https://archive.ics.uci.edu/dataset/53/iris", "2.2", "CC BY 4.0"]);
+  await go(h, "#/datasets/iris");
+  assert.deepEqual([...h.document.querySelectorAll("#ds-body .ex-used")].map((a) => a.getAttribute("href")), ["#/experiments/resnet-18"]);
+});
+
+test("a paper's Info tab and a claim card show the experiments that use them", async () => {
+  const { h } = await app();
+  const uses = { experiments: [{ id: "resnet-18", title: "ResNet-18", status: "done", date: "", roles: ["method"] }],
+    datasets: [{ id: "iris", name: "Iris", roles: ["data"] }] };
+  const box = h.lex("usesLinks")(uses);
+  assert.deepEqual([...box.querySelectorAll("a")].map((a) => `${a.textContent}|${a.getAttribute("href")}|${a.title}`),
+    ["ResNet-18|#/experiments/resnet-18|Done experiment: Method from", "Iris|#/datasets/iris|Dataset"]);
+  const state = h.lex("state");
+  state.paper = { paper_id: "he2016resnet", title: "ResNet", authors: [], highlights: [], uses };
+  h.lex("renderPaperInfo")();
+  const dts = [...h.document.querySelectorAll("#paper-info dt")].map((d) => d.textContent);
+  assert.equal(dts.includes("Experiments"), true);
+  const cv = h.lex("clView");
+  cv.data = { question: "", claims: [{ id: "c-small", text: "Deeper networks need shortcuts", links: [], uses }] };
+  const card = h.lex("claimCard")(cv.data.claims[0], 0);
+  assert.equal(card.querySelector(".cl-uses .cl-uses-label").textContent, "Tested in");
+});
