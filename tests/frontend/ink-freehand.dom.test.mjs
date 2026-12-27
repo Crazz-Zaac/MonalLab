@@ -1,0 +1,94 @@
+/**
+ * Smooth, pressure-sensitive ink with perfect-freehand (#152): the vendored
+ * library loaded as the page loads it; pen and highlighter strokes drawn as
+ * filled outlines, live and when redrawn; pressure (real or simulated from
+ * speed) sets the width; the highlighter is flat; shapes are unchanged; the
+ * stored points are not touched; and without the library it falls back.
+ *
+ * Assertions compare strings, numbers and booleans only, never elements.
+ */
+import { strict as assert } from "node:assert";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+import { reader, plain, CIRCLE, layer, ptr, posts } from "./ink-fixture.mjs";
+
+const LIB = readFileSync(new URL("../../frontend/vendor/perfect-freehand/perfect-freehand.js", import.meta.url), "utf8");
+
+async function inked(highlights) {
+  const r = await reader(highlights);
+  vm.runInContext(LIB, r.h.ctx); // as <script defer> does
+  r.h.ctx.redrawAllInk();
+  return r;
+}
+
+const strokeEls = (h, page = 2) => layer(h, page).querySelectorAll(".ink-stroke")
+  .map((el) => ({ cls: el.getAttribute("class"), d: el.getAttribute("d") || "",
+    fill: el.getAttribute("fill"), stroke: el.getAttribute("stroke") }));
+
+// The outline's vertical extent around a horizontal stroke at y = 0.5 of an
+// 800 px page: how thick the ink is.
+function thickness(d) {
+  const ys = [...d.matchAll(/-?[\d.]+ (-?[\d.]+)/g)].map((m) => Number(m[1]));
+  return Math.max(...ys) - Math.min(...ys);
+}
+
+const line = (id, tool, points, extra = {}) => ({ id, kind: "ink", text: "", note: "", tags: [], page: 2, color: "pink",
+  rects: [{ x: 0.1, y: 0.4, w: 0.8, h: 0.2 }], strokes: [{ tool, color: "#c0392b", width: 0.01, points, ...extra }] });
+
+test("the vendored library loads as the page loads it", () => {
+  const ctx = vm.createContext({ window: {} });
+  vm.runInContext(LIB, ctx);
+  assert.equal(typeof ctx.window.PerfectFreehand.getStroke, "function");
+  const out = ctx.window.PerfectFreehand.getStroke([[0, 0], [10, 0], [20, 0]], { size: 8 });
+  assert.equal(out.length > 8, true);
+});
+
+test("a pen stroke is a filled outline in its colour; a box stays a drawn shape", async () => {
+  const box = line("h_box", "box", [[0.2, 0.2], [0.4, 0.3]]);
+  const { h } = await inked([CIRCLE, box]);
+  const els = strokeEls(h);
+  assert.deepEqual(els.map((e) => e.cls), ["ink-stroke filled pen", "ink-stroke box"]);
+  assert.equal(els[0].fill, "#c0392b");
+  assert.equal(els[0].stroke, "none");
+  assert.equal(/^M[\d.]+ [\d.]+Q.*Z$/.test(els[0].d), true);
+  assert.equal(els[1].d.startsWith("M") && els[1].d.endsWith("Z") && !els[1].d.includes("Q"), true);
+});
+
+test("real stylus pressure sets the width: pressed hard is thicker than a light touch", async () => {
+  const pts = (p) => [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7].map((x) => [x, 0.5, p]);
+  const { h } = await inked([line("h_soft", "pen", pts(0.15)), line("h_hard", "pen", pts(0.95))]);
+  const [soft, hard] = strokeEls(h).map((e) => thickness(e.d));
+  assert.equal(hard > soft * 1.5, true, `${hard} vs ${soft}`);
+});
+
+test("the highlighter is a flat band of the chosen width, translucent, with square ends", async () => {
+  const xs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
+  const { h } = await inked([line("h_hl", "highlighter", xs.map((x) => [x, 0.5]))]);
+  const [hl] = strokeEls(h);
+  assert.equal(hl.cls, "ink-stroke filled highlighter");
+  const W = h.lex("state").pages[1].base.width;
+  assert.equal(Math.abs(thickness(hl.d) - 0.01 * W) < 1, true, `${thickness(hl.d)} vs ${0.01 * W}`);
+});
+
+test("drawing shows the smooth stroke live, and saves the same points as before", async () => {
+  const { h, asked } = await inked([]);
+  h.$("#ink-fab").click();
+  const pts = [[0.2, 0.5], [0.3, 0.52], [0.4, 0.5], [0.5, 0.48]];
+  ptr(h, 2, "pointerdown", pts[0]);
+  for (const pt of pts.slice(1)) ptr(h, 2, "pointermove", pt);
+  await h.settle(5);
+  const live = layer(h, 2).querySelector(".ink-stroke.live");
+  assert.equal(live.getAttribute("class"), "ink-stroke filled pen live");
+  ptr(h, 2, "pointerup", pts[3]);
+  await h.settle(10);
+  const saved = posts(asked).at(-1).body;
+  assert.deepEqual(plain(saved.strokes[0].points), pts);
+});
+
+test("without the library, strokes are drawn as before", async () => {
+  const { h } = await reader([CIRCLE]); // no perfect-freehand in this page
+  const [pen] = strokeEls(h);
+  assert.equal(pen.cls, "ink-stroke pen");
+  assert.equal(pen.stroke, "#c0392b");
+});

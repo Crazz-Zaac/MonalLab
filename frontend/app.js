@@ -3775,10 +3775,66 @@ function inkPathEl(d, stroke, widthPx) {
   return path;
 }
 
-function inkStrokeEl(stroke, W, H) {
+function inkStrokeEl(stroke, W, H, live = false) {
   const pts = stroke.points;
+  if (!INK_SHAPES.has(stroke.tool)) {
+    const d = inkFreehandPath(stroke, W, H, live);
+    if (d) return inkFillEl(d, stroke);
+  }
   if (stroke.tool === "pen" && pts.length > 1 && pts[0].length > 2) return inkPressureEl(stroke, W, H);
   return inkPathEl(inkShapePath(stroke, W, H), stroke, stroke.width * W);
+}
+
+// Pen and highlighter strokes as ink (#152): perfect-freehand turns the points
+// into the outline of a smooth stroke, which is filled. The pen follows the
+// stylus's pressure where it was recorded (#122) and, for a mouse or a finger,
+// a pressure simulated from speed, so a quick stroke thins and tapers; it
+// narrows to its end as a pen lifts. The highlighter is a flat, even band
+// with square ends. At pressure 0.5 (and at a steady speed) the band is the
+// chosen width, as before. Nothing stored changes: the points (and pressure)
+// are what is saved, so old marks redraw the new way. "" without the library.
+function inkFreehandPath(stroke, W, H, live = false) {
+  const pf = window.PerfectFreehand;
+  if (!pf || typeof pf.getStroke !== "function" || !stroke.points.length) return "";
+  const size = Math.max(stroke.width * W, 0.5);
+  const real = stroke.tool === "pen" && stroke.points[0].length > 2;
+  const pts = stroke.points.map((p) => (real ? [p[0] * W, p[1] * H, p[2]] : [p[0] * W, p[1] * H]));
+  const opts = stroke.tool === "highlighter"
+    ? { size, thinning: 0, smoothing: 0.5, streamline: 0.4, simulatePressure: false,
+      start: { cap: false }, end: { cap: false }, last: !live }
+    : { size, thinning: 0.55, smoothing: 0.55, streamline: 0.45, simulatePressure: !real,
+      start: { cap: true, taper: 0 }, end: { cap: true, taper: live ? 0 : size * 3 }, last: !live };
+  let outline;
+  try {
+    outline = pf.getStroke(pts, opts);
+  } catch (e) {
+    return "";
+  }
+  return inkOutlinePath(outline);
+}
+
+// An outline (a closed polygon) as a smooth SVG path: quadratic curves through
+// the midpoints of its edges, as perfect-freehand's own example draws it.
+function inkOutlinePath(points) {
+  if (!points || points.length < 2) return "";
+  const f = (n) => Math.round(n * 100) / 100;
+  if (points.length < 4) return "M" + points.map(([x, y]) => `${f(x)} ${f(y)}`).join("L") + "Z";
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  let d = `M${f(points[0][0])} ${f(points[0][1])}`;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length], m = mid(a, b);
+    d += `Q${f(a[0])} ${f(a[1])} ${f(m[0])} ${f(m[1])}`;
+  }
+  return d + "Z";
+}
+
+function inkFillEl(d, stroke) {
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", d);
+  path.setAttribute("fill", stroke.color);
+  path.setAttribute("stroke", "none");
+  path.setAttribute("class", "ink-stroke filled " + stroke.tool);
+  return path;
 }
 
 // Pen pressure (#122) sets the width: 0.6x the chosen width at the lightest
@@ -4028,7 +4084,7 @@ function touchSpread() {
 function renderLiveStroke(p) {
   const d = ink.drawing;
   if (!d || !p.inkLayer) return;
-  const el = inkStrokeEl(d.stroke, p.base.width, p.base.height);
+  const el = inkStrokeEl(d.stroke, p.base.width, p.base.height, true);
   el.classList.add("live");
   if (d.el && d.el.parentNode) d.el.replaceWith(el); else p.inkLayer.append(el);
   d.el = el;
