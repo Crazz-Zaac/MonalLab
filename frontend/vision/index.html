@@ -178,6 +178,8 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .rubber{position:absolute;border:1px solid var(--acc);background:rgba(37,99,235,.12);pointer-events:none;z-index:5;border-radius:2px}
 #vtip{position:absolute;bottom:20px;transform:translateX(-50%);background:#000;border:1px solid var(--bd);border-radius:6px;padding:3px;pointer-events:none;z-index:6;
   display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.cvdb{margin-left:6px;padding:1px 7px;border-radius:99px;font-size:11px;background:#e69f00;color:#000;white-space:nowrap}.cvdb[hidden]{display:none}
+#bCvdSide[aria-pressed="true"]{outline:2px solid #e69f00;outline-offset:-2px}
 #vtip[hidden]{display:none}#vtip canvas{display:block;width:160px;height:90px;border-radius:3px}
 #vtip span{font:11px ui-monospace,Consolas,monospace;color:#fff;padding:0 2px 1px}
 dialog{border:1px solid var(--bd);border-radius:12px;background:var(--panel);color:var(--tx);padding:20px;max-width:560px;width:92vw}
@@ -357,6 +359,16 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <button type="button" id="bFit" title="Fit (F)">Fit</button>
     <button type="button" id="bOne" title="Actual pixels (Z)">1:1</button>
     <span id="zl" class="mut" style="min-width:44px;text-align:right"></span>
+    <select id="cvd" aria-label="Colour vision: normal" title="See the images as someone with a colour vision deficiency would (Machado et al. 2009)">
+      <option value="normal">Colour vision: normal</option>
+      <option value="protanopia">Protanopia (no red cones)</option>
+      <option value="deuteranopia">Deuteranopia (no green cones)</option>
+      <option value="tritanopia">Tritanopia (no blue cones)</option>
+      <option value="protanomaly">Protanomaly (weak red)</option>
+      <option value="deuteranomaly">Deuteranomaly (weak green, most common)</option>
+      <option value="greyscale">Greyscale (achromatopsia)</option>
+    </select>
+    <button type="button" id="bCvdSide" aria-pressed="false" title="The active image twice, in sync: the original beside the simulation">Original vs simulated</button>
     <button type="button" id="bView" class="more" title="Crosshair, pixels, adjust, export">View ▾</button>
     <span class="sp"></span>
     <button type="button" id="bFull" title="Fullscreen (Shift+F)">Fullscreen</button>
@@ -635,7 +647,7 @@ const coll=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const S={items:[],byId:new Map(),view:[],pos:new Map(),lview:[],lpos:new Map(),dirSel:'',ltOpen:loadSet('lc-ltopen'),ltSeen:loadSet('lc-ltseen'),nameIdx:new Map(),sel:new Set(),anchor:null,q:'',fext:'',filt:'all',sort:'name',ts:150,
   mode:'lib',n:2,active:0,sync:true,shared:{z:1,cx:.5,cy:.5},step:'all',cmp:'grid',mix:.5,stack:false,
-  tool:'pan',color:INK[0],lw:3,mirror:false,cross:false,px:false,adj:[100,100,100,0],hover:null,draft:null,undo:[],blinkT:0,
+  tool:'pan',color:INK[0],lw:3,mirror:false,cross:false,px:false,adj:[100,100,100,0],cvd:'normal',cvdSide:false,hover:null,draft:null,undo:[],blinkT:0,
   roots:[],auto:true,pickedFolder:false};
 let nextId=1;
 
@@ -1072,7 +1084,7 @@ const logical=()=>panes.slice(0,S.n);
 const vis=()=>panes.filter(P=>!P.el.hidden);
 function mkPane(i){
   const el=document.createElement('div');el.className='pane';
-  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span></div><div class="vp"><div class="stage" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty"><div class="dz">Click an image in the list,<br>or drop images here</div></div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
+  el.innerHTML=`<div class="ph"><span class="tag" style="background:${COLORS[i]}">${i+1}</span><button type="button" aria-label="Previous image" data-a="prev" title="Previous">◀</button><span class="pn">Empty</span><button type="button" aria-label="Next image" data-a="next" title="Next">▶</button><button type="button" aria-label="Flag this image" data-a="flag" class="flag" title="Flag (P)">⚑</button><button type="button" aria-label="Move this image to the trash" data-a="del" class="danger" title="Move this file to the trash (Shift+Delete). Undo with Ctrl+Z">🗑</button><span class="stars" title="Rating (1–5, 0 clears)">${'<i>★</i>'.repeat(5)}</span><span class="cvdb" hidden></span></div><div class="vp"><div class="stage" hidden><canvas class="dcv" hidden></canvas></div><canvas class="ov"></canvas><div class="swl" hidden></div><div class="cx" hidden></div><div class="cy" hidden></div><div class="empty"><div class="dz">Click an image in the list,<br>or drop images here</div></div></div><div class="info"><span class="im">—</span><span class="rd"></span></div>`;
   const P={i,el,id:null,dir:null,url:null,w:0,h:0,g:null,view:{z:1,cx:.5,cy:.5},vp:$('.vp',el),stage:$('.stage',el),ia:null,ib:null,dcv:$('.dcv',el),ov:$('.ov',el),
     swl:$('.swl',el),cx:$('.cx',el),cy:$('.cy',el),empty:$('.empty',el),pn:$('.pn',el),tag:$('.tag',el),im:$('.im',el),rd:$('.rd',el),flagB:$('.flag',el),stars:$('.stars',el)};
   panes.push(P);const vp=P.vp;
@@ -1209,8 +1221,42 @@ function openCompare(ids){setMode('cmp');if(!ids.length)return;
 
 /* ---------- compare modes ---------- */
 const cols=()=>S.stack&&S.n<=3?1:S.n<=3?S.n:S.n===4?2:3;
-function filt(){const a=S.adj,f=[];if(a[0]!==100)f.push(`brightness(${a[0]}%)`);if(a[1]!==100)f.push(`contrast(${a[1]}%)`);if(a[2]!==100)f.push(`saturate(${a[2]}%)`);if(a[3])f.push(`invert(${a[3]}%)`);
-  if(S.cmp==='diff')f.push(`brightness(${(1+S.mix*15).toFixed(2)})`);return f.join(' ')}
+/* Colour-vision simulation (#103): Machado, Oliveira & Fernandes (2009),
+   "A physiologically-based model for simulation of color vision deficiency",
+   their precomputed matrices (Table 1: severity 1.0 for the -opias, 0.6 for
+   the -omalies). They apply to linear RGB: color-interpolation-filters
+   "linearRGB" makes the filter decode sRGB, apply the matrix and encode it
+   again, per pixel on the GPU, so a 4000×4000 image doesn't stall anything
+   and zoom and pan stay as they are. Greyscale: linear-light luminance (Rec. 709). */
+const CVD={
+  protanopia:['Protanopia',[.152286,1.052583,-.204868,.114503,.786281,.099216,-.003882,-.048116,1.051998]],
+  deuteranopia:['Deuteranopia',[.367322,.860646,-.227968,.280085,.672501,.047413,-.011820,.042940,.968881]],
+  tritanopia:['Tritanopia',[1.255528,-.076749,-.178779,-.078411,.930809,.147602,.004733,.691367,.303900]],
+  protanomaly:['Protanomaly',[.385450,.769005,-.154455,.100526,.829802,.069673,-.007442,-.022190,1.029632]],
+  deuteranomaly:['Deuteranomaly',[.498864,.674741,-.173604,.205199,.754872,.039929,-.011131,.030969,.980162]],
+  greyscale:['Greyscale',[.2126,.7152,.0722,.2126,.7152,.0722,.2126,.7152,.0722]]};
+(function cvdFilters(){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('width','0');svg.setAttribute('height','0');svg.setAttribute('aria-hidden','true');svg.style.position='absolute';
+  for(const[id,[,m]]of Object.entries(CVD)){const f=document.createElementNS(ns,'filter'),c=document.createElementNS(ns,'feColorMatrix');
+    f.id='cvd-'+id;f.setAttribute('color-interpolation-filters','linearRGB');c.setAttribute('type','matrix');
+    c.setAttribute('values',[0,1,2].map(r=>m.slice(r*3,r*3+3).join(' ')+' 0 0').join(' ')+' 0 0 0 1 0');f.append(c);svg.append(f)}
+  document.body.append(svg)})();
+/* Simulated on this pane? In "original vs simulated" the first pane stays as it is. */
+const cvdOn=P=>S.cvd!=='normal'&&!(S.cvdSide&&P&&P.i===0);
+function filt(P){const a=S.adj,f=[];if(a[0]!==100)f.push(`brightness(${a[0]}%)`);if(a[1]!==100)f.push(`contrast(${a[1]}%)`);if(a[2]!==100)f.push(`saturate(${a[2]}%)`);if(a[3])f.push(`invert(${a[3]}%)`);
+  if(S.cmp==='diff')f.push(`brightness(${(1+S.mix*15).toFixed(2)})`);if(cvdOn(P))f.push(`url(#cvd-${S.cvd})`);return f.join(' ')}
+function cvdUI(){const sel=$('#cvd'),name=S.cvd==='normal'?'normal':CVD[S.cvd][0];sel.value=S.cvd;sel.setAttribute('aria-label','Colour vision: '+name);
+  const b=$('#bCvdSide');b.setAttribute('aria-pressed',String(!!S.cvdSide));b.disabled=S.cvd==='normal';
+  panes.forEach(P=>{const t=$('.cvdb',P.el);if(!t)return;const on=cvdOn(P)&&!P.el.hidden;t.hidden=!on;t.textContent=on?CVD[S.cvd][0]:'';
+    if(S.cvdSide&&P.i===0&&S.cvd!=='normal'){t.hidden=false;t.textContent='Original'}})}
+function setCvd(v){S.cvd=CVD[v]?v:'normal';if(S.cvd==='normal')S.cvdSide=false;applyMode();cvdUI();
+  toast(S.cvd==='normal'?'Colour vision: normal':S.cvd==='greyscale'?'Showing greyscale (luminance)':'Simulating '+CVD[S.cvd][0].toLowerCase()+' (Machado et al. 2009)')}
+/* The active image twice, side by side and in sync: original left, simulation right. */
+function cvdSide(on){if(on&&S.cvd==='normal')return;S.cvdSide=on;
+  if(on){const A=panes[S.active],id=A&&A.id!=null?A.id:panes[0].id;if(S.cmp!=='grid'){S.cmp='grid';$('#cmode').value='grid'}
+    S.n=Math.max(S.n,2);$('#npanes').value=S.n;applyMode();if(id!=null){setPane(panes[0],id);setPane(panes[1],id)}
+    if(!S.sync)setSync(true)}
+  applyMode();cvdUI()}
 function mixLabel(){const m=S.mix;$('#mixLbl').textContent={swipe:'Split '+Math.round(m*100)+'%',blend:'Image 2 at '+Math.round(m*100)+'%',blink:'Every '+Math.round(100+m*1400)+' ms',diff:'Amplify ×'+(1+m*15).toFixed(1),map:'Threshold '+Math.round(m*64)}[S.cmp]||''}
 function setMix(v){S.mix=v;$('#mix').value=v;applyMode()}
 let mapT=0;
@@ -1226,7 +1272,7 @@ function applyMode(){const ovl=S.cmp!=='grid',A=panes[0],B=panes[1];if(ovl&&S.n<
       if(S.cmp==='blend')A.ib.style.opacity=S.mix;
       if(S.cmp==='diff')A.ib.style.mixBlendMode='difference';
       if(S.cmp==='blink')S.blinkT=setInterval(()=>{A.ib.hidden=!A.ib.hidden;const k=A.ib.hidden?0:1;A.tag.textContent=k+1;A.tag.style.background=COLORS[k]},100+S.mix*1400)}}
-  const f=filt();panes.forEach(P=>P.stage.style.filter=f||'none');
+  panes.forEach(P=>P.stage.style.filter=filt(P)||'none');if($('#cvd'))cvdUI();
   $('#panes').classList.toggle('px',S.px);logical().forEach(hdr);syncRows();requestPlace()}
 function diffMap(){const A=panes[0],B=panes[1];if(S.cmp!=='map'||!A.w||!B.w||!A.ia||!B.ia||!B.ia.complete)return;
   const k=Math.min(1,Math.sqrt(4e6/(A.w*A.h))),w=Math.max(1,Math.round(A.w*k)),h=Math.max(1,Math.round(A.h*k)),c=A.dcv;c.width=w;c.height=h;
@@ -1329,10 +1375,10 @@ async function overwriteAnnotated(P,o,type){const r=rootOf(o);if(!r||!await canW
   catch(e){toast('Not saved: '+e.message+'. The original was left as it was.')}}
 function exportView(){const host=$('#panes'),hr=host.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1),c=document.createElement('canvas');
   c.width=Math.round(hr.width*d);c.height=Math.round(hr.height*d);const x=c.getContext('2d');x.scale(d,d);
-  x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||'#fff';x.fillRect(0,0,hr.width,hr.height);const f=filt(),B=panes[1];
+  x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()||'#fff';x.fillRect(0,0,hr.width,hr.height);const B=panes[1];
   for(const P of vis()){const o=S.byId.get(P.id);if(!o||!P.w)continue;const r=P.vp.getBoundingClientRect(),ox=r.left-hr.left,oy=r.top-hr.top,g=geom(P),dx=ox+g.x,dy=oy+g.y,dw=P.w*g.s,dh=P.h*g.s;
     x.save();x.beginPath();x.rect(ox,oy,r.width,r.height);x.clip();x.fillStyle=getComputedStyle(P.vp).backgroundColor;x.fillRect(ox,oy,r.width,r.height);
-    x.imageSmoothingEnabled=!S.px;x.filter=f||'none';
+    x.imageSmoothingEnabled=!S.px;x.filter=filt(P)||'none';
     if(S.cmp==='map'&&!P.dcv.hidden)x.drawImage(P.dcv,dx,dy,dw,dh);
     else{x.drawImage(P.ia,dx,dy,dw,dh);
       if(S.cmp!=='grid'&&B.w&&!(S.cmp==='blink'&&P.ib.hidden)){x.save();
@@ -1874,6 +1920,8 @@ function init(){
   $('#bFit').onclick=fit;$('#bOne').onclick=oneToOne;
   const cross=()=>{S.cross=!S.cross;$('#bCross').classList.toggle('on',S.cross);drawHover()};$('#bCross').onclick=cross;
   $('#bPx').onclick=e=>{S.px=!S.px;e.target.classList.toggle('on',S.px);$('#panes').classList.toggle('px',S.px)};
+  $('#cvd').onchange=e=>setCvd(e.target.value);
+  $('#bCvdSide').onclick=()=>cvdSide(!S.cvdSide);
   $('#bView').onclick=e=>popup(e.currentTarget,$('#popView'));
   // Anchor to the View button, not the menu item (which is hidden as the menu closes).
   $('#bAdj').onclick=()=>popup($('#bView'),$('#popAdj'));$('#bExp').onclick=()=>popup($('#bView'),$('#popExp'));
