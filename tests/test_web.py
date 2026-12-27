@@ -117,17 +117,18 @@ def test_vision_page_served(tmp_path):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
 
-    # The library's left navigation reaches every view and Vision's workspaces,
+    # The library's left navigation reaches every view and Visualization's workspaces,
     # which open in the app beside the menu (a frame of /vision/)…
     library = client.get("/").text
     for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
-                 'href="#/vision/images"', 'href="#/vision/compare"', 'href="#/vision/videos"',
+                 'href="#/visualization/browse"', 'href="#/visualization/compare"',
+                 'href="#/visualization/videos"',
                  'id="vision-frame"'):
         assert href in library
-    # …so Vision has no menu of its own, and opened on its own it moves into
+    # …so the page has no menu of its own, and opened on its own it moves into
     # the app at the same workspace.
     assert "spacebar" not in r.text and 'id="bTheme"' not in r.text
-    assert 'location.replace("../#/vision/" + m)' in r.text
+    assert 'location.replace("../#/visualization/" + m)' in r.text
     # It opens the workspace named in its URL, and tells the app of a switch.
     assert "#compare" in r.text and "hashchange" in r.text and "monalVision" in r.text
 

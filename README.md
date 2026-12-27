@@ -202,14 +202,15 @@ credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures t
 
 ## Experiments
 
-Beside Literature, the **Experiments** space holds Vision and your research runs:
+Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)
+and Visualization:
 
 - **Experiment log** — one entry per run or study: question, settings, results (and a small
   table), notes, status. Compare runs side by side (differences marked), log a run from a
   file a script writes (`{"settings": {...}, "results": {...}}` JSON, or a `key,value` CSV),
   and export the log as CSV or Markdown with `[@key]` citations.
 - **Datasets** — source, version, licence, size, notes, and the experiments that use each.
-  A Vision folder can be registered as a dataset.
+  A folder opened in Visualization can be registered as a dataset.
 - Both link to papers, highlights and claims; a paper's Info tab and a claim card list the
   experiments and datasets that use them. Stored as `experiments/*.json` and
   `datasets/*.json` beside `matrix.json`, one file each.
@@ -261,23 +262,26 @@ To give the page more width, collapse the left menu to an icon rail (`L`, or
 remembered across reloads. In fit-to-width or fit-page mode, the page re-fits to
 the new width.
 
-## Vision tool (optional)
+## Visualization
 
-The app's Experiments space holds **MonalLab Vision**
-(`http://127.0.0.1:8787/#/vision/images`): a browser-only tool for reviewing computer
-vision outputs. It compares images side by side, reviews videos and extracts
-frames, and saves annotated images. It reads folders straight from disk through
+The app's Experiments space holds, below the experiment log and datasets,
+**Visualization** (`http://127.0.0.1:8787/#/visualization/browse`): where you look
+at what a run produced. Point it at a run's output folder (it stays in sync as
+new plots are written) or add files for the session, then compare plots side
+by side across runs or settings, annotate them and save the annotated images.
+It also reviews videos and extracts frames. It reads folders straight from disk through
 the browser's File System Access API (Chromium-based browsers; others fall back
 to a folder upload). Nothing is uploaded to the server: the page is static and
 makes no network calls.
 
 ```bash
-monal serve --open --vision   # opens Vision directly
+monal serve --open --visualization   # opens Visualization directly
 ```
 
-Vision sits in the page beside the menu, like the other views; it keeps its
-open folders while you look at Literature. Its three workspaces (Images,
-Compare, Videos) are in the menu.
+Visualization sits in the page beside the menu, like the other views; it keeps
+its open folders while you look at Literature. Its three workspaces (Browse,
+Compare, Videos) are in the menu. The old `/vision/` and `#/vision/...`
+addresses still lead there.
 
 ## What to look for (the actual experiment)
 
@@ -333,7 +337,7 @@ frontend/              # web UI, served by `monal serve` (not bundled in the whe
   assets/              #   MonalLab logos
   vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
   vendor/katex/        #   KaTeX (MIT), renders equation highlights offline
-  vision/index.html    #   MonalLab Vision: image/video review, shown in the app at #/vision/
+  vision/index.html    #   Visualization: plots, images, videos, shown in the app at #/visualization/
 tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid

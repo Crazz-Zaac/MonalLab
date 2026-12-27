@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MonalLab Vision · computer vision review tool</title>
+<title>MonalLab Visualization · plots, images and videos</title>
 <link rel="icon" type="image/png" sizes="32x32" href="../assets/MonalLab-favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="../assets/MonalLab-favicon-16.png">
 <!-- Apply the shared theme before paint, so there's no flash and Vision opens
@@ -11,12 +11,13 @@
      name, read once so an existing choice isn't lost. Default: dark, as in the
      reader (both ignore prefers-color-scheme so the two never disagree). -->
 <script>
-  // Vision lives inside the app, in the Experiments space (#/vision/...), so
+  // This page is shown inside the app, as Visualization in the Experiments
+  // space (#/visualization/...), so
   // the menu and the other spaces stay in view. Opened on its own (an old
   // bookmark, a typed URL), it moves into the app at the same workspace.
   if (window.top === window) {
-    var m = { "#compare": "compare", "#videos": "videos" }[location.hash] || "images";
-    location.replace("../#/vision/" + m);
+    var m = { "#compare": "compare", "#videos": "videos" }[location.hash] || "browse";
+    location.replace("../#/visualization/" + m);
   }
   try {
     var t = localStorage.getItem("monal-theme") || localStorage.getItem("lc-theme");
@@ -271,7 +272,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 </head>
 <body>
 <div class="bar" id="top">
-  <div class="tabs"><button type="button" id="tLib" class="on" title="Library (G)">Library</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
+  <div class="tabs"><button type="button" id="tLib" class="on" title="Browse (G)">Browse</button><button type="button" id="tCmp" title="Compare (C)">Compare</button><button type="button" id="tVid" title="Videos">Videos</button></div>
   <button type="button" id="bFolder" class="pri" title="Open a folder in place of what is open now. It stays in sync while this page is open">Open folder</button><input type="file" id="fo" webkitdirectory multiple hidden>
   <button type="button" id="bAddF" title="Open another folder alongside the ones already open (to compare folders)">+ Add folder</button>
   <label class="fb">Add files<input type="file" id="fi" multiple accept="image/*,video/*"></label>
@@ -316,8 +317,8 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
   <div id="ltree"><div class="sh"><span class="ttl">Folders</span><button type="button" aria-label="Expand all folders" class="tb" id="ltAll" title="Expand all folders">⊞</button><button type="button" aria-label="Collapse all folders" class="tb" id="ltNone" title="Collapse all folders">⊟</button><button type="button" aria-label="Collapse the folders panel" id="ltHide" title="Collapse the panel">«</button></div><div id="ltlist"></div></div>
   <div id="grid">
     <div id="welcome"><div>
-      <h2>Drop images, videos or a folder anywhere</h2>
-      <p>Or use <b>Open folder</b> / <b>Add files</b> above. Use <b>+ Add folder</b> to load a second folder and compare the two file by file. Videos show here too (hover to preview) and play in the <b>Videos</b> tab. Nothing is uploaded; files stay on this computer. Opened folders stay in sync as you add files to them.</p>
+      <h2>Look at a run's plots: drop a folder or files anywhere</h2>
+      <p><b>Open folder</b> on a run's output directory: it stays in sync, so plots the run writes appear as they land. <b>Add files</b> keeps files for this session only. <b>+ Add folder</b> loads a second run to compare with the first, plot by plot. Videos show here too (hover to preview) and play in the <b>Videos</b> tab. Nothing is uploaded; files stay on this computer.</p>
       <p class="try"><button type="button" id="bSample">Try a sample</button> <span class="mut">Six small images and a processed version of each, drawn here in the browser, opened side by side in Compare.</span></p>
       <div id="recent" hidden></div>
     </div></div>
@@ -575,8 +576,8 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
 <dialog id="dHelp">
   <h3>Shortcuts</h3>
   <table>
-    <tr><td>G / C</td><td>Library / Compare (Videos tab: click it)</td></tr>
-    <tr><td>Click, Ctrl+click, Shift+click</td><td>Select, toggle, select a range (Library)</td></tr>
+    <tr><td>G / C</td><td>Browse / Compare (Videos tab: click it)</td></tr>
+    <tr><td>Click, Ctrl+click, Shift+click</td><td>Select, toggle, select a range (Browse)</td></tr>
     <tr><td>Enter or double-click</td><td>Open selection in Compare</td></tr>
     <tr><td>← →</td><td>Previous / next image (Shift = jump by the number of panes)</td></tr>
     <tr><td>Wheel, drag</td><td>Zoom at the cursor, pan. Middle-button drag pans while an annotation tool is active</td></tr>
@@ -585,16 +586,16 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <tr><td>V R O A D T M E</td><td>Pan, Box, Ellipse, Arrow, Draw, Text, Marker, Erase</td></tr>
     <tr><td>Ctrl+Z / Esc</td><td>Undo annotation / back to Pan</td></tr>
     <tr><td>P, 1–5, 0</td><td>Flag, rate, clear rating (active pane or selection)</td></tr>
-    <tr><td>Delete</td><td>Remove selection from the viewer (Library)</td></tr>
-    <tr><td>Copy to… / Move to…</td><td>Copy or move the selected images and videos to another folder, or to a new subfolder (Library). Flags, ratings and annotations go with them</td></tr>
-    <tr><td>+ / −, Ctrl+wheel</td><td>Zoom the Library tiles, up to one tile filling the width (also the slider)</td></tr>
-    <tr><td>⇄ Sort, then 1–9</td><td>Sort mode: each number moves the current file (Library selection, active Compare pane, playing video) into its folder and goes to the next. Esc leaves; Ctrl+Z undoes. Drag tiles onto a folder in the Folders panel to move them too</td></tr>
+    <tr><td>Delete</td><td>Remove selection from the viewer (Browse)</td></tr>
+    <tr><td>Copy to… / Move to…</td><td>Copy or move the selected images and videos to another folder, or to a new subfolder (Browse). Flags, ratings and annotations go with them</td></tr>
+    <tr><td>+ / −, Ctrl+wheel</td><td>Zoom the Browse tiles, up to one tile filling the width (also the slider)</td></tr>
+    <tr><td>⇄ Sort, then 1–9</td><td>Sort mode: each number moves the current file (Browse selection, active Compare pane, playing video) into its folder and goes to the next. Esc leaves; Ctrl+Z undoes. Drag tiles onto a folder in the Folders panel to move them too</td></tr>
     <tr><td>Ctrl+Z</td><td>Undo the last delete, sort or move (in Compare it undoes annotations first)</td></tr>
-    <tr><td>Drag on empty space</td><td>Select a rectangle of tiles in the Library (hold Ctrl or Shift to add)</td></tr>
+    <tr><td>Drag on empty space</td><td>Select a rectangle of tiles in Browse (hold Ctrl or Shift to add)</td></tr>
     <tr><td>More ▾</td><td>Less-used actions: select all, rename, download, extract frames from selected videos, remove from view, empty trash</td></tr>
     <tr><td>Folders panel</td><td>Click a folder to show only its files (subfolders included); ▸ / ▾ expands it. The Compare sidebar has the same tree (images only) and shares the selection. In the Videos tab, click a folder header to collapse it</td></tr>
     <tr><td>Hover a video</td><td>Shows the frame under the mouse: move across the tile to scrub, hold still to stay on that frame, Space plays from there. Double-click opens it in the Videos tab</td></tr>
-    <tr><td>Shift+Delete</td><td>Move files to the trash: the selection in Library, the active pane's image in Compare, the current video in Videos (also the 🗑 buttons). Ctrl+Z or Undo puts them back; More ▾ → Empty trash deletes for good. Chrome and Edge, opened folders only</td></tr>
+    <tr><td>Shift+Delete</td><td>Move files to the trash: the selection in Browse, the active pane's image in Compare, the current video in Videos (also the 🗑 buttons). Ctrl+Z or Undo puts them back; More ▾ → Empty trash deletes for good. Chrome and Edge, opened folders only</td></tr>
     <tr><td>Ctrl+S</td><td>Save annotated: write the active image with its annotations as a new file next to the original, or overwrite the original (Compare)</td></tr>
     <tr><td>↻ Sync folders</td><td>Pick up images added, changed or deleted in opened folders. With Auto-sync on this happens by itself</td></tr>
   </table>
@@ -611,7 +612,7 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <tr><td>F, double-click</td><td>Fullscreen</td></tr>
     <tr><td>Home / End</td><td>Start / end of the video</td></tr>
     <tr><td>Shift+Delete</td><td>Move the video to the trash (Ctrl+Z undoes)</td></tr>
-    <tr><td>⏬ Extract…</td><td>Save frames every N frames, every N seconds, or when the scene changes, from this video, its folder, the list or Library-selected videos</td></tr>
+    <tr><td>⏬ Extract…</td><td>Save frames every N frames, every N seconds, or when the scene changes, from this video, its folder, the list or Browse-selected videos</td></tr>
     <tr><td>⧉ Side by side</td><td>A second video next to the first. Click a pane to make it active (list, N/P, grab, marks go there). 🔗 Linked moves both; unlink to line up two cameras, link again to keep the offset</td></tr>
     <tr><td>Hover the timeline</td><td>Thumbnail of that moment</td></tr>
   </table>
@@ -881,7 +882,7 @@ const EX={busy:false,cancel:false,from:'vid'};
 function exScopes(){const out=[];const sv=S.lview.filter(o=>o.vid&&S.sel.has(o.id));
   if(V.cur)out.push(['cur','This video: '+V.cur.name,[V.cur]]);
   if(V.cur&&V.cur.dir){const same=V.list.filter(o=>o.dir===V.cur.dir);if(same.length>1)out.push(['dir','All '+same.length+' videos in '+V.cur.dir.split('/').pop()+'/',same])}
-  if(sv.length)out.push(['sel',sv.length+' video'+(sv.length===1?'':'s')+' selected in the Library',sv]);
+  if(sv.length)out.push(['sel',sv.length+' video'+(sv.length===1?'':'s')+' selected in Browse',sv]);
   if(V.view.length>1)out.push(['list','All '+V.view.length+' videos in the Videos list',V.view.slice()]);
   return out}
 function openExtract(from){if(EX.busy){$('#dExt').showModal();return}const sc=exScopes();if(!sc.length){toast('Open a folder with videos first');return}
@@ -1216,7 +1217,7 @@ function autoPair(){const A=panes[Math.min(S.active,S.n-1)],o=S.byId.get(A.id);i
 function openCompare(ids){setMode('cmp');if(!ids.length)return;
   if(ids.length===1){setPane(panes[Math.min(S.active,S.n-1)],ids[0]);return}
   S.n=Math.min(9,ids.length);$('#npanes').value=S.n;logical().forEach((P,i)=>setPane(P,ids[i]));applyMode();
-  if(ids.length>9)toast('Showing the first 9 of '+ids.length+'. Set the Library filter to “Selected”, then Shift+→ pages through the rest.')}
+  if(ids.length>9)toast('Showing the first 9 of '+ids.length+'. Set the Browse filter to “Selected”, then Shift+→ pages through the rest.')}
 
 /* ---------- compare modes ---------- */
 const cols=()=>S.stack&&S.n<=3?1:S.n<=3?S.n:S.n===4?2:3;
@@ -1813,9 +1814,9 @@ function vidKey(e,k){const sh=e.shiftKey,v=vv();
 
 /* ---------- wiring ---------- */
 function setMode(m){if(S.mode==='vid'&&m!=='vid')vv().pause();document.body.classList.toggle('vmode',m==='vid');
-  S.mode=m;try{history.replaceState(null,'',{lib:'#images',cmp:'#compare',vid:'#videos'}[m])}catch(e){}
+  S.mode=m;try{history.replaceState(null,'',{lib:'#browse',cmp:'#compare',vid:'#videos'}[m])}catch(e){}
   /* Tell the app, so its menu and address follow a switch made here. */
-  try{if(parent!==window)parent.postMessage({monalVision:{lib:'images',cmp:'compare',vid:'videos'}[m]},location.origin)}catch(e){}
+  try{if(parent!==window)parent.postMessage({monalVision:{lib:'browse',cmp:'compare',vid:'videos'}[m]},location.origin)}catch(e){}
   $('#lib').hidden=m!=='lib';$('#cmp').hidden=m!=='cmp';$('#vid').hidden=m!=='vid';
   $('#tLib').classList.toggle('on',m==='lib');$('#tCmp').classList.toggle('on',m==='cmp');$('#tVid').classList.toggle('on',m==='vid');
   if(m==='vid'){if(!V.cur&&V.view.length)openVid(V.view.find(o=>!o.bad)||V.view[0],false);else revealCur();return}
@@ -1830,8 +1831,8 @@ function init(){
   $('#swatches').innerHTML=INK.map((c,i)=>`<button type="button" aria-label="Drawing colour" class="sw${i?'':' on'}" data-c="${c}" style="background:${c}" title="Colour"></button>`).join(' ');
   new ResizeObserver(requestPlace).observe(host);
   $('#tLib').onclick=()=>setMode('lib');$('#tCmp').onclick=()=>setMode('cmp');$('#tVid').onclick=()=>setMode('vid');initVideo();
-  // The app opens a workspace by its hash: #images, #compare, #videos.
-  const modeFromHash=()=>{const m={'#images':'lib','#library':'lib','#compare':'cmp','#videos':'vid'}[location.hash];if(m&&m!==S.mode)setMode(m)};
+  // The app opens a workspace by its hash: #browse, #compare, #videos (#images, an older name).
+  const modeFromHash=()=>{const m={'#browse':'lib','#images':'lib','#library':'lib','#compare':'cmp','#videos':'vid'}[location.hash];if(m&&m!==S.mode)setMode(m)};
   modeFromHash();addEventListener('hashchange',modeFromHash);
   $('#fo').onchange=$('#fi').onchange=e=>{if(e.target.id==='fo'){S.pickedFolder=true;if(!S.foAdd)closeAll(null);syncUI()}addFiles([...e.target.files]);e.target.value=''};
   $('#bFolder').onclick=()=>pickFolder(false);$('#bAddF').onclick=()=>pickFolder(true);
