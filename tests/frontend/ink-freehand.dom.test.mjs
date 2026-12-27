@@ -92,3 +92,23 @@ test("without the library, strokes are drawn as before", async () => {
   assert.equal(pen.cls, "ink-stroke pen");
   assert.equal(pen.stroke, "#c0392b");
 });
+
+test("a stroke saved as its corners keeps them: the outline still reaches every corner", async () => {
+  // A zigzag as the server saves it (simplified to its corners, #121): the
+  // smoothing mustn't cut across the peaks (it did, rounding them, when it
+  // ran on the sparse points directly).
+  const zig = [[0.1, 0.6], [0.2, 0.4], [0.3, 0.6], [0.4, 0.4], [0.5, 0.6], [0.6, 0.4]];
+  const { h } = await inked([line("h_zig", "pen", zig)]);
+  const [pen] = strokeEls(h);
+  const W = h.lex("state").pages[1].base.width, H = h.lex("state").pages[1].base.height;
+  const pts = [...pen.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const size = 0.01 * W;
+  for (const [x, y] of zig.slice(1, -1)) {
+    const near = Math.min(...pts.map(([px, py]) => Math.hypot(px - x * W, py - y * H)));
+    assert.equal(near <= size, true, `corner (${x}, ${y}) is ${near.toFixed(1)} px from the ink`);
+  }
+  // A mouse stroke is the chosen width along its length (no thinning from
+  // "speed" the saved points no longer have).
+  const mid = pts.filter(([px]) => Math.abs(px - 0.25 * W) < 2).map(([, py]) => py);
+  assert.equal(mid.length >= 2, true);
+});
