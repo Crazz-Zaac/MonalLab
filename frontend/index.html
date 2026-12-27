@@ -148,27 +148,32 @@
       </div>
 
       <!-- Collapse to an icon rail (#82). The visible text is the accessible
-           name; app.js swaps it between "Collapse" and "Expand menu". -->
+           name; app.js swaps it between "Collapse" and "Expand menu". Trash,
+           Settings and the theme sit at the foot of the space strip. -->
       <div class="nav-foot">
-        <a id="nav-trash-link" class="nav-toggle navlink-trash" href="#/trash" data-view="trash"
-           title="Deleted papers, PDFs and highlights"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span> <span class="nt-label">Trash</span></a>
-        <!-- Settings: Ollama, the search index (and Reindex), the library on disk,
-             theme and shortcuts. Marked (data-degraded) when search is degraded. -->
-        <a id="nav-settings-link" class="nav-toggle navlink-trash" href="#/settings" data-view="settings"
-           title="Settings: services, search index, library, shortcuts"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span> <span class="nt-label">Settings</span></a>
-        <!-- No aria-label: the visible text ("Dark") is the accessible name, and
-             setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
-             leaves the screen but stays the name. -->
-        <button id="theme" class="nav-toggle" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span> <span class="nt-label">Dark</span></button>
         <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
                 aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
       </div>
       </div>
+      <!-- The strip's foot: Trash, Settings and the theme, the same in every
+           space (the menu's own foot keeps only Collapse). -->
+      <div class="strip-foot">
+        <a id="nav-trash-link" class="strip-btn" href="#/trash" data-view="trash"
+           title="Deleted papers, PDFs and highlights"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span><span class="nt-label">Trash</span></a>
+        <!-- Settings: Ollama, the search index (and Reindex), the library on disk,
+             theme and shortcuts. Marked (data-degraded) when search is degraded. -->
+        <a id="nav-settings-link" class="strip-btn" href="#/settings" data-view="settings"
+           title="Settings: services, search index, library, shortcuts"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span class="nt-label">Settings</span></a>
+        <!-- No aria-label: the visible text ("Dark") is the accessible name, and
+             setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
+             leaves the screen but stays the name. -->
+        <button id="theme" class="strip-btn" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span><span class="nt-label">Dark</span></button>
+      </div>
     </aside>
 
     <div class="main">
-      <!-- No top bar: the page gets the height. Theme and Reindex live at the
-           foot of the menu; messages arrive as a toast (#status). No global
+      <!-- No top bar: the page gets the height. Theme, Trash and Settings
+           live at the foot of the space strip; messages arrive as a toast (#status). No global
            search box either: "/" opens the Highlights search, Ctrl K opens
            "search or jump to" (papers, highlights, actions). -->
       <div id="status" class="status toast" role="status"></div>
