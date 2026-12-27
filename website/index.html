@@ -7,6 +7,7 @@
   <meta name="description" content="MonalLab is a local-first research reader: highlight papers, search your highlights by meaning, and keep every annotation in portable JSON files on your own machine.">
   <link rel="canonical" href="https://monallab.com/">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MonalLab — a local-first reader for research papers">
@@ -100,7 +101,8 @@
     header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
     .top .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
     .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 19px; letter-spacing: -0.005em; }
-    .brand img { width: 30px; height: 30px; }
+    .brand img { width: auto; height: 46px; display: block; }
+    .brand img.brand-small { height: 34px; }
     .top nav { margin-left: auto; display: flex; gap: 22px; align-items: center; font-size: 15px; }
     .top nav a { text-decoration: none; color: var(--muted); }
     .top nav a:hover { color: var(--text); }
@@ -195,7 +197,7 @@
   <header class="top">
     <div class="wrap">
       <a class="brand" href="#" aria-label="MonalLab home">
-        <img src="assets/mark-256.png" alt="" width="30" height="30">MonalLab
+        <img src="assets/logo.svg" alt="" width="120" height="46">
       </a>
       <nav aria-label="Main">
         <a href="#search">Search by meaning</a>
@@ -372,7 +374,7 @@ monal search "context across a long sentence"</pre>
 
   <footer>
     <div class="wrap">
-      <a class="brand" href="#" aria-label="MonalLab, back to top"><img src="assets/mark-256.png" alt="" width="24" height="24" style="width:24px;height:24px">MonalLab</a>
+      <a class="brand" href="#" aria-label="MonalLab, back to top"><img class="brand-small" src="assets/logo.svg" alt="" width="89" height="34"></a>
       <nav aria-label="Footer">
         <a href="https://github.com/Crazz-Zaac/MonalLab">GitHub</a>
         <a href="https://github.com/Crazz-Zaac/MonalLab/issues">Issues</a>
