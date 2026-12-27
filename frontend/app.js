@@ -793,6 +793,62 @@ function renderCurrentView() {
   else if (currentView === "settings") renderSettingsView();
 }
 
+// ---- The app's own dialogs ----------------------------------------------------
+// confirm() and prompt() in the app's look, in place of the browser's ("127.0.0.1
+// says"): a title, the consequence below it, and a button that names the action.
+// Resolves to true / the typed text, or null for Cancel, Esc or a click outside.
+// One at a time: a second call while one is open cancels the first.
+const appDialog = { done: null, back: null };
+
+function askDialog({ title, message = "", ok = "OK", cancel = "Cancel", danger = false, input = null, label = "" }) {
+  const dlg = $("#app-dialog");
+  if (appDialog.done) appDialog.done(null);
+  $("#app-dialog-title").textContent = title;
+  $("#app-dialog-msg").textContent = message;
+  const field = $("#app-dialog-field"), box = $("#app-dialog-input");
+  field.hidden = input == null;
+  $("#app-dialog-label").textContent = label;
+  box.value = input == null ? "" : String(input);
+  const okBtn = $("#app-dialog-ok");
+  okBtn.textContent = ok;
+  okBtn.className = danger ? "danger-solid" : "primary";
+  $("#app-dialog-cancel").textContent = cancel;
+  appDialog.back = document.activeElement;
+  return new Promise((resolve) => {
+    appDialog.done = (v) => {
+      appDialog.done = null;
+      if (dlg.open) { try { dlg.close(); } catch (e) { dlg.removeAttribute("open"); } }
+      dlg.removeAttribute("open");
+      const back = appDialog.back;
+      appDialog.back = null;
+      if (back && back.isConnected !== false && typeof back.focus === "function") { try { back.focus(); } catch (e) { /* gone */ } }
+      resolve(v);
+    };
+    if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+    // The text to edit, all selected; otherwise the button that answers.
+    if (input != null) { box.focus(); try { box.select(); } catch (e) { /* no selection */ } } else okBtn.focus();
+  });
+}
+
+// true if confirmed.
+async function appConfirm(opts) { return (await askDialog(opts)) !== null; }
+// The text typed (trimmed), or null when cancelled or left empty.
+async function appPrompt(opts) {
+  const v = await askDialog({ ok: "Save", ...opts, input: opts.value ?? "" });
+  return v === null || !String(v).trim() ? null : String(v).trim();
+}
+
+$("#app-dialog-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (appDialog.done) appDialog.done($("#app-dialog-field").hidden ? true : $("#app-dialog-input").value);
+});
+$("#app-dialog-cancel").addEventListener("click", () => { if (appDialog.done) appDialog.done(null); });
+// Esc (the dialog's own cancel), and a click on the backdrop around it.
+$("#app-dialog").addEventListener("cancel", (e) => { e.preventDefault(); if (appDialog.done) appDialog.done(null); });
+$("#app-dialog").addEventListener("click", (e) => { if (e.target === $("#app-dialog") && appDialog.done) appDialog.done(null); });
+// Keys typed in it are its own: not the reader's, the map's or the shortcuts'.
+$("#app-dialog").addEventListener("keydown", (e) => e.stopPropagation());
+
 // ---- Visualization (Experiments) ---------------------------------------------
 // vision/index.html is its own page; it runs in a frame in #view-visualization so the
 // menu stays beside it. The frame is loaded on the first visit and kept, so
@@ -1191,13 +1247,14 @@ async function renderMatrixView() {
       mk("←", "Move left", () => move(-1), i === 0),
       mk("→", "Move right", () => move(1), i === columns.length - 1),
       mk("✎", "Rename", async () => {
-        const name = prompt(`Rename “${col.name}” to:`, col.name);
-        if (name == null || !name.trim()) return;
-        const next = columns.map((c, j) => (j === i ? { ...c, name: name.trim() } : c));
+        const name = await appPrompt({ title: "Rename the column", label: "Name", value: col.name, ok: "Rename" });
+        if (name == null) return;
+        const next = columns.map((c, j) => (j === i ? { ...c, name } : c));
         applyMatrix(await putColumns(next));
       }),
       mk("×", "Remove", async () => {
-        if (!confirm(`Remove the column “${col.name}”? Typed values in it are lost.`)) return;
+        if (!await appConfirm({ title: `Remove the column “${col.name}”?`, message: "The values typed in it are lost.",
+          ok: "Remove column", danger: true })) return;
         applyMatrix(await putColumns(columns.filter((_, j) => j !== i)));
       }),
     );
@@ -2928,7 +2985,8 @@ async function deleteFromLibrary(paperId, pdfOnly) {
     return;
   }
   if (!plan.files.length) { setStatus("This paper has no PDF on disk."); return; }
-  if (!confirm(deleteMessage(plan, pdfOnly))) return;
+  const [head, ...rest] = deleteMessage(plan, pdfOnly).split("\n");
+  if (!await appConfirm({ title: head, message: rest.join("\n").trim(), ok: "Move to trash", danger: true })) return;
   let out;
   try {
     out = await api(pdfOnly ? `/api/papers/${id}/pdf` : `/api/papers/${id}`, { method: "DELETE" });
@@ -4362,7 +4420,7 @@ function onEraserPointer(e, p) {
 
 async function eraseInkMark(h) {
   // A mark with a note asks first: the note goes with it.
-  if (h.note && !confirm(`Delete this mark and its note?\n\n“${h.note}”`)) {
+  if (h.note && !await appConfirm({ title: "Delete this mark and its note?", message: `“${h.note}”`, ok: "Delete", danger: true })) {
     ink.erasing = null;
     return;
   }
@@ -4395,7 +4453,7 @@ function textHighlightAt(pageNum, [x, y]) {
 }
 
 async function eraseTextHighlight(h) {
-  if (h.note && !confirm(`Delete this highlight and its note?\n\n“${h.note}”`)) {
+  if (h.note && !await appConfirm({ title: "Delete this highlight and its note?", message: `“${h.note}”`, ok: "Delete", danger: true })) {
     ink.erasing = null;
     return;
   }
@@ -9074,14 +9132,15 @@ function renderDigitizer() {
       dg.series = n; dg.selected = -1;
       dgChanged(); renderDigitizer();
     }),
-    btn("Rename", "Rename this series", () => {
-      const name = prompt("Name this series:", sr.name);
-      if (name == null || !name.trim()) return;
-      sr.name = name.trim().slice(0, 80);
+    btn("Rename", "Rename this series", async () => {
+      const name = await appPrompt({ title: "Rename the series", label: "Name", value: sr.name, ok: "Rename" });
+      if (name == null) return;
+      sr.name = name.slice(0, 80);
       dgChanged(); renderDigitizer();
     }),
-    btn("Delete", "Delete this series and its points", () => {
-      if (sr.points.length && !confirm(`Delete “${sr.name}” and its ${plural(sr.points.length, "point")}?`)) return;
+    btn("Delete", "Delete this series and its points", async () => {
+      if (sr.points.length && !await appConfirm({ title: `Delete “${sr.name}” and its ${plural(sr.points.length, "point")}?`,
+        ok: "Delete series", danger: true })) return;
       entry.series.splice(dg.series, 1);
       if (!entry.series.length) entry.series.push({ name: "Series 1", color: DG_SERIES_COLORS[0], points: [] });
       dg.series = Math.min(dg.series, entry.series.length - 1); dg.selected = -1;
