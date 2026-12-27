@@ -1,7 +1,7 @@
 /**
  * The app's own confirm and prompt (askDialog) in place of the browser's,
  * through the real index.html: what they show, what each way of closing
- * answers, and that deleting an experiment asks through it.
+ * answers. Deleting an experiment needs no dialog: it is two clicks and can be undone.
  *
  * Assertions compare strings, numbers and booleans only, never elements.
  */
@@ -65,7 +65,7 @@ test("a prompt shows the current value and gives back what was typed, trimmed; e
   assert.equal(await answer, null);
 });
 
-test("deleting an experiment asks in the app's dialog, and Cancel keeps it", async () => {
+test("deleting an experiment opens no dialog: it arms on the first click, then goes to the trash with Undo", async () => {
   const h = await app();
   const item = { schema_version: 1, id: "run-3", title: "Run 3", date: "", status: "done", question: "", settings: [], results: [],
     table: null, notes: "", outputs: "", datasets: [], links: [], created_at: "x", updated_at: "x" };
@@ -84,14 +84,11 @@ test("deleting an experiment asks in the app's dialog, and Cancel keeps it", asy
   const del = [...h.document.querySelectorAll("#ex-body button")].find((b) => b.textContent === "Delete experiment");
   del.click();
   await h.settle(3);
-  assert.equal(isOpen(h), true);
-  assert.equal(h.$("#app-dialog-title").textContent, "Delete “Run 3”?");
-  h.$("#app-dialog-cancel").click();
-  await h.settle(3);
+  assert.equal(isOpen(h), false);
+  assert.equal(del.textContent, "Delete?");
   assert.deepEqual(deletes, []);
   del.click();
-  await h.settle(3);
-  h.$("#app-dialog-form").dispatchEvent(h.makeEvent("submit"));
   await h.settle(5);
+  assert.equal(isOpen(h), false);
   assert.deepEqual(deletes, ["/api/experiments/run-3"]);
 });
