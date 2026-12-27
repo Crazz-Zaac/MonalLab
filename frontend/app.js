@@ -2966,7 +2966,7 @@ function setChildren(node, ...kids) {
   node.append(...kids);
 }
 
-const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only" };
+const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only", experiment: "Experiment", dataset: "Dataset" };
 const trashView = { days: null, count: 0 };
 
 function daysLeft(m, now = Date.now()) {
@@ -3015,6 +3015,9 @@ function trashRow(m) {
   } else {
     body.append(el("div", "tr-title", m.title || m.paper_id));
     if (m.kind === "paper" && m.n_highlights) body.append(el("div", "tr-from", `with ${plural(m.n_highlights, "highlight")}`));
+    if (m.kind === "dataset" && (m.used_by || []).length) {
+      body.append(el("div", "tr-from", `used by ${plural(m.used_by.length, "experiment")}; Restore links it to them again`));
+    }
   }
   const when = el("div", "tr-when", `Deleted ${timeAgo(Date.parse(m.deleted_at)).toLowerCase()}`);
   const left = daysLeft(m);
@@ -3063,6 +3066,14 @@ $("#tr-empty").addEventListener("click", () => confirmStrip($("#tr-empty").close
 // view that shows it up to date. Says when search needs a Reindex.
 async function restoreEntry(entry, paperId) {
   const r = await api(`/api/trash/${encodeURIComponent(entry)}/restore`, { method: "POST" });
+  if (r.kind === "experiment" || r.kind === "dataset") {
+    // Back in its list (and a dataset on the experiments that used it).
+    if (currentView === "experiments") await renderExperimentsView();
+    else if (currentView === "datasets") await renderDatasetsView();
+    if (currentView === "trash") await renderTrashView();
+    setStatus(`Restored “${r.title}”.`);
+    return r;
+  }
   if (r.kind === "highlight") {
     if (state.paperId === paperId && state.paper) await refreshCurrentPaperMeta(); // also the library
     else await refreshLibrary();
@@ -9217,6 +9228,56 @@ const exButton = (label, title, fn, cls) => {
   return b;
 };
 
+// Delete an experiment or a dataset: two clicks, as a highlight's Delete (the
+// first arms it, the second deletes; it disarms after 4 s). It goes to the
+// trash, so the message offers Undo and the Trash page Restore.
+function exDeleteButton(kind, items, label, onDone, cls = "ex-del-row") {
+  const coll = kind === "experiment" ? "experiments" : "datasets";
+  const b = el("button", "danger " + cls, label);
+  b.type = "button";
+  const name = () => {
+    const list = items();
+    return list.length === 1 ? `“${list[0].title || list[0].name}”` : plural(list.length, kind);
+  };
+  const idle = () => { b.classList.remove("confirm"); b.textContent = label; b.title = `Move ${name()} to the trash`; };
+  idle();
+  b.setAttribute("aria-label", typeof label === "string" && items().length === 1 ? `${label} ${items()[0].title || items()[0].name}` : label);
+  let disarm = null;
+  b.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const list = items();
+    if (!list.length) return;
+    if (!b.classList.contains("confirm")) {
+      b.classList.add("confirm");
+      b.textContent = list.length === 1 ? "Delete?" : `Delete ${plural(list.length, kind)}?`;
+      b.title = "Click again to move it to the trash";
+      disarm = setTimeout(idle, 4000);
+      return;
+    }
+    clearTimeout(disarm);
+    b.disabled = true;
+    const done = [];
+    for (const it of list) {
+      try {
+        const r = await api(`/api/${coll}/${encodeURIComponent(it.id)}`, { method: "DELETE" });
+        done.push(r);
+      } catch (e) {
+        setStatus(`could not delete ${it.title || it.name}: ${e.message}`, "error");
+      }
+    }
+    if (exView.item && done.some((r) => r.deleted === exView.item.id)) {
+      clearTimeout(exView.saveTimer);
+      exView.saveTimer = null;
+      exView.item = null;
+    }
+    for (const r of done) exView.selected.delete(r.deleted);
+    await onDone(done);
+    if (done.length === 1) showUndo(`Moved “${done[0].title}” to the trash.`, done[0].entry);
+    else if (done.length) setStatus(`Moved ${plural(done.length, kind)} to the trash. Restore them from Trash.`);
+  });
+  return b;
+}
+
 function exStatusBadge(status) {
   return el("span", `ex-status ex-${status}`, EX_STATUS[status] || status);
 }
@@ -9276,6 +9337,10 @@ async function renderExperimentsView() {
   cmp.disabled = ids().length < 2;
   cmp.textContent = ids().length ? `Compare ${ids().length}` : "Compare";
   bar.append(cmp);
+  const ticked = () => ids().map((id) => exView.list.find((e) => e.id === id)).filter(Boolean);
+  const delSel = exDeleteButton("experiment", ticked, "Delete ticked", () => renderExperimentsView(), "ex-del-sel");
+  delSel.disabled = !ids().length;
+  bar.append(delSel);
   body.append(bar);
 
   const shown = exView.list.filter((e) => exView.status === "all" || e.status === exView.status);
@@ -9286,7 +9351,7 @@ async function renderExperimentsView() {
   }
   const table = el("table", "ex-table");
   const head = el("tr");
-  for (const t of ["", "Experiment", "Date", "Status", "Question", "Datasets", "Sources"]) head.append(el("th", null, t));
+  for (const t of ["", "Experiment", "Date", "Status", "Question", "Datasets", "Sources", ""]) head.append(el("th", null, t));
   table.append(el("thead"));
   table.firstChild.append(head);
   const tb = el("tbody");
@@ -9296,12 +9361,13 @@ async function renderExperimentsView() {
     const tick = el("input");
     tick.type = "checkbox";
     tick.checked = exView.selected.has(e.id);
-    tick.setAttribute("aria-label", `Compare ${e.title}`);
+    tick.setAttribute("aria-label", `Select ${e.title}`);
     tick.addEventListener("change", () => {
       if (tick.checked) exView.selected.add(e.id); else exView.selected.delete(e.id);
       const n = ids().length;
       cmp.disabled = n < 2;
       cmp.textContent = n ? `Compare ${n}` : "Compare";
+      delSel.disabled = !n;
     });
     const td0 = el("td");
     td0.append(tick);
@@ -9314,6 +9380,9 @@ async function renderExperimentsView() {
     tr.append(td0, td1, el("td", "ex-date", e.date || "—"), td3, el("td", "ex-q", e.question || ""),
       el("td", null, e.datasets.map((d) => dsName.get(d) || d).join(", ")),
       el("td", "ex-n", String(e.links.length || "")));
+    const tdDel = el("td", "ex-row-acts");
+    tdDel.append(exDeleteButton("experiment", () => [e], "Delete", () => renderExperimentsView()));
+    tr.append(tdDel);
     tb.append(tr);
   }
   table.append(tb);
@@ -9669,7 +9738,9 @@ async function renderExEditor(body, kind, id) {
   state_.setAttribute("aria-live", "polite");
   exView.saveEl = state_;
   const top = el("div", "ex-top");
-  top.append(back, state_);
+  const delTop = exDeleteButton(kind, () => [item], kind === "experiment" ? "Delete experiment" : "Delete dataset",
+    () => { location.hash = "#/" + coll; }, "ex-del-top");
+  top.append(back, state_, delTop);
   body.append(top);
   const form = el("div", "ex-form");
 
@@ -9786,17 +9857,6 @@ async function renderExEditor(body, kind, id) {
       window.location.setAttribute("href", `/api/experiments/export?format=md&ids=${encodeURIComponent(item.id)}`);
     }));
   }
-  const del = exButton(kind === "experiment" ? "Delete experiment" : "Delete dataset", null, async () => {
-    if (!confirm(`Delete “${item.title || item.name}”? Its file goes; the papers and claims it links stay.`)) return;
-    clearTimeout(exView.saveTimer);
-    exView.saveTimer = null;
-    exView.item = null;
-    try {
-      await api(`/api/${coll}/${encodeURIComponent(item.id)}`, { method: "DELETE" });
-      location.hash = "#/" + coll;
-    } catch (e) { setStatus(e.message, "error"); }
-  }, "danger");
-  foot.append(del);
   form.append(foot);
   body.append(form);
 }
@@ -9824,7 +9884,7 @@ async function renderDatasetsView() {
   }
   const table = el("table", "ex-table");
   const head = el("tr");
-  for (const t of ["Dataset", "Source", "Version", "Licence", "Size", "Used by"]) head.append(el("th", null, t));
+  for (const t of ["Dataset", "Source", "Version", "Licence", "Size", "Used by", ""]) head.append(el("th", null, t));
   const thead = el("thead");
   thead.append(head);
   table.append(thead);
@@ -9838,6 +9898,9 @@ async function renderDatasetsView() {
     if (d.vision_folder) td.append(el("span", "ex-vision muted", ` · Vision: ${d.vision_folder}`));
     tr.append(td, el("td", "ex-q", d.source || ""), el("td", null, d.version || ""), el("td", null, d.licence || ""),
       el("td", null, d.size || ""), el("td", "ex-n", d.used_by.length ? plural(d.used_by.length, "experiment") : ""));
+    const tdDel = el("td", "ex-row-acts");
+    tdDel.append(exDeleteButton("dataset", () => [d], "Delete", () => renderDatasetsView()));
+    tr.append(tdDel);
     tb.append(tr);
   }
   table.append(tb);

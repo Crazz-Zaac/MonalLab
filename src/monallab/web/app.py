@@ -731,9 +731,14 @@ def create_app(project: Project | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail=f"no {kind} {item_id}") from e
 
         def delete_item(item_id: str) -> dict[str, Any]:
-            if not _ex().delete(proj, kind, item_id):
-                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}")
-            return {"deleted": item_id}
+            """To the trash, as a paper or a highlight goes: Undo and Restore put
+            it back (with a dataset's links to the experiments that used it)."""
+            try:
+                m = trash.delete_ex_item(proj, kind, item_id)
+            except KeyError as e:
+                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}") from e
+            return {"deleted": item_id, "entry": m["entry"], "title": m["title"],
+                    "used_by": m["used_by"]}
 
         def item_bib(item_id: str) -> Response:
             """The papers it builds on, as BibTeX, keyed as everywhere else (#59)."""
