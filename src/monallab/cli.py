@@ -7,7 +7,7 @@
     monal index                               (re)build the local index
     monal inspect db [--full]                 show what's in the local index
     monal serve [--host H --port N]           open the local reading/highlight web UI
-                                              (image/video review tool at /vision/)
+                                              (Vision, image/video review: #/vision/images)
     monal math status | download              optional equation OCR (#64)
     monal rm PAPER_ID [--pdf-only] [--yes]    move a paper (or just its PDF) to the trash
     monal trash list | restore ENTRY | empty [ENTRY] --yes
@@ -330,9 +330,9 @@ def cmd_serve(args) -> None:
     url = f"http://{args.host}:{args.port}"
     print(f"MonalLab reading UI for {proj.root}")
     print(f"  serving on {url}  (Ctrl-C to stop)")
-    print(f"  vision tool at {url}/vision/")
+    print(f"  vision tool at {url}/#/vision/images")
     if args.vision:
-        url = f"{url}/vision/"
+        url = f"{url}/#/vision/images"
     if args.open:
         import threading
         import webbrowser
@@ -728,7 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--open", action="store_true", help="open a browser tab on start")
     s.add_argument("--vision", action="store_true",
-                   help="with --open, open the Vision tool (/vision/) instead of the reader")
+                   help="with --open, open Vision (images) instead of Home")
     s.add_argument("--reload", action="store_true", help="auto-restart on code changes (dev)")
     s.set_defaults(func=cmd_serve)
 

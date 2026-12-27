@@ -263,8 +263,8 @@ the new width.
 
 ## Vision tool (optional)
 
-The same server also hosts **MonalLab Vision** at
-`http://127.0.0.1:8787/vision/`: a browser-only tool for reviewing computer
+The app's Experiments space holds **MonalLab Vision**
+(`http://127.0.0.1:8787/#/vision/images`): a browser-only tool for reviewing computer
 vision outputs. It compares images side by side, reviews videos and extracts
 frames, and saves annotated images. It reads folders straight from disk through
 the browser's File System Access API (Chromium-based browsers; others fall back
@@ -272,10 +272,12 @@ to a folder upload). Nothing is uploaded to the server: the page is static and
 makes no network calls.
 
 ```bash
-monal serve --open --vision   # opens /vision/ directly
+monal serve --open --vision   # opens Vision directly
 ```
 
-Each UI has a link in its header to the other.
+Vision sits in the page beside the menu, like the other views; it keeps its
+open folders while you look at Literature. Its three workspaces (Images,
+Compare, Videos) are in the menu.
 
 ## What to look for (the actual experiment)
 
@@ -331,7 +333,7 @@ frontend/              # web UI, served by `monal serve` (not bundled in the whe
   assets/              #   MonalLab logos
   vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
   vendor/katex/        #   KaTeX (MIT), renders equation highlights offline
-  vision/index.html    #   MonalLab Vision: self-contained image/video review (/vision/)
+  vision/index.html    #   MonalLab Vision: image/video review, shown in the app at #/vision/
 tests/
   test_schema.py       # round-trips the sidecar format
   test_seed.py         # keeps the bundled seed library schema-valid

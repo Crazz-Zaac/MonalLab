@@ -114,20 +114,20 @@
 
       </div>
 
-      <!-- Experiments: Vision is its own tool (image/video review), with its
-           three workspaces. -->
+      <!-- Experiments: Vision (image/video review) with its three workspaces,
+           shown in the page beside the menu like every other view. -->
       <div id="space-experiments" class="space-panel" role="tabpanel" aria-labelledby="space-exp" hidden>
       <div class="navsec" id="navsec-vis">Vision</div>
       <nav class="navlinks" aria-labelledby="navsec-vis">
-        <a class="navlink" href="vision/#images" title="Browse, rate, flag and sort images and videos in local folders">
+        <a class="navlink" href="#/vision/images" data-view="vision" data-vmode="images" title="Browse, rate, flag and sort images and videos in local folders">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           <span>Images</span>
         </a>
-        <a class="navlink" href="vision/#compare" title="Compare images side by side, with synced zoom and annotations">
+        <a class="navlink" href="#/vision/compare" data-view="vision" data-vmode="compare" title="Compare images side by side, with synced zoom and annotations">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg>
           <span>Compare</span>
         </a>
-        <a class="navlink" href="vision/#videos" title="Review videos frame by frame and grab frames">
+        <a class="navlink" href="#/vision/videos" data-view="vision" data-vmode="videos" title="Review videos frame by frame and grab frames">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
           <span>Videos</span>
         </a>
@@ -427,6 +427,12 @@
           </div>
           <div id="ex-body"></div>
         </div>
+      </section>
+
+      <!-- Vision runs in a frame that is loaded on the first visit and then
+           kept, so the folders open in it survive a trip to Literature. -->
+      <section id="view-vision" class="view vision-view" aria-label="Vision" hidden>
+        <iframe id="vision-frame" title="Vision: images, compare, videos"></iframe>
       </section>
 
       <section id="view-datasets" class="view page-view" aria-labelledby="ds-h" hidden>
