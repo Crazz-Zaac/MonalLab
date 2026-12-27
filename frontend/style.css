@@ -1512,6 +1512,8 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 .addp-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
 .addp-fields label { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); color: var(--muted); }
 .addp-fields label.wide { grid-column: 1 / -1; }
+/* How a paper cites (upload form, Info): a plain select that fits its column. */
+.cite-format { max-width: 100%; min-width: 0; }
 .addp-fields input, .addp-fields select {
   font: inherit; font-size: var(--fs-m); color: var(--text); background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;

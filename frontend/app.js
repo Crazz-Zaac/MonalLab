@@ -2846,6 +2846,21 @@ function renderPaperInfo() {
   row("References", c && c.byKey.size
     ? `${c.byKey.size} in the PDF's reference list (${c.style === "numeric" ? "numbered" : "author–year"})`
     : "None found in the PDF");
+  // How it cites, if known: the list above is read with that style first.
+  const fmt = citeFormatSelect(p.cite_format || "", async (v) => {
+    fmt.disabled = true;
+    try {
+      await setCiteFormat(p.paper_id, v);
+      setStatus(v ? `References read as ${v === "numeric" ? "numbered" : "author–year"}.` : "References detected again.");
+    } catch (e) {
+      fmt.value = p.cite_format || "";
+      setStatus("Couldn't save how it cites: " + e.message, "error");
+    } finally {
+      fmt.disabled = false;
+    }
+  }, true);
+  fmt.setAttribute("aria-label", "How this paper cites its references");
+  row("Cites as", fmt);
   row("Paper ID", p.paper_id);
   // Under a "Delete" label, the buttons say what goes: the PDF only, or the
   // paper and its highlights. (The paper list's ⋯ menu keeps the full names.)
@@ -11933,7 +11948,7 @@ async function uploadAddPdf(file) {
       name: file.name || "PDF", token: out.token, found: f,
       tier: $("#addp-private").checked ? "private" : "open_access",
       candidates: null, looked: false, looking: false, note: "", attach: "",
-      form: { title: f.title || "", authors: "", year: "", venue: "", doi: f.doi || "" },
+      form: { title: f.title || "", authors: "", year: "", venue: "", doi: f.doi || "", cite_format: "" },
     };
     renderAddPdf();
     lookupUpload();
@@ -11975,6 +11990,7 @@ function chooseCandidate(u, i) {
   u.form = {
     title: rec.title || u.form.title, authors: (rec.authors || []).join("; "),
     year: rec.year ? String(rec.year) : "", venue: rec.venue || "", doi: rec.doi || u.form.doi,
+    cite_format: u.form.cite_format || "",
   };
   // The paper is already in the library without a PDF: attach this one to it.
   const mine = rec.in_library && lib.byId.get(rec.in_library);
@@ -12059,6 +12075,7 @@ function renderAddPdf(message = "") {
   field("year", "Year", false, "number");
   field("venue", "Venue", false);
   field("doi", "DOI", true);
+  fields.append(citeFormatField(u.form.cite_format || "", (v) => { u.form.cite_format = v; }));
   const orphans = lib.papers.filter((p) => !p.has_pdf);
   if (orphans.length) {
     const lab = el("label", "wide", "Or attach it to a paper that has no PDF");
@@ -12093,6 +12110,47 @@ function renderAddPdf(message = "") {
   if (message) box.append(el("p", "addp-msg", message));
 }
 
+// How a paper cites its references, if the reader knows (its journal's style):
+// read with that style first, so its reference list and in-text citations come
+// out right where detection would guess wrong. Detect is the default.
+// [value, label, short label (for the narrow Info tab)]
+const CITE_FORMATS = [
+  ["", "Detect it", "Detect it"],
+  ["numeric", "Numbered: [1], [2]… (IEEE, ACM, Vancouver, Nature)", "Numbered [1]"],
+  ["author-year", "Author–year: (Smith, 2019) (APA, Harvard, Chicago, Springer)", "Author–year (Smith, 2019)"],
+];
+
+function citeFormatSelect(value, onChange, short = false) {
+  const sel = el("select", "cite-format");
+  for (const [v, t, s] of CITE_FORMATS) {
+    const o = el("option", null, short ? s : t);
+    o.value = v;
+    sel.append(o);
+  }
+  sel.value = value || "";
+  sel.addEventListener("change", () => onChange(sel.value));
+  return sel;
+}
+
+function citeFormatField(value, onChange) {
+  const lab = el("label", "wide", "How it cites its references (its journal's style)");
+  const sel = citeFormatSelect(value, onChange);
+  sel.dataset.field = "cite_format";
+  lab.append(sel);
+  return lab;
+}
+
+// Changed in a paper's Info: saved, and its reference list read again with it.
+async function setCiteFormat(paperId, format) {
+  const updated = await api(`/api/papers/${encodeURIComponent(paperId)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cite_format: format }) });
+  if (state.paper && state.paper.paper_id === paperId) {
+    state.paper.cite_format = format;
+    await loadCitations(paperId);
+  }
+  return updated;
+}
+
 async function commitUpload(attachTo) {
   const u = addp.upload;
   if (!u || !u.token) return;
@@ -12104,6 +12162,7 @@ async function commitUpload(attachTo) {
     year: parseInt(u.form.year, 10) || null,
     venue: u.form.venue.trim(),
     doi: u.form.doi.trim(),
+    cite_format: u.form.cite_format || "",
   };
   if (!attach && !body.title) { renderAddPdf("Give it a title."); return; }
   try {

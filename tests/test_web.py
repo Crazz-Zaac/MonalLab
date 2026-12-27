@@ -257,7 +257,8 @@ def test_server_reads_a_pdfs_repaired_copy_when_there_is_one(tmp_path, monkeypat
     pdf.write_bytes(b"%PDF-1.4 original")
     seen = []
     monkeypatch.setattr(citations, "bibliography",
-                        lambda p, pid, path: seen.append(path) or {"style": "none", "entries": []})
+                        lambda p, pid, path, prefer="": seen.append(path)
+                        or {"style": "none", "entries": []})
     monkeypatch.setattr(outline, "outline",
                         lambda p, pid, path, title="": seen.append(path) or {"entries": []})
     monkeypatch.setattr(figures, "figures",

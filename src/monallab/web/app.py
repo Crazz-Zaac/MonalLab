@@ -200,6 +200,8 @@ class PaperPatch(BaseModel):
     status: str | None = None
     # The whole list of removed figures (#182), "page|label" each.
     hidden_figures: list[str] | None = None
+    # How it cites: "numeric", "author-year", or "" to detect.
+    cite_format: str | None = None
 
 
 class CreditIn(BaseModel):
@@ -261,6 +263,8 @@ class AddPdfIn(BaseModel):
     doi: str = ""
     # An existing paper without a PDF to attach this one to, instead.
     attach_to: str = ""
+    # How it cites (its journal's style): "numeric", "author-year", or "" to detect.
+    cite_format: str = ""
 
 
 class CitationQuery(BaseModel):
@@ -435,6 +439,17 @@ def _index_imported(proj: Project, paper_ids: list[str]) -> None:
         for h in paper.highlights:
             if h.id.startswith("z_"):
                 _sync_index_for(proj, paper, h)
+
+
+def _cite_format(value: str) -> str:
+    """How a paper cites: one of CITE_FORMATS, or "" to detect; 422 otherwise."""
+    from ..schemas.models import CITE_FORMATS
+
+    v = (value or "").strip().lower()
+    if v and v not in CITE_FORMATS:
+        raise HTTPException(status_code=422, detail="cite_format is one of "
+                            f"{', '.join(CITE_FORMATS)}, or empty to detect")
+    return v
 
 
 def create_app(project: Project | None = None) -> FastAPI:
@@ -940,9 +955,11 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.patch("/api/papers/{paper_id}")
     def update_paper(paper_id: str, body: PaperPatch) -> dict[str, Any]:
-        """Edit paper-level fields: the reading status (#62) and the detected
-        figures taken off the list (#182)."""
+        """Edit paper-level fields: the reading status (#62), the detected
+        figures taken off the list (#182), and how it cites."""
         sc, tier, paper = _resolve(proj, paper_id)
+        if body.cite_format is not None:
+            paper.cite_format = _cite_format(body.cite_format)
         if body.status is not None:
             status = body.status.strip().lower()
             if status and status not in config.READING_STATUSES:
@@ -1148,11 +1165,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         """
         from ..ingest import citations
 
-        sc, _tier, _paper = _resolve(proj, paper_id)
+        sc, _tier, paper = _resolve(proj, paper_id)
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
-            return {"style": "none", "entries": []}
-        return citations.bibliography(proj, paper_id, _readable_pdf(proj, paper_id, pdf))
+            return {"style": "none", "entries": [], "format": paper.cite_format}
+        bib = citations.bibliography(proj, paper_id, _readable_pdf(proj, paper_id, pdf),
+                                     prefer=paper.cite_format)
+        return {**bib, "format": paper.cite_format}
 
     @app.get("/api/papers/{paper_id}/outline")
     def get_outline(paper_id: str) -> dict[str, Any]:
@@ -1430,7 +1449,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         dest = proj.private if body.tier == config.TIER_PRIVATE else proj.open_access
         dest.mkdir(parents=True, exist_ok=True)
         paper = Paper(paper_id=pid, title=title, authors=authors, year=body.year,
-                      venue=body.venue.strip(), doi=body.doi.strip(), access_tier=body.tier)
+                      venue=body.venue.strip(), doi=body.doi.strip(), access_tier=body.tier,
+                      cite_format=_cite_format(body.cite_format))
         from ..ingest import arxiv
 
         aid, version = arxiv.extract_id(paper)

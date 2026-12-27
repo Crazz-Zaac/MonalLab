@@ -245,7 +245,7 @@ def test_citations_endpoint_is_empty_without_a_pdf(tmp_path):
 
     r = client.get("/api/papers/demo2020/citations")
     assert r.status_code == 200
-    assert r.json() == {"style": "none", "entries": []}
+    assert r.json() == {"style": "none", "entries": [], "format": ""}
     assert client.get("/api/papers/nope/citations").status_code == 404
 
 
@@ -483,8 +483,8 @@ def test_bibliography_cache_is_redone_when_the_parser_changes(tmp_path, monkeypa
     pdf.write_bytes(b"%PDF-1.4")
     calls = []
 
-    def fake_parse(path):
-        calls.append(path)
+    def fake_parse(path, prefer=""):
+        calls.append((path, prefer))
         return {"style": "numeric", "entries": [{"key": "1", "raw": "x"}]}
 
     monkeypatch.setattr(citations, "parse_pdf", fake_parse)
@@ -495,6 +495,18 @@ def test_bibliography_cache_is_redone_when_the_parser_changes(tmp_path, monkeypa
     monkeypatch.setattr(citations, "BIB_PARSER_VERSION", citations.BIB_PARSER_VERSION + 1)
     citations.bibliography(proj, "p", pdf)
     assert len(calls) == 2  # re-parsed after the version bump
+    citations.bibliography(proj, "p", pdf, prefer="author-year")
+    assert calls[-1] == (pdf, "author-year")  # and when the reader says how it cites
+
+
+def test_the_style_a_paper_is_said_to_use_is_tried_first(monkeypatch):
+    """Told how the paper cites (its journal's style), the parser tries that
+    style first; untold, numbered markers still come first."""
+    monkeypatch.setattr(citations, "_plausible", lambda entries: True)
+    text = "References\n[1] A. Author. A title. 2019.\n[2] B. Author. Another. 2020.\n"
+    assert citations.parse_entries(text)["style"] == "numeric"
+    assert citations.parse_entries(text, "numeric")["style"] == "numeric"
+    assert citations.parse_entries(text, "author-year")["style"] == "author-year"
 
 
 # --- a thesis: references far from the end, appendices after them -------------

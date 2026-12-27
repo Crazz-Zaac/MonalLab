@@ -151,6 +151,12 @@ test("an uploaded PDF: its DOI is looked up, the details filled in, and it is ad
   assert.equal(val("title"), "Graph Attention Networks");
   assert.equal(val("authors"), "Petar Veličković; Guillem Cucurull; Arantxa Casanova");
   assert.equal(val("year"), "2018");
+  // How it cites: detect, unless the reader knows its journal's style.
+  assert.equal(val("cite_format"), "");
+  const fmt = h.$('#addp-pdf [data-field="cite_format"]');
+  assert.deepEqual([...fmt.querySelectorAll("option")].map((o) => o.value), ["", "numeric", "author-year"]);
+  fmt.value = "numeric";
+  fmt.dispatchEvent(h.makeEvent("change"));
 
   h.$("#addp-pdf-go").click();
   await h.settle(10);
@@ -158,7 +164,7 @@ test("an uploaded PDF: its DOI is looked up, the details filled in, and it is ad
   assert.deepEqual({ ...done.body, authors: [...done.body.authors] }, {
     tier: "open_access", title: "Graph Attention Networks",
     authors: ["Petar Veličković", "Guillem Cucurull", "Arantxa Casanova"], year: 2018,
-    venue: "ICLR", doi: "10.48550/arXiv.1710.10903",
+    venue: "ICLR", doi: "10.48550/arXiv.1710.10903", cite_format: "numeric",
   });
   assert.match(h.$("#status").textContent, /added “Graph Attention Networks”/);
   assert.equal(shut(h, "#addp"), true);
