@@ -405,6 +405,63 @@ def add_to_index(project: Any, paper: Any, h: Any) -> dict[str, Any]:
     return out
 
 
+# --- experiments and datasets (their records live beside matrix.json) ---------------
+
+EX_KINDS = ("experiment", "dataset")
+
+
+def delete_ex_item(project: Any, kind: str, item_id: str) -> dict[str, Any]:
+    """Move an experiment or a dataset to the trash, as a paper or a highlight
+    is: its record goes into the manifest, so Restore can write it back.
+
+    A dataset is also taken off the experiments that used it; the manifest
+    remembers which, so Restore links it to them again. Raises KeyError for an
+    unknown item.
+    """
+    from ..storage import experiments as ex
+
+    if kind not in EX_KINDS:
+        raise KeyError(kind)
+    item = ex.get(project, kind, item_id)
+    if item is None:
+        raise KeyError(item_id)
+    used_by = [e["id"] for e in ex.list_items(project, "experiment")
+               if item_id in e.get("datasets", [])] if kind == "dataset" else []
+    now = datetime.now(timezone.utc)
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-{kind}-{item_id}"
+    title = item.get("title") or item.get("name") or item_id
+    manifest = {
+        "entry": entry, "kind": kind, "item_id": item_id, "title": title,
+        "deleted_at": now.isoformat(), "files": [], "item": item, "used_by": used_by,
+    }
+    # The manifest holds the record, so it is written before the record goes:
+    # an interrupted delete loses nothing.
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    ex.delete(project, kind, item_id)
+    return manifest
+
+
+def _restore_ex_item(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    from ..storage import experiments as ex
+
+    kind, item = m["kind"], m.get("item") or {}
+    iid = item.get("id") or m.get("item_id") or ""
+    if ex.get(project, kind, iid) is not None:
+        raise RestoreConflict(f"there is already a {kind} {iid}")
+    record = ex._norm(kind, item, iid)
+    ex._write(project, kind, record)
+    relinked = []
+    for eid in m.get("used_by") or []:  # a dataset: back on the experiments that used it
+        e = ex.get(project, "experiment", eid)
+        if e is not None and iid not in e["datasets"]:
+            ex._write(project, "experiment", {**e, "datasets": [*e["datasets"], iid]})
+            relinked.append(eid)
+    shutil.rmtree(d)
+    return {**m, "restored": [iid], "relinked": relinked}
+
+
 def restore(project: Any, entry: str) -> dict[str, Any]:
     """Move an entry's files back where they were, and drop the entry.
 
@@ -416,6 +473,8 @@ def restore(project: Any, entry: str) -> dict[str, Any]:
     m = _manifest(d)
     if m.get("kind") == "highlight":
         return _restore_highlight(project, d, m)
+    if m.get("kind") in EX_KINDS:
+        return _restore_ex_item(project, d, m)
     literature = project.literature.resolve()
     pairs = []
     for f in m["files"]:

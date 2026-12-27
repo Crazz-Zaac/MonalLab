@@ -235,3 +235,46 @@ def test_output_files_are_served_sandboxed_and_a_huge_folder_isnt_walked_whole(p
     monkeypatch.setattr(ex, "MAX_SCANNED", 10)
     r = client.get(f"/api/experiments/{e['id']}/outputs").json()
     assert r["truncated"] is True and len(r["files"]) == 0, "stopped before walking all of it"
+
+
+def test_deleting_an_experiment_or_dataset_moves_it_to_the_trash_and_restore_puts_it_back(proj):
+    """Like a paper or a highlight: the record goes to the trash (not gone for
+    good), and Restore writes it back; a dataset comes back on the experiments
+    that used it."""
+    from fastapi.testclient import TestClient
+
+    from monallab.core import trash
+    from monallab.web import create_app
+
+    client = TestClient(create_app(proj))
+    d = client.post("/api/datasets", json={"name": "Iris", "licence": "CC BY 4.0"}).json()
+    e = client.post("/api/experiments", json={"title": "ResNet-18", "datasets": [d["id"]],
+                                              "settings": [["epochs", "30"]]}).json()
+    assert e["datasets"] == ["iris"]
+
+    # A dataset: off the experiment that used it, into the trash.
+    r = client.delete("/api/datasets/iris").json()
+    assert r["deleted"] == "iris" and r["entry"] and r["used_by"] == [e["id"]]
+    assert client.get("/api/datasets/iris").status_code == 404
+    assert client.get(f"/api/experiments/{e['id']}").json()["datasets"] == []
+    [m] = [x for x in trash.list_trash(proj) if x["kind"] == "dataset"]
+    assert m["title"] == "Iris" and m["item"]["licence"] == "CC BY 4.0"
+
+    # Restore: the record, and its link from the experiment.
+    out = client.post(f"/api/trash/{r['entry']}/restore").json()
+    assert out["restored"] == ["iris"] and out["relinked"] == [e["id"]]
+    assert client.get("/api/datasets/iris").json()["licence"] == "CC BY 4.0"
+    assert client.get(f"/api/experiments/{e['id']}").json()["datasets"] == ["iris"]
+
+    # An experiment, the same way, with everything it held.
+    r = client.delete(f"/api/experiments/{e['id']}").json()
+    assert client.get(f"/api/experiments/{e['id']}").status_code == 404
+    client.post(f"/api/trash/{r['entry']}/restore")
+    back = client.get(f"/api/experiments/{e['id']}").json()
+    assert back["settings"] == [["epochs", "30"]] and back["datasets"] == ["iris"]
+
+    # Restore never overwrites: a new item has taken the id since.
+    r = client.delete(f"/api/experiments/{e['id']}").json()
+    client.post("/api/experiments", json={"title": "ResNet-18"})
+    assert client.post(f"/api/trash/{r['entry']}/restore").status_code == 409
+    assert client.delete("/api/experiments/nope").status_code == 404

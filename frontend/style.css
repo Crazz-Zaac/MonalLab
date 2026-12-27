@@ -1898,3 +1898,10 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .ex-use.ds { border-style: dashed; }
 .cl-uses { margin: 4px 0 2px 26px; }
 .cl-uses-label { font-size: var(--fs-s); color: var(--muted); }
+
+/* Deleting an experiment or a dataset: two clicks, the second in red; it goes
+   to the trash. In a list row the button is small; in the record, top right. */
+button.danger.confirm { background: var(--danger-solid); border-color: var(--danger-solid); color: var(--on-danger); }
+.ex-row-acts { text-align: end; white-space: nowrap; width: 1%; }
+.ex-del-row { padding: 2px 9px; font-size: var(--fs-s); }
+.ex-del-top { margin-left: auto; }
