@@ -3788,24 +3788,27 @@ function inkStrokeEl(stroke, W, H, live = false) {
 }
 
 // Pen and highlighter strokes as ink (#152): perfect-freehand turns the points
-// into the outline of a smooth stroke, which is filled. The pen follows the
-// stylus's pressure where it was recorded (#122) and, for a mouse or a finger,
-// a pressure simulated from speed, so a quick stroke thins and tapers; it
-// narrows to its end as a pen lifts. The highlighter is a flat, even band
-// with square ends. At pressure 0.5 (and at a steady speed) the band is the
-// chosen width, as before. Nothing stored changes: the points (and pressure)
-// are what is saved, so old marks redraw the new way. "" without the library.
+// into the outline of a smooth stroke, which is filled, the same way live
+// while drawing and when redrawn, so a stroke doesn't change when the pen lifts.
+// Saved strokes are simplified to their corners (core/ink.py), so the points
+// are first filled in along each straight stretch: smoothing then works on a
+// dense line, as it does live, and keeps the corners where they were drawn.
+// The pen follows the stylus's recorded pressure (#122); a mouse or finger
+// stroke is the chosen width throughout, narrowing to its end as a pen lifts
+// (speed can't be recovered from saved points, so it doesn't set the width).
+// The highlighter is a flat, even band with square ends. Nothing stored
+// changes. "" without the library.
 function inkFreehandPath(stroke, W, H, live = false) {
   const pf = window.PerfectFreehand;
   if (!pf || typeof pf.getStroke !== "function" || !stroke.points.length) return "";
   const size = Math.max(stroke.width * W, 0.5);
   const real = stroke.tool === "pen" && stroke.points[0].length > 2;
-  const pts = stroke.points.map((p) => (real ? [p[0] * W, p[1] * H, p[2]] : [p[0] * W, p[1] * H]));
+  const pts = inkDensify(stroke.points.map((p) => [p[0] * W, p[1] * H, real ? p[2] : 0.5]), Math.max(1, size / 3));
   const opts = stroke.tool === "highlighter"
-    ? { size, thinning: 0, smoothing: 0.5, streamline: 0.4, simulatePressure: false,
+    ? { size, thinning: 0, smoothing: 0.5, streamline: 0.15, simulatePressure: false,
       start: { cap: false }, end: { cap: false }, last: !live }
-    : { size, thinning: 0.55, smoothing: 0.55, streamline: 0.45, simulatePressure: !real,
-      start: { cap: true, taper: 0 }, end: { cap: true, taper: live ? 0 : size * 3 }, last: !live };
+    : { size, thinning: real ? 0.55 : 0, smoothing: 0.5, streamline: 0.15, simulatePressure: false,
+      start: { cap: true, taper: 0 }, end: { cap: true, taper: Math.min(size * 4, 24) }, last: !live };
   let outline;
   try {
     outline = pf.getStroke(pts, opts);
@@ -3813,6 +3816,24 @@ function inkFreehandPath(stroke, W, H, live = false) {
     return "";
   }
   return inkOutlinePath(outline);
+}
+
+// Points every `step` px along each straight stretch between the given ones
+// (pressure interpolated too), so a stroke saved as its corners is a dense
+// line again, with the corners kept exactly.
+function inkDensify(pts, step) {
+  if (pts.length < 2) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0, p0] = pts[i - 1], [x1, y1, p1] = pts[i];
+    const n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / step));
+    for (let k = 1; k < n; k++) {
+      const t = k / n;
+      out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, p0 + (p1 - p0) * t]);
+    }
+    out.push(pts[i]);
+  }
+  return out;
 }
 
 // An outline (a closed polygon) as a smooth SVG path: quadratic curves through
