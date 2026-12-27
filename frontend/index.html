@@ -48,7 +48,7 @@
     <aside class="nav" id="app-nav" aria-label="MonalLab">
       <!-- The space strip, on the left edge: one icon per space, always in
            view. Literature (reading, highlights, the review) and Experiments
-           (Vision now; an experiment log and datasets later, #158). -->
+           (the experiment log, datasets and Visualization, #158). -->
       <div class="spacebar">
       <a class="brand-mark" href="#/home" aria-label="MonalLab home">
         <!-- The outlined mark on the dark themes, where the navy would sink into
@@ -63,7 +63,7 @@
           <span>Literature</span>
         </button>
         <button type="button" role="tab" class="space-tab" id="space-exp" data-space="experiments"
-                aria-selected="false" aria-controls="space-experiments" tabindex="-1" title="Experiments: the experiment log, datasets, and Vision for a run's plots">
+                aria-selected="false" aria-controls="space-experiments" tabindex="-1" title="Experiments: the experiment log, datasets, and Visualization for a run's plots">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg>
           <span>Experiments</span>
         </button>
@@ -114,11 +114,12 @@
 
       </div>
 
-      <!-- Experiments: the record of runs (log, datasets), then Vision, where a
-           run's outputs (plots, figures, frames) are looked at, compared and
-           annotated, from its output folder or files added for the session. -->
+      <!-- Experiments: the record of runs (log, datasets), then Visualization,
+           where a run's outputs (plots, figures, frames) are looked at,
+           compared and annotated, from its output folder or files added for
+           the session. -->
       <div id="space-experiments" class="space-panel" role="tabpanel" aria-labelledby="space-exp" hidden>
-      <div class="navsec" id="navsec-runs">Research</div>
+      <div class="navsec" id="navsec-runs">Runs</div>
       <nav class="navlinks" aria-labelledby="navsec-runs">
         <a class="navlink" href="#/experiments" data-view="experiments" title="Your runs and studies: settings, results, the datasets they use and the papers and claims they build on">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/></svg>
@@ -129,17 +130,17 @@
           <span>Datasets</span><span class="navcount" id="nav-datasets"></span>
         </a>
       </nav>
-      <div class="navsec" id="navsec-vis">Vision</div>
+      <div class="navsec" id="navsec-vis">Visualization</div>
       <nav class="navlinks" aria-labelledby="navsec-vis">
-        <a class="navlink" href="#/vision/images" data-view="vision" data-vmode="images" title="Browse a run's plots and images: open its output folder, or add files for this session">
+        <a class="navlink" href="#/visualization/browse" data-view="visualization" data-vmode="browse" title="Browse a run's plots and images: open its output folder, or add files for this session">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          <span>Images</span>
+          <span>Browse</span>
         </a>
-        <a class="navlink" href="#/vision/compare" data-view="vision" data-vmode="compare" title="Compare plots side by side (runs, settings, before and after), with synced zoom and annotations">
+        <a class="navlink" href="#/visualization/compare" data-view="visualization" data-vmode="compare" title="Compare plots side by side (runs, settings, before and after), with synced zoom and annotations">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1"/><rect x="13" y="4" width="8" height="16" rx="1"/></svg>
           <span>Compare</span>
         </a>
-        <a class="navlink" href="#/vision/videos" data-view="vision" data-vmode="videos" title="Review videos (rollouts, recordings) frame by frame and grab frames">
+        <a class="navlink" href="#/visualization/videos" data-view="visualization" data-vmode="videos" title="Review videos (rollouts, recordings) frame by frame and grab frames">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
           <span>Videos</span>
         </a>
@@ -430,10 +431,11 @@
         </div>
       </section>
 
-      <!-- Vision runs in a frame that is loaded on the first visit and then
-           kept, so the folders open in it survive a trip to Literature. -->
-      <section id="view-vision" class="view vision-view" aria-label="Vision" hidden>
-        <iframe id="vision-frame" title="Vision: images, compare, videos"></iframe>
+      <!-- Visualization (vision/index.html) runs in a frame that is loaded on
+           the first visit and then kept, so the folders open in it survive a
+           trip to Literature. -->
+      <section id="view-visualization" class="view vision-view" aria-label="Visualization" hidden>
+        <iframe id="vision-frame" title="Visualization: browse, compare, videos"></iframe>
       </section>
 
       <section id="view-datasets" class="view page-view" aria-labelledby="ds-h" hidden>
