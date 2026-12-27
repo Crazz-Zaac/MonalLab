@@ -3704,6 +3704,9 @@ function nearestInkColor(hex) {
 const inkColor = (tool) => inkEntry(ink.color[inkFamily(tool)]);
 const colourName = (v) => (isInkHex(v) ? `colour ${v.toLowerCase()}` : v[0].toUpperCase() + v.slice(1));
 const inkColorName = (tool) => colourName(inkColor(tool)[0]);
+// "3", "3.5": the width as a number beside its slider.
+const inkSizeText = (v) => String(Math.round(v * 10) / 10);
+
 function inkWidth(tool) {
   const f = inkFamily(tool);
   const [lo, hi] = INK_WIDTH_RANGE[f];
@@ -3727,7 +3730,7 @@ function loadInkPrefs() {
         const c = v.color && v.color[f];
         if (ok(c)) pr.color[f] = c;
         const n = v.size && Number(v.size[f]);
-        if (n >= 1 && n <= INK_SIZE_MAX) pr.size[f] = Math.round(n);
+        if (n >= 1 && n <= INK_SIZE_MAX) pr.size[f] = Math.round(n * 10) / 10;
       }
       if (INK_MODES[mode].tools.includes(v.last) && v.last !== "eraser") pr.last = v.last;
     }
@@ -3826,22 +3829,57 @@ function inkFreehandPath(stroke, W, H, live = false) {
   return inkOutlinePath(outline);
 }
 
-// Points every `step` px along each straight stretch between the given ones
-// (pressure interpolated too), so a stroke saved as its corners is a dense
-// line again, with the corners kept exactly.
+// Points every `step` px between the given ones (pressure interpolated too),
+// so a stroke saved as a few points is a dense line again. A saved curve is
+// a run of short straight facets (simplified on save, core/ink.py): where the
+// line bends gently through a point, the stretch is a curve through the saved
+// points (centripetal Catmull-Rom, which passes through every one); where it
+// turns sharply (a zigzag's peak), the corner stays exactly where it was drawn.
+const INK_SHARP = Math.cos((55 * Math.PI) / 180); // a turn of more than 55° is a corner
+
 function inkDensify(pts, step) {
   if (pts.length < 2) return pts;
+  const turn = (a, b, c) => { // cosine of the turn at b: 1 straight on, below INK_SHARP a corner
+    if (!a || !c) return -1;
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    const n = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    return n ? (ux * vx + uy * vy) / n : 1;
+  };
   const out = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
-    const [x0, y0, p0] = pts[i - 1], [x1, y1, p1] = pts[i];
-    const n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / step));
+    const p0 = pts[i - 2], p1 = pts[i - 1], p2 = pts[i], p3 = pts[i + 1];
+    const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const n = Math.min(400, Math.floor(len / step));
+    // Curve this stretch only where both its ends bend gently (or end the stroke).
+    const smooth = turn(p0, p1, p2) > INK_SHARP && turn(p1, p2, p3) > INK_SHARP && (p0 || p3);
     for (let k = 1; k < n; k++) {
       const t = k / n;
-      out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, p0 + (p1 - p0) * t]);
+      const pr = p1[2] + (p2[2] - p1[2]) * t;
+      if (smooth) {
+        const a = p0 || [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]];
+        const d = p3 || [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+        const [x, y] = catmullRom(a, p1, p2, d, t);
+        out.push([x, y, pr]);
+      } else {
+        out.push([p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t, pr]);
+      }
     }
     out.push(pts[i]);
   }
   return out;
+}
+
+// A point on the centripetal Catmull-Rom curve from p1 to p2 (t in 0..1): it
+// passes through every point and, unlike the uniform kind, never loops or
+// overshoots on uneven spacing.
+function catmullRom(p0, p1, p2, p3, t) {
+  const d = (a, b) => Math.max(1e-6, Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])));
+  const t0 = 0, t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
+  const u = t1 + (t2 - t1) * t;
+  const lerp = (a, b, ta, tb) => [0, 1].map((k) => ((tb - u) * a[k] + (u - ta) * b[k]) / (tb - ta));
+  const a1 = lerp(p0, p1, t0, t1), a2 = lerp(p1, p2, t1, t2), a3 = lerp(p2, p3, t2, t3);
+  const b1 = lerp(a1, a2, t0, t2), b2 = lerp(a2, a3, t1, t3);
+  return lerp(b1, b2, t1, t2);
 }
 
 // An outline (a closed polygon) as a smooth SVG path: quadratic curves through
@@ -4509,7 +4547,8 @@ function buildInkMenu() {
     range.dataset.wired = "1";
     range.max = String(INK_SIZE_MAX);
     range.addEventListener("input", () => {
-      ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value)) || 1));
+      // Continuous, in tenths: whole steps from 1 to 10 made the slider jump.
+      ink.size[inkFamily(inkMenuTool())] = Math.max(1, Math.min(INK_SIZE_MAX, Math.round(Number(range.value) * 10) / 10 || 1));
       saveInkPrefs();
       syncInkMenu(inkMenuTool());
     });
@@ -4538,7 +4577,7 @@ function syncInkMenu(tool = inkMenuTool()) {
   }
   $("#ink-btn").setAttribute("aria-label", ink.mode === "highlight" && f === "highlighter"
     ? `Colour and opacity: ${inkColorName(tool)}, ${Math.round(state.hlAlpha * 100)}%`
-    : `Colour and width: ${inkColorName(tool)}, width ${ink.size[f]} of ${INK_SIZE_MAX}`);
+    : `Colour and width: ${inkColorName(tool)}, width ${inkSizeText(ink.size[f])} of ${INK_SIZE_MAX}`);
   for (const b of document.querySelectorAll("#ink-colors .ink-swatch")) b.setAttribute("aria-pressed", String(b.dataset.color === cid));
   $("#ink-reset").hidden = !inkPaletteChanged();
   // Highlighting text: an opacity instead of a width.
@@ -4557,8 +4596,10 @@ function syncInkMenu(tool = inkMenuTool()) {
   const range = $("#ink-size");
   if (range) {
     range.value = String(ink.size[f]);
-    range.setAttribute("aria-valuetext", `${ink.size[f]} of ${INK_SIZE_MAX}`);
+    range.setAttribute("aria-valuetext", `${inkSizeText(ink.size[f])} of ${INK_SIZE_MAX}`);
   }
+  const num = $("#ink-size-num");
+  if (num) num.textContent = inkSizeText(ink.size[f]);
   const line = $("#ink-widths .ink-size-line");
   if (line) {
     // About as thick as the stroke on a page at 100%.

@@ -112,3 +112,22 @@ test("a stroke saved as its corners keeps them: the outline still reaches every 
   const mid = pts.filter(([px]) => Math.abs(px - 0.25 * W) < 2).map(([, py]) => py);
   assert.equal(mid.length >= 2, true);
 });
+
+test("a curve saved as straight facets is drawn as a curve again, through every saved point", async () => {
+  // A circle as a dozen facets (how a drawn loop comes back from saving).
+  const n = 12, cx = 0.5, cy = 0.5, r = 0.1;
+  const facets = Array.from({ length: n + 1 }, (_, i) => [cx + r * Math.cos((2 * Math.PI * i) / n), cy + r * Math.sin((2 * Math.PI * i) / n)]);
+  const { h } = await inked([line("h_loop", "pen", facets)]);
+  const [pen] = strokeEls(h);
+  const W = h.lex("state").pages[1].base.width, H = h.lex("state").pages[1].base.height;
+  const pts = [...pen.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  // Halfway between two facet corners the ink bulges out to the circle (a
+  // straight facet would sit r·(1 − cos 15°) ≈ 3.4% of r inside it).
+  const mid = (2 * Math.PI * 0.5) / n;
+  const want = [cx * W + r * W * Math.cos(mid), cy * H + r * W * Math.sin(mid)];
+  const chord = [(facets[0][0] + facets[1][0]) / 2 * W, (facets[0][1] + facets[1][1]) / 2 * H];
+  const near = (p) => Math.min(...pts.map(([x, y]) => Math.hypot(x - p[0], y - p[1])));
+  const size = 0.01 * W;
+  assert.equal(near(want) < near(chord) + size / 2, true, `circle ${near(want).toFixed(2)} vs facet ${near(chord).toFixed(2)}`);
+  for (const [x, y] of facets) assert.equal(near([x * W, y * H]) <= size, true); // through every saved point
+});

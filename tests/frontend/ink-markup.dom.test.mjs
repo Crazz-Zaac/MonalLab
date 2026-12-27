@@ -725,3 +725,17 @@ test("the selection popover's colour wheel replaces the selected swatch and high
   assert.equal(h.run('hlColorIs({ color: "#00a3a3" }, "custom")'), true);
   assert.equal(h.run('hlColorIs({ color: "pink" }, "custom")'), false);
 });
+
+test("the width slider is continuous, with its value as a number beside it", async () => {
+  const { h } = await reader();
+  h.$("#ink-fab").click();
+  h.$("#ink-btn").click();
+  const range = h.$("#ink-size");
+  assert.equal(range.getAttribute("step"), "0.1");
+  assert.equal(h.$("#ink-size-num").textContent, "3");
+  range.value = "4.36";
+  range.dispatchEvent({ type: "input" });
+  assert.equal(h.$("#ink-size-num").textContent, "4.4");
+  assert.equal(range.getAttribute("aria-valuetext"), "4.4 of 10");
+  assert.equal(h.$("#ink-btn").getAttribute("aria-label"), "Colour and width: Red, width 4.4 of 10");
+});
