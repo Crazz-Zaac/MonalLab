@@ -16,13 +16,13 @@ async function app() {
 }
 const shut = (h, sel) => h.$(sel).hidden === true || (h.$(sel).hidden === undefined && h.$(sel).hasAttribute("hidden"));
 
-test("the menu opens on Literature; Experiments holds Vision, the log and datasets", async () => {
+test("the menu opens on Literature; Experiments holds the log and datasets, then Vision", async () => {
   const h = await app();
   assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
   assert.equal(shut(h, "#space-literature"), false);
   assert.equal(shut(h, "#space-experiments"), true);
   assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
-    ["#/vision/images", "#/vision/compare", "#/vision/videos", "#/experiments", "#/datasets"]);
+    ["#/experiments", "#/datasets", "#/vision/images", "#/vision/compare", "#/vision/videos"]);
   assert.equal([...h.$$("#space-literature .navlink[data-view]")].map((a) => a.dataset.view).join(" "),
     "home papers highlights map matrix claims");
 });

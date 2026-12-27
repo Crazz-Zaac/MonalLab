@@ -263,10 +263,12 @@ the new width.
 
 ## Vision tool (optional)
 
-The app's Experiments space holds **MonalLab Vision**
-(`http://127.0.0.1:8787/#/vision/images`): a browser-only tool for reviewing computer
-vision outputs. It compares images side by side, reviews videos and extracts
-frames, and saves annotated images. It reads folders straight from disk through
+The app's Experiments space holds, below the experiment log and datasets,
+**MonalLab Vision** (`http://127.0.0.1:8787/#/vision/images`): where you look
+at what a run produced. Point it at a run's output folder (it stays in sync as
+new plots are written) or add files for the session, then compare plots side
+by side across runs or settings, annotate them and save the annotated images.
+It also reviews videos and extracts frames. It reads folders straight from disk through
 the browser's File System Access API (Chromium-based browsers; others fall back
 to a folder upload). Nothing is uploaded to the server: the page is static and
 makes no network calls.
