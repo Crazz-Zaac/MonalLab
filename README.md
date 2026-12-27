@@ -209,6 +209,11 @@ and Visualization:
   table), notes, status. Compare runs side by side (differences marked), log a run from a
   file a script writes (`{"settings": {...}, "results": {...}}` JSON, or a `key,value` CSV),
   and export the log as CSV or Markdown with `[@key]` citations.
+- **Outputs** — each experiment can name the folder its run writes plots, images or
+  videos to (relative to the project folder, or a full path). **Open in Visualization**
+  shows them, and new plots appear as the run writes them; from Compare, **Compare
+  their plots** puts two or more runs side by side, matched by file name. They open
+  read-only, through the server, so they work in any browser.
 - **Datasets** — source, version, licence, size, notes, and the experiments that use each.
   A folder opened in Visualization can be registered as a dataset.
 - Both link to papers, highlights and claims; a paper's Info tab and a claim card list the

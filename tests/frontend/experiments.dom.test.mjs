@@ -148,3 +148,55 @@ test("a paper's Info tab and a claim card show the experiments that use them", a
   const card = h.lex("claimCard")(cv.data.claims[0], 0);
   assert.equal(card.querySelector(".cl-uses .cl-uses-label").textContent, "Tested in");
 });
+
+// #74: the folder a run writes its plots to, opened in Visualization.
+function withOutputs(h, listing) {
+  const base = h.ctx.fetch;
+  const asked = [];
+  h.ctx.fetch = (url, opts) => {
+    const m = url.match(/^\/api\/experiments\/([^/]+)\/outputs$/);
+    if (!m) return base(url, opts);
+    asked.push(decodeURIComponent(m[1]));
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(listing(decodeURIComponent(m[1]))) });
+  };
+  return asked;
+}
+
+test("an experiment's outputs folder says what's in it and opens in Visualization", async () => {
+  const { h, db } = await app();
+  db.experiments[0].outputs = "runs/r18";
+  const asked = withOutputs(h, (id) => ({ id, title: "ResNet-18", folder: "runs/r18", path: "/p/runs/r18", exists: true,
+    files: [{ path: "loss.png", size: 1, mtime: 1 }, { path: "plots/acc.png", size: 1, mtime: 1 }], truncated: false }));
+  await go(h, "#/experiments/resnet-18");
+  const field = [...h.document.querySelectorAll("#ex-body .ex-field")].find((f) => f.querySelector(".ex-label").textContent === "Outputs folder");
+  assert.equal(field.querySelector("input").value, "runs/r18");
+  assert.deepEqual(asked, ["resnet-18"]);
+  assert.equal(h.$("#ex-body .ex-out-state").textContent, "2 files: plots, images, videos");
+  const open = h.$("#ex-body .ex-out-row button");
+  assert.equal(`${open.textContent} ${open.disabled}`, "Open in Visualization false");
+  open.click();
+  await h.settle(5);
+  assert.equal(h.win.location.hash, "#/visualization/browse?experiments=resnet-18");
+});
+
+test("a missing outputs folder says so, and nothing opens", async () => {
+  const { h, db } = await app();
+  db.experiments[0].outputs = "runs/gone";
+  withOutputs(h, (id) => ({ id, title: "ResNet-18", folder: "runs/gone", path: "/p/runs/gone", exists: false, files: [], truncated: false }));
+  await go(h, "#/experiments/resnet-18");
+  assert.equal(h.$("#ex-body .ex-out-state").textContent, "No folder at /p/runs/gone");
+  assert.equal(h.$("#ex-body .ex-out-row button").disabled, true);
+});
+
+test("Compare offers the runs' plots side by side once two have an outputs folder", async () => {
+  const { h, db } = await app();
+  await go(h, "#/experiments/compare?ids=resnet-18,resnet-50");
+  const plots = () => [...h.document.querySelectorAll("#ex-body .ex-bar button")].find((b) => b.textContent === "Compare their plots");
+  assert.equal(plots().disabled, true);
+  db.experiments[0].outputs = "runs/r18";
+  db.experiments[1].outputs = "runs/r50";
+  await go(h, "#/experiments/compare?ids=resnet-18,resnet-50");
+  assert.deepEqual(cells(h, "#ex-body .ex-compare tbody tr").find((r) => r[0] === "Outputs folder"), ["Outputs folder", "runs/r18", "runs/r50"]);
+  plots().click();
+  assert.equal(h.win.location.hash, "#/visualization/compare?experiments=resnet-18,resnet-50&compare=1");
+});

@@ -8,7 +8,7 @@ Stored as plain JSON, one file per item, beside ``matrix.json`` and
   (planned / running / done / dropped), the question it tests, settings
   (ordered key–value pairs), results (key–value pairs, and optionally a small
   table), notes, the datasets it uses, and links to papers, highlights and
-  claims.
+  claims, and the folder its outputs (plots, images, videos) are written to.
 * ``<root>/datasets/<id>.json``: name, where it comes from (URL, DOI or a path
   on disk), version or date, licence, size, notes, links, and optionally the
   Vision folder it is (by folder name).
@@ -161,6 +161,7 @@ def normalize_experiment(raw: Any, eid: str) -> dict[str, Any]:
         "results": _pairs(raw.get("results")),
         "table": _table(raw.get("table")),
         "notes": _text(raw.get("notes")),
+        "outputs": _text(raw.get("outputs"), 1000),
         "datasets": [d for d in dict.fromkeys(_text(x, 80) for x in raw.get("datasets") or [])
                      if _ID.match(d)],
         "links": _links(raw.get("links")),
@@ -502,3 +503,78 @@ def to_markdown(items: list[dict[str, Any]], datasets: dict[str, dict[str, Any]]
     if not items:
         out.append("No experiments logged yet.")
     return "\n".join(out).rstrip() + "\n"
+
+
+# --- outputs: the folder a run writes its plots to ------------------------------------
+
+# What Visualization shows (its EXT and VEXT), so the list holds nothing it can't open.
+OUTPUT_IMAGES = frozenset("jpg jpeg png gif webp bmp svg tif tiff avif ico heic heif jfif".split())
+OUTPUT_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv avi wmv mpg mpeg mts m2ts 3gp flv asf".split())
+OUTPUT_EXT = OUTPUT_IMAGES | OUTPUT_VIDEOS
+MAX_OUTPUTS = 2000
+
+
+def outputs_dir(project: Any, item: dict[str, Any]) -> Path | None:
+    """The experiment's outputs folder: as typed, ``~`` expanded, relative to the
+    project folder unless absolute. None when no folder is set."""
+    raw = (item.get("outputs") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    return (p if p.is_absolute() else project.root / p).resolve()
+
+
+def _is_output(name: str) -> bool:
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    return not name.startswith(".") and ext in OUTPUT_EXT
+
+
+def list_outputs(project: Any, item: dict[str, Any], limit: int = MAX_OUTPUTS) -> dict[str, Any]:
+    """The plots, images and videos under the outputs folder (subfolders
+    included; hidden ones, Visualization's trash among them, left out), sorted
+    by path, with size and modification time (ms) so a reader can tell what
+    changed. Symlinks are not followed out of the folder."""
+    import os
+
+    d = outputs_dir(project, item)
+    out: dict[str, Any] = {"folder": item.get("outputs") or "", "path": str(d) if d else "",
+                           "exists": bool(d and d.is_dir()), "files": [], "truncated": False}
+    if not out["exists"]:
+        return out
+    files = []
+    for top, dirs, names in os.walk(d, followlinks=False):
+        dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        for name in sorted(names):
+            if not _is_output(name):
+                continue
+            fp = Path(top) / name
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if not fp.is_file() or not fp.resolve().is_relative_to(d):
+                continue
+            files.append({"path": fp.relative_to(d).as_posix(), "size": st.st_size,
+                          "mtime": int(st.st_mtime * 1000)})
+            if len(files) >= limit:
+                out["truncated"] = True
+                break
+        if out["truncated"]:
+            break
+    out["files"] = sorted(files, key=lambda f: f["path"])
+    return out
+
+
+def output_file(project: Any, item: dict[str, Any], rel: str) -> Path:
+    """One file of the outputs folder, by its path in it; KeyError for anything
+    outside the folder, hidden, of another kind, or missing."""
+    d = outputs_dir(project, item)
+    if d is None or not rel or rel.startswith(("/", "\\")) or "\\" in rel:
+        raise KeyError(rel)
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts) or not _is_output(parts[-1]):
+        raise KeyError(rel)
+    fp = (d / rel).resolve()
+    if not fp.is_relative_to(d) or not fp.is_file():
+        raise KeyError(rel)
+    return fp

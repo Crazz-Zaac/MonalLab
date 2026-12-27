@@ -130,3 +130,23 @@ test("the menu reads Runs and Visualization; the old #/vision/ addresses still l
   }
   assert.deepEqual(went, ["#/visualization/browse", "#/visualization/videos", "#/visualization/browse"]);
 });
+
+test("experiments' outputs wait for Visualization to say it's ready, then open once", async () => {
+  const h = await app();
+  const posted = [];
+  const frameWin = { postMessage: (m) => posted.push(JSON.stringify(m)) };
+  h.$("#vision-frame").contentWindow = frameWin;
+  h.win.location.hash = "#/visualization/compare?experiments=a,b&compare=1";
+  await h.run("route()");
+  await h.settle(5);
+  assert.deepEqual(posted, [], "not before it's ready");
+  const send = (data) => h.windowListeners.get("message").forEach((fn) => fn({ type: "message", data, source: frameWin, origin: h.win.location.origin }));
+  send({ monalVisionReady: true });
+  assert.deepEqual(posted, [JSON.stringify({ monalOpen: { experiments: ["a", "b"], compare: true } })]);
+  send({ monalVisionReady: true });
+  assert.equal(posted.length, 1, "asked once");
+  h.win.location.hash = "#/visualization/browse?experiments=c";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(posted[1], JSON.stringify({ monalOpen: { experiments: ["c"], compare: false } }), "once ready, straight away");
+});
