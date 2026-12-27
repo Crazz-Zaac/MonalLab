@@ -628,6 +628,137 @@ def create_app(project: Project | None = None) -> FastAPI:
         return Response(credits.to_markdown(items), media_type="text/markdown", headers={
             "Content-Disposition": 'attachment; filename="figure-credits.md"'})
 
+    # --- experiments and datasets (#158) ------------------------------------------
+
+    def _ex():
+        from ..storage import experiments as ex
+
+        return ex
+
+    def _kind(collection: str) -> str:
+        if collection not in ("experiments", "datasets"):
+            raise HTTPException(status_code=404, detail="not found")
+        return "experiment" if collection == "experiments" else "dataset"
+
+    @app.get("/api/experiments/export")
+    def export_experiments(format: str = "csv", ids: str = "") -> Response:
+        """The log (or the experiments in ``ids``, comma-separated) as CSV or
+        Markdown, with pandoc citations for their sources."""
+        ex = _ex()
+        items = ex.list_items(proj, "experiment")
+        if ids:
+            want = [i for i in ids.split(",") if i]
+            items = [e for e in items if e["id"] in want]
+        if format == "csv":
+            return Response(ex.to_csv(items), media_type="text/csv", headers={
+                "Content-Disposition": 'attachment; filename="experiments.csv"'})
+        if format != "md":
+            raise HTTPException(status_code=400, detail="format is csv or md")
+        lib, cl = ex._library(proj), ex._claims(proj)
+        datasets = {d["id"]: d for d in ex.list_items(proj, "dataset")}
+        resolved = {e["id"]: ex.resolve(proj, e["links"], lib, cl) for e in items}
+        return Response(ex.to_markdown(items, datasets, resolved), media_type="text/markdown",
+                        headers={"Content-Disposition": 'attachment; filename="experiments.md"'})
+
+    @app.post("/api/experiments/import")
+    def import_experiment(body: dict[str, Any]) -> dict[str, Any]:
+        """A run a script wrote (JSON or CSV text): a new experiment, or into
+        the one named by ``into``."""
+        ex = _ex()
+        text = str(body.get("text") or "")
+        if len(text) > 2_000_000:
+            raise HTTPException(status_code=413, detail="the file is too large (2 MB at most)")
+        try:
+            fields = ex.parse_import(text, str(body.get("filename") or ""))
+        except ex.ExperimentError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        into = str(body.get("into") or "")
+        if into:
+            old = ex.get(proj, "experiment", into)
+            if old is None:
+                raise HTTPException(status_code=404, detail=f"no experiment {into}")
+            merged = {**old}
+            for key in ("settings", "results"):
+                if key in fields:
+                    new = dict(ex._pairs(fields[key]))
+                    merged[key] = [[k, new.pop(k, v)] for k, v in old[key]] + list(new.items())
+            for key in ("title", "date", "status", "question", "notes", "table", "datasets"):
+                if fields.get(key):
+                    merged[key] = fields[key]
+            return ex.update(proj, "experiment", into, merged)
+        if not fields.get("title"):
+            stem = str(body.get("filename") or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            fields["title"] = stem or "Imported run"
+        fields.setdefault("status", "done")
+        return ex.create(proj, "experiment", fields)
+
+    @app.get("/api/uses")
+    def experiment_uses(paper_id: str = "", claim_id: str = "") -> dict[str, Any]:
+        """Experiments and datasets linked to a paper or a claim."""
+        return _ex().uses(proj, paper_id=paper_id, claim_id=claim_id)
+
+    # Explicit routes for each collection, not /api/{collection}: a pattern
+    # there would shadow every single-segment route registered after it.
+    def _collection_routes(collection: str) -> None:
+        kind = _kind(collection)
+
+        def list_items() -> dict[str, Any]:
+            ex = _ex()
+            items = ex.list_items(proj, kind)
+            if kind == "dataset":
+                for d in items:
+                    d["used_by"] = ex.used_by(proj, d["id"])
+            return {collection: items, "statuses": list(ex.STATUSES), "roles": list(ex.LINK_ROLES)}
+
+        def create_item(body: dict[str, Any]) -> dict[str, Any]:
+            return _ex().create(proj, kind, body)
+
+        def get_item(item_id: str) -> dict[str, Any]:
+            ex = _ex()
+            item = ex.get(proj, kind, item_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}")
+            item["resolved"] = ex.resolve(proj, item["links"])
+            item["cite_keys"] = ex.cite_keys(item)
+            if kind == "dataset":
+                item["used_by"] = ex.used_by(proj, item_id)
+            return item
+
+        def put_item(item_id: str, body: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return _ex().update(proj, kind, item_id, body)
+            except KeyError as e:
+                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}") from e
+
+        def delete_item(item_id: str) -> dict[str, Any]:
+            if not _ex().delete(proj, kind, item_id):
+                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}")
+            return {"deleted": item_id}
+
+        def item_bib(item_id: str) -> Response:
+            """The papers it builds on, as BibTeX, keyed as everywhere else (#59)."""
+            from ..storage import bibtex
+
+            ex = _ex()
+            item = ex.get(proj, kind, item_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail=f"no {kind} {item_id}")
+            lib = ex._library(proj)
+            bib = "\n".join(bibtex.to_bibtex(lib[k]) for k in ex.cite_keys(item) if k in lib)
+            return Response(bib, media_type="application/x-bibtex", headers={
+                "Content-Disposition": f'attachment; filename="{item_id}-sources.bib"'})
+
+        base = f"/api/{collection}"
+        app.get(base)(list_items)
+        app.post(base)(create_item)
+        app.get(base + "/{item_id}")(get_item)
+        app.put(base + "/{item_id}")(put_item)
+        app.delete(base + "/{item_id}")(delete_item)
+        app.get(base + "/{item_id}/bib")(item_bib)
+
+    _collection_routes("experiments")
+    _collection_routes("datasets")
+
     @app.get("/api/zotero/status")
     def zotero_status() -> dict[str, Any]:
         """Whether Zotero's local API answers on this computer (#106)."""
@@ -714,8 +845,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         """Claims with their evidence resolved, and highlights tagged ``claim``
         that aren't a claim yet."""
         from ..storage import claims
+        from ..storage import experiments as ex_mod
 
-        return claims.build(proj)
+        built = claims.build(proj)
+        by_claim = ex_mod.uses_by_claim(proj)  # #158: the runs that test each claim
+        for c in built.get("claims", []):
+            c["uses"] = by_claim.get(c["id"], {"experiments": [], "datasets": []})
+        return built
 
     @app.put("/api/claims")
     def put_claims(body: dict[str, Any]) -> dict[str, Any]:
@@ -753,6 +889,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         from ..storage import claims as claims_mod
 
         data["claims"] = claims_mod.for_paper(proj, paper.paper_id)  # #102
+        from ..storage import experiments as ex_mod
+
+        data["uses"] = ex_mod.uses(proj, paper_id=paper.paper_id)  # #158
         # Tells the client to load the repaired copy up front (one fetch) when we
         # already know this PDF needed repairing on a previous open.
         data["pdf_repaired"] = _has_fresh_repair(proj, paper_id, pdf)

@@ -335,6 +335,12 @@ function claimCard(c, i) {
   });
   head.append(del);
   card.append(head);
+  // The experiments and datasets that test it or use it (#158).
+  if (c.uses && (c.uses.experiments.length || c.uses.datasets.length)) {
+    const u = el("div", "cl-uses");
+    u.append(el("span", "cl-uses-label", "Tested in"), usesLinks(c.uses));
+    card.append(u);
+  }
 
   const groups = el("div", "cl-groups");
   for (const [rel, label] of CL_RELATIONS) {
@@ -632,7 +638,9 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "trash", "settings", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "experiments", "datasets", "trash", "settings", "reader"];
+// Views of the Experiments space (#158); the rest are Literature.
+const EXP_VIEWS = new Set(["experiments", "datasets"]);
 let currentView = null;
 let readerNeedsRefit = false;
 let readerScrollTop = 0; // display:none drops the scroll offset; keep it ourselves
@@ -654,6 +662,7 @@ function parseRoute() {
       hl: params.get("hl") || undefined, params,
     };
   }
+  if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
 }
 
@@ -674,7 +683,7 @@ function setSpace(space) {
 const currentSpace = () => (SPACES.find(([, tab]) => $(tab).getAttribute("aria-selected") === "true") || SPACES[0])[0];
 
 function showView(view) {
-  setSpace("literature");
+  setSpace(EXP_VIEWS.has(view) ? "experiments" : "literature");
   narrowState.navOpen = false; // a page chosen from the menu laid over it folds it
   if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
   const wasHidden = currentView !== "reader";
@@ -699,7 +708,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", experiments: "Experiment log", datasets: "Datasets", trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · MonalLab`;
 }
 
@@ -710,6 +719,7 @@ async function route() {
   if (zot.open) closeZotero(false);
   if (dg.open) closeDigitizer(false);
   if (crView.open) closeCredits(false);
+  if (exView.saveTimer) await exSaveNow(); // an edit waiting to be saved goes first
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -759,6 +769,8 @@ function renderCurrentView() {
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
+  else if (currentView === "experiments") renderExperimentsView();
+  else if (currentView === "datasets") renderDatasetsView();
   else if (currentView === "trash") renderTrashView();
   else if (currentView === "settings") renderSettingsView();
 }
@@ -2685,6 +2697,7 @@ function renderPaperInfo() {
     }
     row("Claims", box);
   }
+  if (p.uses && (p.uses.experiments.length || p.uses.datasets.length)) row("Experiments", usesLinks(p.uses));
   const c = state.cites;
   // Two sources count references (#176): this one is the PDF's own list; the
   // Cites tab shows what OpenAlex knows. Say which is which.
@@ -8960,6 +8973,643 @@ $("#dg-canvas").addEventListener("pointerdown", dgPointerDown);
 $("#dg-canvas").addEventListener("pointermove", dgPointerMove);
 $("#dg-canvas").addEventListener("pointerup", dgPointerUp);
 $("#dg-canvas").addEventListener("pointerleave", dgPointerUp);
+
+// ---- Experiments and datasets (#158) -----------------------------------------------
+
+// The Experiments space's own pages: a log of runs (one per study or run, with
+// its question, settings, results and notes), side-by-side comparison, and the
+// datasets they use, each linked to the papers, highlights and claims it builds
+// on, and found again from those. Stored server-side as one JSON file each.
+
+const EX_STATUS = { planned: "Planned", running: "Running", done: "Done", dropped: "Dropped" };
+const EX_ROLES = { method: "Method from", tests: "Tests", baseline: "Baseline from", data: "Data from", related: "Related" };
+const exView = { list: null, datasets: null, selected: new Set(), status: "all", item: null, kind: null,
+  saveTimer: null, claims: null, error: "" };
+
+async function loadExData(force = false) {
+  if (exView.list && exView.datasets && !force) return;
+  try {
+    const [e, d] = await Promise.all([api("/api/experiments"), api("/api/datasets")]);
+    exView.list = e.experiments || [];
+    exView.datasets = d.datasets || [];
+    exView.error = "";
+  } catch (err) {
+    exView.list = exView.list || [];
+    exView.datasets = exView.datasets || [];
+    exView.error = looksLikeOldServer(err) ? `The experiment log needs a newer server: ${STALE_SERVER}` : err.message;
+  }
+  $("#nav-experiments").textContent = exView.list.length ? String(exView.list.length) : "";
+  $("#nav-datasets").textContent = exView.datasets.length ? String(exView.datasets.length) : "";
+}
+
+const exButton = (label, title, fn, cls) => {
+  const b = el("button", cls || null, label);
+  b.type = "button";
+  if (title) b.title = title;
+  b.addEventListener("click", fn);
+  return b;
+};
+
+function exStatusBadge(status) {
+  return el("span", `ex-status ex-${status}`, EX_STATUS[status] || status);
+}
+
+// --- the log ---
+
+async function renderExperimentsView() {
+  const r = parseRoute();
+  await loadExData(true);
+  const body = $("#ex-body");
+  body.innerHTML = "";
+  $("#ex-count").textContent = exView.list.length ? plural(exView.list.length, "experiment") : "";
+  if (exView.error) { body.append(el("p", "muted", exView.error)); return; }
+  if (r.id === "compare") return renderExCompare(body, (r.params.get("ids") || "").split(",").filter(Boolean));
+  if (r.id) return renderExEditor(body, "experiment", r.id);
+
+  const bar = el("div", "ex-bar");
+  bar.append(exButton("New experiment", "Log a run or study", async () => {
+    const e = await api("/api/experiments", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "New experiment", date: new Date().toISOString().slice(0, 10) }) });
+    location.hash = "#/experiments/" + encodeURIComponent(e.id);
+  }, "primary"));
+  const imp = el("label", "fbtn ex-import");
+  imp.title = "A run a script wrote: JSON ({\"settings\": {...}, \"results\": {...}}) or CSV (key,value)";
+  const file = el("input");
+  file.type = "file";
+  file.accept = ".json,.csv,application/json,text/csv";
+  file.addEventListener("change", async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    try {
+      const e = await api("/api/experiments/import", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: f.name, text: await f.text() }) });
+      setStatus(`Logged “${e.title}” from ${f.name}.`);
+      location.hash = "#/experiments/" + encodeURIComponent(e.id);
+    } catch (err) {
+      setStatus("Couldn't import " + f.name + ": " + err.message, "error");
+    }
+    file.value = "";
+  });
+  imp.append("Import a run…", file);
+  bar.append(imp);
+  const filter = el("select", "ex-filter");
+  filter.setAttribute("aria-label", "Show experiments");
+  for (const [v, t] of [["all", "All statuses"], ...Object.entries(EX_STATUS)]) {
+    const o = el("option", null, t);
+    o.value = v;
+    filter.append(o);
+  }
+  filter.value = exView.status;
+  filter.addEventListener("change", () => { exView.status = filter.value; renderExperimentsView(); });
+  bar.append(filter);
+  const ids = () => [...exView.selected].filter((id) => exView.list.some((e) => e.id === id));
+  const cmp = exButton("Compare", "Settings and results of the ticked experiments side by side", () => {
+    location.hash = "#/experiments/compare?ids=" + ids().map(encodeURIComponent).join(",");
+  });
+  cmp.disabled = ids().length < 2;
+  cmp.textContent = ids().length ? `Compare ${ids().length}` : "Compare";
+  bar.append(cmp);
+  body.append(bar);
+
+  const shown = exView.list.filter((e) => exView.status === "all" || e.status === exView.status);
+  if (!exView.list.length) {
+    body.append(el("p", "ex-empty muted", "No experiments yet. Log one with New experiment, or import a run a script wrote "
+      + "(a JSON object with settings and results, or a key,value CSV)."));
+    return;
+  }
+  const table = el("table", "ex-table");
+  const head = el("tr");
+  for (const t of ["", "Experiment", "Date", "Status", "Question", "Datasets", "Sources"]) head.append(el("th", null, t));
+  table.append(el("thead"));
+  table.firstChild.append(head);
+  const tb = el("tbody");
+  const dsName = new Map(exView.datasets.map((d) => [d.id, d.name]));
+  for (const e of shown) {
+    const tr = el("tr");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = exView.selected.has(e.id);
+    tick.setAttribute("aria-label", `Compare ${e.title}`);
+    tick.addEventListener("change", () => {
+      if (tick.checked) exView.selected.add(e.id); else exView.selected.delete(e.id);
+      const n = ids().length;
+      cmp.disabled = n < 2;
+      cmp.textContent = n ? `Compare ${n}` : "Compare";
+    });
+    const td0 = el("td");
+    td0.append(tick);
+    const a = el("a", "ex-title", e.title);
+    a.setAttribute("href", "#/experiments/" + encodeURIComponent(e.id));
+    const td1 = el("td");
+    td1.append(a);
+    const td3 = el("td");
+    td3.append(exStatusBadge(e.status));
+    tr.append(td0, td1, el("td", "ex-date", e.date || "—"), td3, el("td", "ex-q", e.question || ""),
+      el("td", null, e.datasets.map((d) => dsName.get(d) || d).join(", ")),
+      el("td", "ex-n", String(e.links.length || "")));
+    tb.append(tr);
+  }
+  table.append(tb);
+  const wrap = el("div", "ex-wrap");
+  wrap.append(table);
+  body.append(wrap);
+}
+
+// --- comparing runs ---
+
+function renderExCompare(body, ids) {
+  const items = ids.map((id) => exView.list.find((e) => e.id === id)).filter(Boolean);
+  const back = el("a", "ex-back", "← All experiments");
+  back.setAttribute("href", "#/experiments");
+  body.append(back);
+  if (items.length < 2) { body.append(el("p", "muted", "Tick two or more experiments in the log to compare them.")); return; }
+  const dsName = new Map(exView.datasets.map((d) => [d.id, d.name]));
+  const rows = [];
+  const row = (label, vals, section = false) => rows.push({ label, vals, section });
+  row("Status", items.map((e) => EX_STATUS[e.status]));
+  row("Date", items.map((e) => e.date || ""));
+  row("Question", items.map((e) => e.question || ""));
+  row("Datasets", items.map((e) => e.datasets.map((d) => dsName.get(d) || d).join(", ")));
+  for (const [name, key] of [["Settings", "settings"], ["Results", "results"]]) {
+    const keys = [...new Set(items.flatMap((e) => e[key].map(([k]) => k)))];
+    if (!keys.length) continue;
+    row(name, [], true);
+    for (const k of keys) row(k, items.map((e) => { const p = e[key].find(([kk]) => kk === k); return p ? p[1] : null; }));
+  }
+  const table = el("table", "ex-table ex-compare");
+  const head = el("tr");
+  head.append(el("th", null, ""));
+  for (const e of items) {
+    const th = el("th");
+    const a = el("a", null, e.title);
+    a.setAttribute("href", "#/experiments/" + encodeURIComponent(e.id));
+    th.append(a);
+    head.append(th);
+  }
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead);
+  const tb = el("tbody");
+  let differ = 0;
+  for (const r of rows) {
+    const tr = el("tr", r.section ? "ex-section" : null);
+    tr.append(el("th", null, r.label));
+    if (r.section) {
+      const td = el("td");
+      td.colSpan = items.length;
+      tr.append(td);
+    } else {
+      const shownVals = r.vals.map((v) => (v == null ? "" : String(v)));
+      const diff = new Set(shownVals).size > 1;
+      if (diff) { tr.className = "ex-diff"; differ++; }
+      r.vals.forEach((v) => tr.append(el("td", v == null ? "ex-none" : null, v == null ? "—" : String(v))));
+    }
+    tb.append(tr);
+  }
+  table.append(tb);
+  const wrap = el("div", "ex-wrap");
+  wrap.append(table);
+  body.append(el("p", "muted ex-legend", differ ? `${plural(differ, "row")} differ, marked. — means not recorded for that run.`
+    : "Every row is the same in these runs."), wrap);
+  const exp = el("div", "ex-bar");
+  for (const [fmt, label] of [["csv", "Export these as CSV"], ["md", "Export these as Markdown"]]) {
+    exp.append(exButton(label, null, () => {
+      window.location.setAttribute("href", `/api/experiments/export?format=${fmt}&ids=${items.map((e) => encodeURIComponent(e.id)).join(",")}`);
+    }));
+  }
+  body.append(exp);
+}
+
+// --- one experiment or dataset, edited in place ---
+
+function exSaveSoon() {
+  if (exView.saveEl) exView.saveEl.textContent = "…";
+  clearTimeout(exView.saveTimer);
+  exView.saveTimer = setTimeout(exSaveNow, 600);
+}
+
+async function exSaveNow() {
+  clearTimeout(exView.saveTimer);
+  exView.saveTimer = null;
+  const item = exView.item, kind = exView.kind;
+  if (!item) return;
+  const coll = kind === "experiment" ? "experiments" : "datasets";
+  try {
+    const out = await api(`/api/${coll}/${encodeURIComponent(item.id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
+    item.updated_at = out.updated_at;
+    if (out.id && out.id !== item.id) {
+      // Named for its first real title (new-experiment -> resnet-18): the
+      // address follows, without reloading the page being typed in.
+      item.id = out.id;
+      if (exView.item === item && typeof history !== "undefined" && history.replaceState) history.replaceState(null, "", `#/${coll}/${encodeURIComponent(out.id)}`);
+    }
+    if (exView.saveEl && exView.item === item) exView.saveEl.textContent = "Saved";
+  } catch (e) {
+    if (exView.saveEl) exView.saveEl.textContent = "Not saved: " + e.message;
+  }
+}
+
+function exField(label, input, hint) {
+  const wrap = el("label", "ex-field");
+  wrap.append(el("span", "ex-label", label), input);
+  if (hint) wrap.append(el("span", "ex-hint muted", hint));
+  return wrap;
+}
+
+function exInput(item, key, { type = "text", multiline = false, placeholder = "" } = {}) {
+  const input = el(multiline ? "textarea" : "input", multiline ? "ex-textarea" : "ex-input");
+  if (!multiline) input.type = type;
+  input.value = item[key] || "";
+  if (placeholder) input.placeholder = placeholder;
+  input.addEventListener("input", () => { item[key] = input.value; exSaveSoon(); });
+  return input;
+}
+
+// Key–value pairs (settings, results): rows of two inputs, add and remove.
+function exPairs(item, key, label, hint) {
+  const box = el("fieldset", "ex-pairs");
+  box.append(el("legend", null, label));
+  if (hint) box.append(el("p", "ex-hint muted", hint));
+  const list = el("div", "ex-pair-list");
+  const draw = () => {
+    list.innerHTML = "";
+    item[key].forEach((pair, i) => {
+      const row = el("div", "ex-pair");
+      const k = el("input", "ex-input ex-key");
+      k.value = pair[0];
+      k.placeholder = "name";
+      k.setAttribute("aria-label", `${label} ${i + 1}: name`);
+      const v = el("input", "ex-input ex-val");
+      v.value = pair[1];
+      v.placeholder = "value";
+      v.setAttribute("aria-label", `${label} ${i + 1}: value`);
+      k.addEventListener("input", () => { pair[0] = k.value; exSaveSoon(); });
+      v.addEventListener("input", () => { pair[1] = v.value; exSaveSoon(); });
+      const del = exButton("×", `Remove ${pair[0] || "this row"}`, () => { item[key].splice(i, 1); exSaveSoon(); draw(); }, "ex-del");
+      del.setAttribute("aria-label", `Remove ${label.toLowerCase()} ${i + 1}`);
+      row.append(k, v, del);
+      list.append(row);
+    });
+  };
+  draw();
+  box.append(list, exButton("+ Add", `Add a ${label.toLowerCase().replace(/s$/, "")}`, () => {
+    item[key].push(["", ""]);
+    draw();
+    const keys = list.querySelectorAll(".ex-key");
+    if (keys.length) keys[keys.length - 1].focus();
+  }, "ex-add"));
+  return box;
+}
+
+// Links to the literature: a paper, one of its highlights, or a claim, with
+// what it is to this experiment (method from, tests, baseline, data, related).
+function exLinks(item) {
+  const box = el("fieldset", "ex-links");
+  box.append(el("legend", null, "Builds on"));
+  const list = el("ul", "ex-link-list");
+  const resolved = new Map((item.resolved || []).map((r) => [`${r.kind}|${r.paper_id}|${r.highlight_id}|${r.claim_id}`, r]));
+  const key = (l) => `${l.kind}|${l.paper_id}|${l.highlight_id}|${l.claim_id}`;
+  const draw = () => {
+    list.innerHTML = "";
+    if (!item.links.length) list.append(el("li", "muted ex-none", "No papers, highlights or claims linked yet."));
+    item.links.forEach((l, i) => {
+      const r = resolved.get(key(l)) || {};
+      const li = el("li", "ex-link" + (r.missing ? " missing" : ""));
+      const role = el("select", "ex-role");
+      role.setAttribute("aria-label", "What it is to this experiment");
+      for (const [v, t] of Object.entries(EX_ROLES)) {
+        const o = el("option", null, t);
+        o.value = v;
+        role.append(o);
+      }
+      role.value = l.role;
+      role.addEventListener("change", () => { l.role = role.value; exSaveSoon(); });
+      let what;
+      if (l.kind === "claim") {
+        what = el("a", "ex-link-what", `Claim: ${r.detail || l.claim_id}`);
+        what.setAttribute("href", "#/claims?c=" + encodeURIComponent(l.claim_id));
+      } else {
+        const p = lib.byId.get(l.paper_id);
+        const label = r.label || (p ? byline(p) : l.paper_id);
+        what = el("a", "ex-link-what", l.kind === "highlight" ? `“${clShort(r.detail || "", 90)}” — ${label}` : `${label}, ${r.detail || (p && p.title) || ""}`);
+        what.setAttribute("href", "#/paper/" + encodeURIComponent(l.paper_id) + (l.highlight_id ? "?hl=" + encodeURIComponent(l.highlight_id) : ""));
+      }
+      if (r.missing) what.append(" (missing)");
+      const del = exButton("×", "Unlink", () => { item.links.splice(i, 1); exSaveSoon(); draw(); }, "ex-del");
+      del.setAttribute("aria-label", "Unlink");
+      li.append(role, what, del);
+      list.append(li);
+    });
+  };
+  draw();
+  box.append(list);
+
+  // Adding: pick the kind, then the paper (and highlight) or the claim.
+  const add = el("div", "ex-link-add");
+  const kindSel = el("select");
+  kindSel.setAttribute("aria-label", "Link a");
+  for (const [v, t] of [["paper", "Paper"], ["highlight", "Highlight"], ["claim", "Claim"]]) {
+    const o = el("option", null, t);
+    o.value = v;
+    kindSel.append(o);
+  }
+  kindSel.value = "paper";
+  const paperSel = el("select", "ex-paper-pick");
+  paperSel.setAttribute("aria-label", "Paper");
+  const papers = [...lib.papers].sort((a, b) => (a.title || a.paper_id).localeCompare(b.title || b.paper_id));
+  for (const p of papers) {
+    const o = el("option", null, `${byline(p)} — ${clShort(p.title || p.paper_id, 60)}`);
+    o.value = p.paper_id;
+    paperSel.append(o);
+  }
+  if (papers.length) paperSel.value = papers[0].paper_id;
+  const hlSel = el("select", "ex-hl-pick");
+  hlSel.setAttribute("aria-label", "Highlight");
+  const claimSel = el("select", "ex-claim-pick");
+  claimSel.setAttribute("aria-label", "Claim");
+  const fillHighlights = async () => {
+    hlSel.innerHTML = "";
+    if (kindSel.value !== "highlight" || !paperSel.value) return;
+    try {
+      const p = await api(`/api/papers/${encodeURIComponent(paperSel.value)}`);
+      for (const h of (p.highlights || []).filter((x) => x.kind !== "ink" && (x.text || x.note))) {
+        const o = el("option", null, `p. ${h.page || "?"}: ${clShort(h.text || h.note, 70)}`);
+        o.value = h.id;
+        hlSel.append(o);
+      }
+      if (hlSel.options && hlSel.options.length) hlSel.value = hlSel.options[0].value;
+    } catch (e) { /* none to pick */ }
+  };
+  const fillClaims = async () => {
+    if (exView.claims == null) {
+      try { exView.claims = (await api("/api/claims")).claims || []; } catch (e) { exView.claims = []; }
+    }
+    claimSel.innerHTML = "";
+    for (const c of exView.claims) {
+      const o = el("option", null, clShort(c.text || "(untitled claim)", 80));
+      o.value = c.id;
+      claimSel.append(o);
+    }
+    if (exView.claims.length) claimSel.value = exView.claims[0].id;
+  };
+  const sync = () => {
+    paperSel.hidden = kindSel.value === "claim";
+    hlSel.hidden = kindSel.value !== "highlight";
+    claimSel.hidden = kindSel.value !== "claim";
+    if (kindSel.value === "highlight") fillHighlights();
+    if (kindSel.value === "claim") fillClaims();
+  };
+  kindSel.addEventListener("change", sync);
+  paperSel.addEventListener("change", fillHighlights);
+  const go = exButton("Link", "Link it to this " + (exView.kind === "experiment" ? "experiment" : "dataset"), () => {
+    const kind = kindSel.value;
+    const link = { kind, paper_id: "", highlight_id: "", claim_id: "", role: kind === "claim" ? "tests" : "related", note: "" };
+    if (kind === "claim") { if (!claimSel.value) return; link.claim_id = claimSel.value; }
+    else {
+      if (!paperSel.value) return;
+      link.paper_id = paperSel.value;
+      if (kind === "highlight") { if (!hlSel.value) return; link.highlight_id = hlSel.value; }
+      else link.role = exView.kind === "dataset" ? "data" : "method";
+    }
+    if (item.links.some((l) => key(l) === key(link))) { setStatus("Already linked."); return; }
+    item.links.push(link);
+    const p = lib.byId.get(link.paper_id);
+    const hlText = kind === "highlight" && hlSel.options ? [...hlSel.options].find((o) => o.value === hlSel.value) : null;
+    resolved.set(key(link), { label: p ? byline(p) : "", detail: kind === "claim"
+      ? ((exView.claims || []).find((c) => c.id === link.claim_id) || {}).text || ""
+      : kind === "highlight" ? (hlText ? hlText.textContent.replace(/^p\. \S+: /, "") : "") : (p ? p.title : "") });
+    exSaveSoon();
+    draw();
+  });
+  add.append(kindSel, paperSel, hlSel, claimSel, go);
+  box.append(add);
+  sync();
+  return box;
+}
+
+async function renderExEditor(body, kind, id) {
+  const coll = kind === "experiment" ? "experiments" : "datasets";
+  let item;
+  try {
+    item = await api(`/api/${coll}/${encodeURIComponent(id)}`);
+  } catch (e) {
+    body.append(el("p", "muted", e.message));
+    return;
+  }
+  if (!item || typeof item !== "object" || !item.id) {
+    body.append(el("p", "muted", `No such ${kind}.`));
+    return;
+  }
+  for (const k of ["links", "resolved", "settings", "results", "datasets", "used_by"]) if (!Array.isArray(item[k])) item[k] = [];
+  if (exView.saveTimer) await exSaveNow();
+  exView.item = item;
+  exView.kind = kind;
+  exView.claims = null;
+  const back = el("a", "ex-back", kind === "experiment" ? "← All experiments" : "← All datasets");
+  back.setAttribute("href", "#/" + coll);
+  const state_ = el("span", "ex-save muted", "");
+  state_.setAttribute("aria-live", "polite");
+  exView.saveEl = state_;
+  const top = el("div", "ex-top");
+  top.append(back, state_);
+  body.append(top);
+  const form = el("div", "ex-form");
+
+  if (kind === "experiment") {
+    const title = exInput(item, "title");
+    title.classList.add("ex-title-input");
+    form.append(exField("Title", title));
+    const meta = el("div", "ex-row");
+    meta.append(exField("Date", exInput(item, "date", { type: "date" })));
+    const status = el("select", "ex-input");
+    for (const [v, t] of Object.entries(EX_STATUS)) {
+      const o = el("option", null, t);
+      o.value = v;
+      status.append(o);
+    }
+    status.value = item.status;
+    status.addEventListener("change", () => { item.status = status.value; exSaveSoon(); });
+    meta.append(exField("Status", status));
+    form.append(meta);
+    form.append(exField("Question it tests", exInput(item, "question", { multiline: true, placeholder: "e.g. Does data augmentation help on a small training set?" })));
+    form.append(exPairs(item, "settings", "Settings", "What you ran it with: model, chunk size, top-k, seed…"));
+    form.append(exPairs(item, "results", "Results", "What came out: F1, latency, cost…"));
+    if (item.table && item.table.columns.length) {
+      const tbox = el("fieldset", "ex-pairs");
+      tbox.append(el("legend", null, "Results table"));
+      const t = el("table", "ex-table ex-small");
+      const hr = el("tr");
+      for (const c of item.table.columns) hr.append(el("th", null, c));
+      t.append(hr);
+      for (const r of item.table.rows) {
+        const tr = el("tr");
+        for (const c of r) tr.append(el("td", null, c));
+        t.append(tr);
+      }
+      const wrap = el("div", "ex-wrap");
+      wrap.append(t);
+      tbox.append(wrap, exButton("Remove the table", null, () => { item.table = null; exSaveSoon(); renderExperimentsView(); }, "ex-add"));
+      form.append(tbox);
+    }
+    const imp = el("label", "fbtn ex-import");
+    imp.title = "Settings and results from a file a script wrote (JSON or key,value CSV), into this experiment";
+    const file = el("input");
+    file.type = "file";
+    file.accept = ".json,.csv,application/json,text/csv";
+    file.addEventListener("change", async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (exView.saveTimer) await exSaveNow();
+      try {
+        await api("/api/experiments/import", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ into: item.id, filename: f.name, text: await f.text() }) });
+        setStatus(`Settings and results from ${f.name} added.`);
+        renderExperimentsView();
+      } catch (err) {
+        setStatus("Couldn't import " + f.name + ": " + err.message, "error");
+      }
+    });
+    imp.append("Add results from a file…", file);
+    form.append(imp);
+    form.append(exField("Notes", exInput(item, "notes", { multiline: true })));
+    // Datasets it uses.
+    const dsBox = el("fieldset", "ex-ds");
+    dsBox.append(el("legend", null, "Datasets"));
+    if (!exView.datasets.length) {
+      const a = el("a", null, "Add a dataset");
+      a.setAttribute("href", "#/datasets");
+      dsBox.append(el("p", "muted ex-none", "No datasets yet. "), a);
+    }
+    for (const d of exView.datasets) {
+      const l = el("label", "ex-check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = item.datasets.includes(d.id);
+      box.addEventListener("change", () => {
+        item.datasets = box.checked ? [...new Set([...item.datasets, d.id])] : item.datasets.filter((x) => x !== d.id);
+        exSaveSoon();
+      });
+      l.append(box, el("span", null, d.name));
+      dsBox.append(l);
+    }
+    form.append(dsBox);
+  } else {
+    const name = exInput(item, "name");
+    name.classList.add("ex-title-input");
+    form.append(exField("Name", name));
+    form.append(exField("Source", exInput(item, "source", { placeholder: "URL, DOI or a path on disk" })));
+    const meta = el("div", "ex-row");
+    meta.append(exField("Version or date", exInput(item, "version")), exField("Licence", exInput(item, "licence")),
+      exField("Size", exInput(item, "size", { placeholder: "e.g. 12 GB, 40k images" })));
+    form.append(meta);
+    form.append(exField("Vision folder", exInput(item, "vision_folder", { placeholder: "the folder's name, as Vision shows it" }),
+      "Images opened in Vision from a folder of this name show that they belong to this dataset."));
+    form.append(exField("Notes", exInput(item, "notes", { multiline: true, placeholder: "Access conditions, preprocessing…" })));
+    const used = el("fieldset", "ex-ds");
+    used.append(el("legend", null, "Used by"));
+    if (!item.used_by.length) used.append(el("p", "muted ex-none", "No experiment uses it yet: tick it in an experiment's Datasets."));
+    for (const e of item.used_by) {
+      const a = el("a", "ex-used", e.title);
+      a.setAttribute("href", "#/experiments/" + encodeURIComponent(e.id));
+      const li = el("div", "ex-used-row");
+      li.append(exStatusBadge(e.status), a, el("span", "muted", e.date || ""));
+      used.append(li);
+    }
+    form.append(used);
+  }
+  form.append(exLinks(item));
+  const foot = el("div", "ex-bar");
+  foot.append(exButton("Sources as .bib", "The papers this builds on, as BibTeX, keyed as everywhere else", () => {
+    window.location.setAttribute("href", `/api/${coll}/${encodeURIComponent(item.id)}/bib`);
+  }));
+  if (kind === "experiment") {
+    foot.append(exButton("Export as Markdown", null, () => {
+      window.location.setAttribute("href", `/api/experiments/export?format=md&ids=${encodeURIComponent(item.id)}`);
+    }));
+  }
+  const del = exButton(kind === "experiment" ? "Delete experiment" : "Delete dataset", null, async () => {
+    if (!confirm(`Delete “${item.title || item.name}”? Its file goes; the papers and claims it links stay.`)) return;
+    clearTimeout(exView.saveTimer);
+    exView.saveTimer = null;
+    exView.item = null;
+    try {
+      await api(`/api/${coll}/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+      location.hash = "#/" + coll;
+    } catch (e) { setStatus(e.message, "error"); }
+  }, "danger");
+  foot.append(del);
+  form.append(foot);
+  body.append(form);
+}
+
+// --- datasets ---
+
+async function renderDatasetsView() {
+  const r = parseRoute();
+  await loadExData(true);
+  const body = $("#ds-body");
+  body.innerHTML = "";
+  $("#ds-count").textContent = exView.datasets.length ? plural(exView.datasets.length, "dataset") : "";
+  if (exView.error) { body.append(el("p", "muted", exView.error)); return; }
+  if (r.id) return renderExEditor(body, "dataset", r.id);
+  const bar = el("div", "ex-bar");
+  bar.append(exButton("New dataset", "Record where a dataset comes from", async () => {
+    const d = await api("/api/datasets", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "New dataset" }) });
+    location.hash = "#/datasets/" + encodeURIComponent(d.id);
+  }, "primary"));
+  body.append(bar);
+  if (!exView.datasets.length) {
+    body.append(el("p", "ex-empty muted", "No datasets yet. Record where your data comes from, its version and licence, and the experiments that use it."));
+    return;
+  }
+  const table = el("table", "ex-table");
+  const head = el("tr");
+  for (const t of ["Dataset", "Source", "Version", "Licence", "Size", "Used by"]) head.append(el("th", null, t));
+  const thead = el("thead");
+  thead.append(head);
+  table.append(thead);
+  const tb = el("tbody");
+  for (const d of exView.datasets) {
+    const tr = el("tr");
+    const a = el("a", "ex-title", d.name);
+    a.setAttribute("href", "#/datasets/" + encodeURIComponent(d.id));
+    const td = el("td");
+    td.append(a);
+    if (d.vision_folder) td.append(el("span", "ex-vision muted", ` · Vision: ${d.vision_folder}`));
+    tr.append(td, el("td", "ex-q", d.source || ""), el("td", null, d.version || ""), el("td", null, d.licence || ""),
+      el("td", null, d.size || ""), el("td", "ex-n", d.used_by.length ? plural(d.used_by.length, "experiment") : ""));
+    tb.append(tr);
+  }
+  table.append(tb);
+  const wrap = el("div", "ex-wrap");
+  wrap.append(table);
+  body.append(wrap);
+}
+
+// From the other side: a paper's Info tab and a claim card list the
+// experiments and datasets that link to them.
+function usesLinks(uses) {
+  const box = el("span", "info-uses");
+  for (const e of (uses && uses.experiments) || []) {
+    const a = el("a", "ex-use", e.title);
+    a.setAttribute("href", "#/experiments/" + encodeURIComponent(e.id));
+    a.title = `${EX_STATUS[e.status] || e.status} experiment: ${(e.roles || []).map((r) => EX_ROLES[r] || r).join(", ")}`;
+    box.append(a);
+  }
+  for (const d of (uses && uses.datasets) || []) {
+    const a = el("a", "ex-use ds", d.name);
+    a.setAttribute("href", "#/datasets/" + encodeURIComponent(d.id));
+    a.title = "Dataset";
+    box.append(a);
+  }
+  return box;
+}
+
+document.querySelectorAll("[data-ex-export]").forEach((b) => b.addEventListener("click", () => {
+  window.location.setAttribute("href", `/api/experiments/export?format=${encodeURIComponent(b.dataset.exExport)}`);
+}));
 
 // ---- Credits for exported figures (#105) --------------------------------------------
 

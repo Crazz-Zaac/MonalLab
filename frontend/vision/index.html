@@ -178,6 +178,7 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 .rubber{position:absolute;border:1px solid var(--acc);background:rgba(37,99,235,.12);pointer-events:none;z-index:5;border-radius:2px}
 #vtip{position:absolute;bottom:20px;transform:translateX(-50%);background:#000;border:1px solid var(--bd);border-radius:6px;padding:3px;pointer-events:none;z-index:6;
   display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.fchip .dsb{margin-left:6px;padding:0 6px;border-radius:99px;font-size:11px;border:1px dashed currentColor;background:none;color:inherit;text-decoration:none;cursor:pointer}
 .cvdb{margin-left:6px;padding:1px 7px;border-radius:99px;font-size:11px;background:#e69f00;color:#000;white-space:nowrap}.cvdb[hidden]{display:none}
 #bCvdSide[aria-pressed="true"]{outline:2px solid #e69f00;outline-offset:-2px}
 #vtip[hidden]{display:none}#vtip canvas{display:block;width:160px;height:90px;border-radius:3px}
@@ -823,10 +824,24 @@ async function pickFolder(add){S.foAdd=!!add;if(!FS){$('#fo').click();return}let
 function closeIds(pred){const vs=V.list.filter(pred).map(o=>o.id),is=S.items.filter(pred).map(o=>o.id);removeVids(vs);removeItems(is)}
 function closeRoot(r){closeIds(o=>o.root===r.id);forgetRoot(r)}
 function closeAll(keep){S.roots.filter(r=>r!==keep).forEach(closeRoot);closeIds(o=>!o.root)}
+/* Datasets (#158): a folder opened here can be registered as a dataset in the
+   project (by its name), and images from it then say which dataset they are. */
+const DS={byFolder:new Map()};
+async function loadDatasets(){try{const r=await fetch('../api/datasets');if(!r.ok)return;const d=await r.json();
+  DS.byFolder=new Map((d.datasets||[]).filter(x=>x.vision_folder).map(x=>[x.vision_folder,x]));renderFolders();panes.forEach(hdr)}catch(e){}}
+async function registerDataset(r){const name=prompt('Register “'+r.name+'” as a dataset. Its name:',r.name);if(name==null||!name.trim())return;
+  try{const res=await fetch('../api/datasets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name.trim(),vision_folder:r.name,source:r.name})});
+    if(!res.ok)throw new Error('the server said '+res.status);const d=await res.json();DS.byFolder.set(r.name,d);renderFolders();panes.forEach(hdr);
+    toast('“'+d.name+'” is a dataset now: add its source, version and licence under Experiments → Datasets')}
+  catch(e){toast('Not registered: '+e.message)}}
+const datasetOf=o=>{const r=rootOf(o);return r?DS.byFolder.get(r.name):null};
 function renderFolders(){const box=$('#folders');if(!box)return;box.textContent='';
   const chip=(label,title,close)=>{const c=document.createElement('span'),t=document.createElement('span'),x=document.createElement('button');c.className='fchip';
     t.textContent=label;c.title=title;x.textContent='×';x.title='Close: take these files out of view (nothing is deleted)';x.onclick=close;c.append(t,x);box.append(c)};
-  for(const r of S.roots){const n=S.items.filter(o=>o.root===r.id).length+V.list.filter(o=>o.root===r.id).length;chip('📁 '+r.name,r.name+' · '+n+' files (subfolders included)',()=>closeRoot(r))}
+  for(const r of S.roots){const n=S.items.filter(o=>o.root===r.id).length+V.list.filter(o=>o.root===r.id).length;chip('📁 '+r.name,r.name+' · '+n+' files (subfolders included)',()=>closeRoot(r));
+    const c=box.lastChild,ds=DS.byFolder.get(r.name);
+    if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_blank';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
+    else{const b=document.createElement('button');b.type='button';b.className='dsb';b.textContent='+ Dataset';b.title='Register this folder as a dataset in the project';b.onclick=()=>registerDataset(r);c.insertBefore(b,c.lastChild)}}
   const loose=S.items.filter(o=>!o.root).length+V.list.filter(o=>!o.root).length;
   if(loose)chip('Single files ('+loose+')',loose+' files added with Add files or dropped on the page',()=>closeIds(o=>!o.root))}
 async function addRoot(h,key){
@@ -1157,7 +1172,8 @@ function hdr(P){const o=S.byId.get(P.id),ovl=S.cmp!=='grid'&&P.i===0,B=S.byId.ge
   P.pn.textContent=o?(ovl&&B?label(o)+'  ⇄  '+label(B):label(o)):'Empty';P.pn.title=o?o.path:'';
   P.flagB.classList.toggle('on',!!(o&&o.flag));[...P.stars.children].forEach((s,k)=>s.classList.toggle('on',!!o&&k<o.rating));
   const k=o?S.pos.get(o.id):null;
-  P.im.textContent=o?`${o.path} — ${P.w?P.w+'×'+P.h+' px — ':''}${fmtB(o.size)}${k!=null?' — '+(k+1)+'/'+S.view.length:''}`:'—'}
+  const ds=o?datasetOf(o):null;
+  P.im.textContent=o?`${o.path} — ${P.w?P.w+'×'+P.h+' px — ':''}${fmtB(o.size)}${k!=null?' — '+(k+1)+'/'+S.view.length:''}${ds?' — dataset: '+ds.name:''}`:'—'}
 function geom(P){const pw=P.vp.clientWidth,ph=P.vp.clientHeight,v=S.sync?S.shared:P.view,fit=Math.min(pw/P.w,ph/P.h)||1,s=fit*v.z;
   return{pw,ph,fit,s,x:pw/2-v.cx*P.w*s,y:ph/2-v.cy*P.h*s}}
 function place(P){if(!P.w){P.g=null;return}const g=P.g=geom(P);
@@ -1981,7 +1997,7 @@ function init(){
   document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&/checkbox|range/.test(t.type)))t.blur()});
   setTool('pan');applyMode();refreshView();
 }
-DB.open().then(()=>{init();restoreRoots()});
+DB.open().then(()=>{init();restoreRoots();loadDatasets()});
 </script>
 </body>
 </html>

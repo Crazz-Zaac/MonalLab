@@ -127,7 +127,17 @@
           <span>Videos</span>
         </a>
       </nav>
-      <p class="space-note muted">An experiment log and datasets will live here too (#158).</p>
+      <div class="navsec" id="navsec-runs">Research</div>
+      <nav class="navlinks" aria-labelledby="navsec-runs">
+        <a class="navlink" href="#/experiments" data-view="experiments" title="Your runs and studies: settings, results, the datasets they use and the papers and claims they build on">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/></svg>
+          <span>Experiment log</span><span class="navcount" id="nav-experiments"></span>
+        </a>
+        <a class="navlink" href="#/datasets" data-view="datasets" title="Where your data comes from: source, version, licence, and which experiments use it">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>
+          <span>Datasets</span><span class="navcount" id="nav-datasets"></span>
+        </a>
+      </nav>
       </div>
 
       <!-- Collapse to an icon rail (#82). The visible text is the accessible
@@ -394,6 +404,33 @@
           </form>
           <section id="mx-chart" class="mx-chart" aria-label="Chart" hidden></section>
           <div id="mx-wrap" class="mx-wrap"></div>
+        </div>
+      </section>
+
+      <!-- Experiments (#158): the log of runs, and the datasets they use, linked
+           to the papers, highlights and claims they build on. -->
+      <section id="view-experiments" class="view page-view" aria-labelledby="ex-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="ex-h">Experiment log</h1>
+            <span class="muted" id="ex-count"></span>
+            <span class="spacer"></span>
+            <div class="seg" role="group" aria-label="Export the log">
+              <button type="button" data-ex-export="csv" title="One row per experiment, a column per setting and result">CSV</button>
+              <button type="button" data-ex-export="md" title="The log in Markdown, with pandoc citations [@key] for its sources">Markdown</button>
+            </div>
+          </div>
+          <div id="ex-body"></div>
+        </div>
+      </section>
+
+      <section id="view-datasets" class="view page-view" aria-labelledby="ds-h" hidden>
+        <div class="page-inner">
+          <div class="page-head">
+            <h1 id="ds-h">Datasets</h1>
+            <span class="muted" id="ds-count"></span>
+          </div>
+          <div id="ds-body"></div>
         </div>
       </section>
 

@@ -16,13 +16,13 @@ async function app() {
 }
 const shut = (h, sel) => h.$(sel).hidden === true || (h.$(sel).hidden === undefined && h.$(sel).hasAttribute("hidden"));
 
-test("the menu opens on Literature; Experiments holds Vision", async () => {
+test("the menu opens on Literature; Experiments holds Vision, the log and datasets", async () => {
   const h = await app();
   assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
   assert.equal(shut(h, "#space-literature"), false);
   assert.equal(shut(h, "#space-experiments"), true);
   assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
-    ["vision/#images", "vision/#compare", "vision/#videos"]);
+    ["vision/#images", "vision/#compare", "vision/#videos", "#/experiments", "#/datasets"]);
   assert.equal([...h.$$("#space-literature .navlink[data-view]")].map((a) => a.dataset.view).join(" "),
     "home papers highlights map matrix claims");
 });
@@ -64,4 +64,16 @@ test("the space strip sits on the menu's edge; Literature's pages are Library an
 
   h.$("#spaces").dispatchEvent({ type: "keydown", key: "ArrowDown", bubbles: true, preventDefault() {} });
   assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
+});
+
+test("opening the experiment log or datasets shows the Experiments menu", async () => {
+  const h = await app();
+  for (const [hash, view] of [["#/experiments", "experiments"], ["#/datasets/iris", "datasets"]]) {
+    h.win.location.hash = hash;
+    await h.run("route()");
+    await h.settle(5);
+    assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
+    assert.equal(shut(h, "#view-" + view), false);
+    assert.equal(h.$(`.navlink[data-view="${view}"]`).getAttribute("aria-current"), "page");
+  }
 });
