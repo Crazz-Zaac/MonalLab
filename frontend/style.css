@@ -1371,6 +1371,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 .ink-widths { align-items: center; gap: 10px; flex-wrap: nowrap; }
 .ink-size-label { font-size: var(--fs-s); color: var(--muted); }
 .ink-size { flex: 1; min-width: 0; accent-color: var(--sel); }
+.ink-size-num { min-width: 2.2em; text-align: end; font-size: var(--fs-s); font-variant-numeric: tabular-nums; color: var(--text); flex: none; }
 .ink-size-preview { width: 40px; height: 28px; display: grid; align-items: center; flex: none; }
 .ink-size-line { display: block; width: 100%; border-radius: 99px; }
 .ink-color { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid transparent; }

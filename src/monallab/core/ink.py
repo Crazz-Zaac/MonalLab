@@ -33,7 +33,12 @@ TOOLS = ("pen", "highlighter", "underline", "box", "ellipse", "arrow")
 MAX_POINTS = 5000  # per mark, across its strokes, before simplification
 MAX_STROKES = 200
 MAX_WIDTH = 0.05  # 5% of the page width is already a very broad brush
-EPSILON = 0.0015  # simplification tolerance, as a fraction of the page
+# Simplification tolerance, as a fraction of the page width: 0.1% is about
+# a pixel on a page shown 1200 px wide, and the reader draws gentle bends as
+# curves (#152), so a curve keeps its shape (at 0.15% it came back as visible
+# straight facets, and curves were drawn as such); a mark is still tens of
+# points, not the thousands a stroke is drawn with.
+EPSILON = 0.001
 PRESSURE_EPSILON = 0.05  # and for pressure, which sets a pen's width (#122)
 DECIMALS = 4
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
