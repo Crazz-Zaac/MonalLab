@@ -279,3 +279,16 @@ def test_server_reads_a_pdfs_repaired_copy_when_there_is_one(tmp_path, monkeypat
     later = fixed.stat().st_mtime + 10
     os.utime(pdf, (later, later))
     assert read_all() == ({"demo2020.pdf"}, {"open_access"})
+
+
+def test_both_pages_name_their_favicon(tmp_path):
+    """The reader and Vision both link the logo's favicons (without a link the
+    browser asks for /favicon.ico, which doesn't exist), and the files exist."""
+    client = TestClient(create_app(_project_with_paper(tmp_path)))
+    for page, prefix in (("/", "assets/"), ("/vision/", "../assets/")):
+        html = client.get(page).text
+        for size in (16, 32):
+            assert f'href="{prefix}MonalLab-favicon-{size}.png"' in html, (page, size)
+    for size in (16, 32):
+        r = client.get(f"/assets/MonalLab-favicon-{size}.png")
+        assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n"
