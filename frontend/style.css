@@ -216,6 +216,9 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
 /* Group headings ("Library", "Review"): quiet, in sentence case. */
 .navsec { font-size: var(--fs-s); font-weight: 600; color: var(--muted); padding: 16px 10px 5px; }
 .space-panel > .navsec:first-child { padding-top: 6px; }
+/* A rule between a space's sections ("Library" | "Review"); in the icon rail,
+   where the headings leave, the rule stays and the text stays its name. */
+.space-panel > .navsec:not(:first-child) { border-top: 1px solid var(--line); margin: 10px 4px 0; padding: 12px 6px 5px; }
 /* The space strip: a darker column with the mark and one tab per space. The
    space you are in carries the accent bar on the strip's edge. */
 .spacebar {
@@ -1027,19 +1030,11 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 /* --- Collapsible navigation and reader panel (#82) ------------------------- */
 /* Snap, not animate: the reader re-fits the page to the new width, and a grid
    transition would hand it a width that is still changing. */
-/* The menu's foot: Collapse, a quiet button, the same in the rail. */
-.nav-foot { margin-top: auto; display: flex; flex-direction: column; gap: 1px; padding-top: 8px; }
-.nav-toggle {
-  display: flex; align-items: center; gap: 8px; justify-content: flex-start;
-  background: none; border: 0; color: var(--muted); padding: 8px 10px; border-radius: 8px;
-  font: inherit; font-size: var(--fs-m); cursor: pointer;
-}
-.nav-toggle:hover { background: var(--panel-2); color: var(--text); }
-.nt-glyph { width: 18px; text-align: center; font-size: var(--fs-read); }
 
 :root[data-nav="rail"] .app { grid-template-columns: 52px minmax(0, 1fr); }
 :root[data-nav="rail"] .nav { padding: 0; overflow-x: hidden; }
-:root[data-nav="rail"] .navsec { display: none; }
+:root[data-nav="rail"] .space-panel > .navsec:first-child { display: none; }
+:root[data-nav="rail"] .space-panel > .navsec:not(:first-child) { font-size: 0; line-height: 0; padding: 0; margin: 8px 4px; height: 0; overflow: hidden; }
 :root[data-nav="rail"] .nav { display: flex; flex-direction: column; }
 :root[data-nav="rail"] .spacebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0 8px; }
 :root[data-nav="rail"] .navmenu { padding: 8px 6px; flex: 1; }
@@ -1051,7 +1046,6 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 :root[data-nav="rail"] .brand { justify-content: center; padding: 4px 0 14px; }
 :root[data-nav="rail"] .navlink { justify-content: center; padding: 8px 0; }
 :root[data-nav="rail"] .nav-sub svg { width: 18px; height: 18px; flex-basis: 18px; }
-:root[data-nav="rail"] .nav-toggle { justify-content: center; padding: 8px 0; }
 /* Labels leave the screen but stay the links' accessible names. */
 :root[data-nav="rail"] .brand span,
 :root[data-nav="rail"] .navlink > span,
