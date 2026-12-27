@@ -759,6 +759,42 @@ def create_app(project: Project | None = None) -> FastAPI:
     _collection_routes("experiments")
     _collection_routes("datasets")
 
+    @app.get("/api/experiments/{item_id}/outputs")
+    def experiment_outputs(item_id: str) -> dict[str, Any]:
+        """The plots, images and videos in the experiment's outputs folder, for
+        Visualization to open (it re-reads this list to pick up new ones)."""
+        ex = _ex()
+        item = ex.get(proj, "experiment", item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+        return {"id": item["id"], "title": item["title"], **ex.list_outputs(proj, item)}
+
+    @app.get("/api/experiments/{item_id}/outputs/files/{rel:path}")
+    def experiment_output_file(item_id: str, rel: str) -> FileResponse:
+        """One file of the outputs folder; nothing outside it, and only the kinds
+        Visualization shows."""
+        import mimetypes
+
+        ex = _ex()
+        item = ex.get(proj, "experiment", item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+        try:
+            fp = ex.output_file(proj, item, rel)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such output") from e
+        kind = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+        # Written while the run goes on: always ask again. These files come from
+        # outside the app (a plotting script, a downloaded dataset): an SVG
+        # opened on its own must not run script as the app, so they are served
+        # sandboxed, and never sniffed as another type.
+        return FileResponse(str(fp), media_type=kind, headers={
+            "Cache-Control": "no-cache",
+            "Content-Security-Policy": "default-src 'none'; img-src data:; "
+                                       "style-src 'unsafe-inline'; media-src 'self'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
+
     @app.get("/api/zotero/status")
     def zotero_status() -> dict[str, Any]:
         """Whether Zotero's local API answers on this computer (#106)."""

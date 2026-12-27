@@ -163,3 +163,75 @@ def test_a_new_item_takes_its_first_real_title_as_its_id(proj):
     again = ex.update(proj, "experiment", "resnet-18", {"title": "ResNet-18, second try"})
     assert again["id"] == "resnet-18"
     assert sorted(p.name for p in (proj.root / "experiments").glob("*.json")) == ["resnet-18.json"]
+
+
+def test_an_experiments_outputs_folder_lists_and_serves_its_plots_and_nothing_else(proj, tmp_path):
+    """#74: the folder a run writes its plots to, opened in Visualization."""
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    out = proj.root / "runs" / "lr-0.01"
+    (out / "plots").mkdir(parents=True)
+    (out / "plots" / "loss.png").write_bytes(b"\x89PNG fake")
+    (out / "confusion.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    (out / "rollout.mp4").write_bytes(b"video")
+    (out / "metrics.json").write_text("{}")  # not something Visualization shows
+    (out / ".monallab-trash").mkdir()
+    (out / ".monallab-trash" / "old.png").write_bytes(b"x")  # hidden: its trash
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"not yours")
+    (out / "link.png").symlink_to(secret)  # a link out of the folder is not served
+
+    client = TestClient(create_app(proj))
+    e = client.post("/api/experiments", json={"title": "LR 0.01", "outputs": "runs/lr-0.01"}).json()
+    assert e["outputs"] == "runs/lr-0.01"
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert r["exists"] and r["title"] == "LR 0.01" and not r["truncated"]
+    paths = [f["path"] for f in r["files"]]
+    assert paths == ["confusion.svg", "plots/loss.png", "rollout.mp4"]
+    loss = next(f for f in r["files"] if f["path"] == "plots/loss.png")
+    assert loss["size"] == 9 and loss["mtime"] > 0
+
+    got = client.get(f"/api/experiments/{e['id']}/outputs/files/plots/loss.png")
+    assert got.status_code == 200 and got.content == b"\x89PNG fake"
+    assert got.headers["content-type"] == "image/png"
+    assert got.headers["cache-control"] in ("no-cache", "no-store")
+    for bad in ("metrics.json", ".monallab-trash/old.png", "../lr-0.01/plots/loss.png",
+                "plots/../../../secret.png", "link.png", "missing.png", "%2E%2E/secret.png"):
+        assert client.get(f"/api/experiments/{e['id']}/outputs/files/{bad}").status_code == 404, bad
+    assert client.get("/api/experiments/nope/outputs").status_code == 404
+
+    # An absolute path works too; a folder that isn't there says so.
+    client.put(f"/api/experiments/{e['id']}", json={**e, "outputs": str(out / "plots")})
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert [f["path"] for f in r["files"]] == ["loss.png"]
+    client.put(f"/api/experiments/{e['id']}", json={**e, "outputs": "runs/missing"})
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert r["exists"] is False and r["files"] == []
+
+
+def test_output_files_are_served_sandboxed_and_a_huge_folder_isnt_walked_whole(proj, monkeypatch):
+    """An SVG from a run's folder, opened on its own, must not run script as the
+    app; and a folder set to a big tree stops being listed past a limit."""
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    out = proj.root / "runs" / "svg"
+    out.mkdir(parents=True)
+    (out / "evil.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'>"
+                                  "<script>alert(1)</script></svg>")
+    client = TestClient(create_app(proj))
+    e = client.post("/api/experiments", json={"title": "SVG run", "outputs": "runs/svg"}).json()
+    got = client.get(f"/api/experiments/{e['id']}/outputs/files/evil.svg")
+    assert got.status_code == 200
+    csp = got.headers["content-security-policy"]
+    assert "sandbox" in csp and "default-src 'none'" in csp, "no script runs in it"
+    assert got.headers["x-content-type-options"] == "nosniff"
+
+    for i in range(30):
+        (out / f"plot-{i:02d}.png").write_bytes(b"x")
+    monkeypatch.setattr(ex, "MAX_SCANNED", 10)
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert r["truncated"] is True and len(r["files"]) == 0, "stopped before walking all of it"

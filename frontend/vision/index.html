@@ -818,13 +818,64 @@ async function registerDataset(r){const name=prompt('Register “'+r.name+'” a
     if(!res.ok)throw new Error('the server said '+res.status);const d=await res.json();DS.byFolder.set(r.name,d);renderFolders();panes.forEach(hdr);
     toast('“'+d.name+'” is a dataset now: add its source, version and licence under Experiments → Datasets')}
   catch(e){toast('Not registered: '+e.message)}}
-const datasetOf=o=>{const r=rootOf(o);return r?DS.byFolder.get(r.name):null};
+const datasetOf=o=>{const r=rootOf(o);return r&&!r.handle._run?DS.byFolder.get(r.name):null};
+/* An experiment's outputs (#74): the folder its run writes plots to, read through
+   the server (the browser can't open a folder by its path). It acts as an opened
+   folder: listed again every few seconds and on focus, so plots the run writes
+   appear; read-only here. The app sends {monalOpen: {experiments, compare}}. */
+const RUNAPI=id=>'../api/experiments/'+encodeURIComponent(id)+'/outputs';
+function runHandle(id,name,title){
+  const cache=new Map(),no=()=>Promise.reject(new DOMException('The outputs of an experiment open read-only here','NotAllowedError'));
+  const ro={_run:{id,title},queryPermission:async()=>'denied',requestPermission:async()=>'denied',getDirectoryHandle:no,getFileHandle:no,removeEntry:no,resolve:async()=>null,isSameEntry:async()=>false};
+  const fileH=(f)=>({...ro,kind:'file',name:f.path.split('/').pop(),
+    async getFile(){const k=f.size+'|'+f.mtime,c=cache.get(f.path);if(c&&c.k===k)return c.file;
+      const r=await fetch(RUNAPI(id)+'/files/'+f.path.split('/').map(encodeURIComponent).join('/'),{cache:'no-store'});
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const file=new File([await r.blob()],f.path.split('/').pop(),{type:r.headers.get('content-type')||'',lastModified:f.mtime});cache.set(f.path,{k,file});return file}});
+  const dirH=(nm,kids)=>({...ro,kind:'directory',name:nm,async*values(){for(const n of kids.values())yield n.kids?dirH(n.name,n.kids):fileH(n.f)}});
+  const root={...ro,kind:'directory',name,
+    isSameEntry:async h=>!!(h&&h._run&&h._run.id===id&&h.kind==='directory'&&h.name===name),
+    async*values(){const r=await fetch(RUNAPI(id),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();
+      if(!d.exists)throw new Error('the folder is not there');
+      if(d.truncated&&!root.warned){root.warned=true;toast(name+': showing the first '+d.files.length+' files')}
+      const top=new Map();
+      for(const f of d.files){const parts=f.path.split('/');let m=top;
+        for(const p of parts.slice(0,-1)){let n=m.get(p);if(!n||!n.kids){n={name:p,kids:new Map()};m.set(p,n)}m=n.kids}
+        m.set(parts[parts.length-1],{name:parts[parts.length-1],f})}
+      for(const n of top.values())yield n.kids?dirH(n.name,n.kids):fileH(n.f)}};
+  return root}
+async function openRuns(ids,compare){
+  closeAll();const roots=[];
+  for(const id of ids){let d;
+    try{const r=await fetch(RUNAPI(id),{cache:'no-store'});if(!r.ok)throw new Error(r.status===404?'no such experiment':'the server said '+r.status);d=await r.json()}
+    catch(e){toast('Could not open the outputs of '+id+': '+e.message);continue}
+    if(!d.exists){toast(d.folder?'The outputs folder of “'+d.title+'” is not there: '+d.folder:'“'+d.title+'” has no outputs folder yet: set one in its record');continue}
+    let name=String(d.title||id).replace(/[\/\\]/g,'-').trim()||id;if(S.roots.some(r=>r.name===name))name+=' ('+id+')';
+    const h=runHandle(id,name,d.title);await addRoot(h,'run:'+id);const r=S.roots.find(x=>x.handle===h);if(r)roots.push(r);
+    if(!d.files.length)toast('“'+d.title+'” has no plots, images or videos yet: they appear here as the run writes them')}
+  if(!roots.length)return;
+  S.dirSel=roots[0].name;refreshView();
+  if(compare&&roots.length>1)pairRuns(roots);else setMode('lib')}
+/* Runs side by side: the same plot (by its path in each run's folder) in each
+   pane, and ←/→ steps through the first run, the others following by name. */
+function pairRuns(roots){
+  const rel=(r,o)=>o.src.slice(r.name.length+1),byRun=roots.map(r=>new Map(S.items.filter(o=>o.root===r.id).map(o=>[rel(r,o),o])));
+  const keys=[...byRun[0].keys()].sort(coll.compare),first=keys.find(k=>byRun.slice(1).some(m=>m.has(k)))||keys[0];
+  S.n=Math.min(9,roots.length);$('#npanes').value=S.n;S.step='match';$('#stepm').value='match';setMode('cmp');
+  if(!first){toast('No images to compare yet');return}
+  const fdir=first.includes('/')?first.slice(0,first.lastIndexOf('/')):'';
+  logical().forEach((P,i)=>{const o=byRun[i]&&byRun[i].get(first);if(o){setPane(P,o.id);return}
+    setPane(P,null);if(!roots[i])return;P.dir=roots[i].name+(fdir?'/'+fdir:'');P.empty.textContent='No “'+first+'” in '+roots[i].name});
+  applyMode()}
+addEventListener('message',e=>{const m=e.data&&e.data.monalOpen;if(e.origin!==location.origin||e.source!==parent||!m)return;
+  const ids=(Array.isArray(m.experiments)?m.experiments:[]).map(String).filter(Boolean).slice(0,9);if(ids.length)openRuns(ids,!!m.compare)});
 function renderFolders(){const box=$('#folders');if(!box)return;box.textContent='';
   const chip=(label,title,close)=>{const c=document.createElement('span'),t=document.createElement('span'),x=document.createElement('button');c.className='fchip';
     t.textContent=label;c.title=title;x.textContent='×';x.title='Close: take these files out of view (nothing is deleted)';x.onclick=close;c.append(t,x);box.append(c)};
   for(const r of S.roots){const n=S.items.filter(o=>o.root===r.id).length+V.list.filter(o=>o.root===r.id).length;chip('📁 '+r.name,r.name+' · '+n+' files (subfolders included)',()=>closeRoot(r));
-    const c=box.lastChild,ds=DS.byFolder.get(r.name);
-    if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_top';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
+    const c=box.lastChild,ds=DS.byFolder.get(r.name),run=r.handle._run;
+    if(run){const a=document.createElement('a');a.className='dsb';a.href='../#/experiments/'+encodeURIComponent(run.id);a.target='_top';a.textContent='Experiment';a.title='The outputs of “'+run.title+'”: open its record';c.insertBefore(a,c.lastChild);c.title='Outputs of the experiment “'+run.title+'” (read-only here) · '+n+' files'}
+    else if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_top';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
     else{const b=document.createElement('button');b.type='button';b.className='dsb';b.textContent='+ Dataset';b.title='Register this folder as a dataset in the project';b.onclick=()=>registerDataset(r);c.insertBefore(b,c.lastChild)}}
   const loose=S.items.filter(o=>!o.root).length+V.list.filter(o=>!o.root).length;
   if(loose)chip('Single files ('+loose+')',loose+' files added with Add files or dropped on the page',()=>closeIds(o=>!o.root))}
@@ -1341,7 +1392,7 @@ function exportPane(){const P=panes[S.active],o=S.byId.get(P.id);if(!o||!P.w){to
 /* ---------- save annotated: as a new file next to the original, or over the original ---------- */
 const ENC={jpg:'image/jpeg',jpeg:'image/jpeg',jfif:'image/jpeg',png:'image/png',webp:'image/webp'};
 async function canWrite(r){let p='denied';try{p=await r.handle.queryPermission({mode:'readwrite'});if(p!=='granted')p=await r.handle.requestPermission({mode:'readwrite'})}catch(e){}
-  if(p!=='granted')toast('Not saved: no permission to change files in '+r.name);return p==='granted'}
+  if(p!=='granted')toast(r.handle._run?'Not saved: the outputs of an experiment open read-only here':'Not saved: no permission to change files in '+r.name);return p==='granted'}
 async function parentDir(o){const parts=o.src.split('/').slice(1);let d=rootOf(o).handle;for(const p of parts.slice(0,-1))d=await d.getDirectoryHandle(p);return[d,parts[parts.length-1]]}
 async function writeBlob(dir,name,blob){const fh=await dir.getFileHandle(name,{create:true}),w=await fh.createWritable();try{await w.write(blob);await w.close()}catch(e){try{await w.abort()}catch(x){}throw e}return fh}
 async function freeName(dir,name){const i=name.lastIndexOf('.'),a=i>0?name.slice(0,i):name,b=i>0?name.slice(i):'';
@@ -1983,7 +2034,9 @@ function init(){
   document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&/checkbox|range/.test(t.type)))t.blur()});
   setTool('pan');applyMode();refreshView();
 }
-DB.open().then(()=>{init();restoreRoots();loadDatasets()});
+DB.open().then(()=>{init();restoreRoots();loadDatasets();
+  /* ready for {monalOpen}: the app holds a request until it hears this */
+  try{if(parent!==window)parent.postMessage({monalVisionReady:true},location.origin)}catch(e){}});
 </script>
 </body>
 </html>

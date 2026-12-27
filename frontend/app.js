@@ -748,7 +748,7 @@ async function route() {
   }
   if (r.view === "visualization") visionView.mode = VISION_MODES.includes(r.id) ? r.id : "browse";
   showView(r.view);
-  if (r.view === "visualization") return openVision();
+  if (r.view === "visualization") return openVision(r.params);
   if (r.view === "highlights") {
     hlsView.q = r.params.get("q") || "";
     hlsView.paper = r.params.get("paper") || null;
@@ -801,10 +801,30 @@ function renderCurrentView() {
 // comes back as a message so the menu and the address follow.
 const VISION_MODES = ["browse", "compare", "videos"];
 const VISION_TITLES = { browse: "Visualization: browse", compare: "Visualization: compare", videos: "Visualization: videos" };
-const visionView = { mode: "browse" };
+const visionView = { mode: "browse", ready: false, pending: null };
 
-function openVision() {
+// Ask Visualization to open experiments' outputs (#74), once it says it's ready.
+function sendVision() {
   const frame = $("#vision-frame");
+  if (!visionView.pending || !visionView.ready || !frame.contentWindow) return;
+  try { frame.contentWindow.postMessage({ monalOpen: visionView.pending }, location.origin); } catch (e) { return; }
+  visionView.pending = null;
+}
+
+// The outputs of one experiment (Browse), or of several side by side (Compare).
+function openOutputs(ids, compare) {
+  location.hash = `#/visualization/${compare ? "compare" : "browse"}?experiments=${ids.map(encodeURIComponent).join(",")}`
+    + (compare ? "&compare=1" : "");
+}
+
+function openVision(params) {
+  const frame = $("#vision-frame");
+  const ids = ((params && params.get("experiments")) || "").split(",").filter(Boolean);
+  if (ids.length) {
+    visionView.pending = { experiments: ids, compare: params.get("compare") === "1" };
+    // Asked once: a reload or Back doesn't open them again over what's there.
+    try { history.replaceState(null, "", "#/visualization/" + visionView.mode); } catch (e) { /* no history */ }
+  }
   if (!frame.getAttribute("src")) frame.setAttribute("src", "vision/#" + visionView.mode);
   else {
     try {
@@ -814,6 +834,7 @@ function openVision() {
     } catch (e) { /* not loaded yet: the src carries the workspace */ }
   }
   try { frame.focus(); } catch (e) { /* no focus without a window */ }
+  sendVision();
 }
 
 // Leaving Visualization stops a playing video (the frame stays loaded, out of view).
@@ -825,9 +846,10 @@ function pauseVision() {
 }
 
 window.addEventListener("message", (e) => {
-  const mode = e.data && e.data.monalVision;
-  if (e.origin !== location.origin || !VISION_MODES.includes(mode)) return;
-  if (e.source !== $("#vision-frame").contentWindow) return;
+  if (e.origin !== location.origin || !e.data || e.source !== $("#vision-frame").contentWindow) return;
+  if (e.data.monalVisionReady) { visionView.ready = true; sendVision(); return; }
+  const mode = e.data.monalVision;
+  if (!VISION_MODES.includes(mode)) return;
   visionView.mode = mode;
   if (currentView !== "visualization") return;
   if (location.hash !== "#/visualization/" + mode) {
@@ -9315,6 +9337,7 @@ function renderExCompare(body, ids) {
   row("Date", items.map((e) => e.date || ""));
   row("Question", items.map((e) => e.question || ""));
   row("Datasets", items.map((e) => e.datasets.map((d) => dsName.get(d) || d).join(", ")));
+  row("Outputs folder", items.map((e) => e.outputs || ""));
   for (const [name, key] of [["Settings", "settings"], ["Results", "results"]]) {
     const keys = [...new Set(items.flatMap((e) => e[key].map(([k]) => k)))];
     if (!keys.length) continue;
@@ -9357,12 +9380,61 @@ function renderExCompare(body, ids) {
   body.append(el("p", "muted ex-legend", differ ? `${plural(differ, "row")} differ, marked. — means not recorded for that run.`
     : "Every row is the same in these runs."), wrap);
   const exp = el("div", "ex-bar");
+  const withOut = items.filter((e) => (e.outputs || "").trim());
+  const plots = exButton("Compare their plots", "Each run's plots side by side in Visualization, matched by file name", () => {
+    openOutputs(withOut.map((e) => e.id).slice(0, 9), true);
+  });
+  if (withOut.length < 2) {
+    plots.disabled = true;
+    plots.title = "Set an outputs folder on at least two of these runs to compare their plots";
+  }
+  exp.append(plots);
   for (const [fmt, label] of [["csv", "Export these as CSV"], ["md", "Export these as Markdown"]]) {
     exp.append(exButton(label, null, () => {
       window.location.setAttribute("href", `/api/experiments/export?format=${fmt}&ids=${items.map((e) => encodeURIComponent(e.id)).join(",")}`);
     }));
   }
   body.append(exp);
+}
+
+// --- an experiment's outputs folder (#74) ---
+
+// Where the run writes its plots: typed as a path, checked on the server (the
+// browser can't read a folder by its path), and opened in Visualization.
+function exOutputsField(item) {
+  const input = exInput(item, "outputs", { placeholder: "e.g. runs/lr-0.01/plots, or a full path" });
+  const state_ = el("span", "ex-out-state muted", "");
+  state_.setAttribute("aria-live", "polite");
+  const open = exButton("Open in Visualization", "Look at, compare and annotate this run's plots", async () => {
+    if (exView.saveTimer) await exSaveNow();
+    openOutputs([item.id], false);
+  });
+  let timer = null;
+  const check = async () => {
+    if (exView.saveTimer) await exSaveNow();
+    if (exView.item !== item) return;
+    if (!(item.outputs || "").trim()) {
+      state_.textContent = "";
+      open.disabled = true;
+      return;
+    }
+    try {
+      const d = await api(`/api/experiments/${encodeURIComponent(item.id)}/outputs`);
+      if (exView.item !== item) return;
+      open.disabled = !d.exists;
+      state_.textContent = !d.exists ? `No folder at ${d.path}`
+        : d.files.length ? `${plural(d.files.length, "file")}${d.truncated ? " (the first ones)" : ""}: plots, images, videos`
+          : "Empty for now: plots appear in Visualization as the run writes them";
+    } catch (e) {
+      state_.textContent = "Couldn't check the folder: " + e.message;
+    }
+  };
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(check, 900); });
+  check();
+  const row = el("div", "ex-out-row");
+  row.append(open, state_);
+  return [exField("Outputs folder", input,
+    "Where this run writes its plots, images or videos: relative to the project folder, or a full path."), row];
 }
 
 // --- one experiment or dataset, edited in place ---
@@ -9657,6 +9729,7 @@ async function renderExEditor(body, kind, id) {
     });
     imp.append("Add results from a file…", file);
     form.append(imp);
+    form.append(...exOutputsField(item));
     form.append(exField("Notes", exInput(item, "notes", { multiline: true })));
     // Datasets it uses.
     const dsBox = el("fieldset", "ex-ds");
