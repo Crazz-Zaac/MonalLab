@@ -147,16 +147,11 @@
       </nav>
       </div>
 
-      <!-- Collapse to an icon rail (#82). The visible text is the accessible
-           name; app.js swaps it between "Collapse" and "Expand menu". Trash,
-           Settings and the theme sit at the foot of the space strip. -->
-      <div class="nav-foot">
-        <button id="nav-toggle" class="nav-toggle" type="button" aria-controls="app-nav"
-                aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span> <span class="nt-label">Collapse</span></button>
-      </div>
       </div>
       <!-- The strip's foot: Trash, Settings and the theme, the same in every
-           space (the menu's own foot keeps only Collapse). -->
+           space, and last Collapse (#82) to the icon rail. Collapse's visible
+           text is its accessible name; app.js swaps it between "Collapse" and
+           "Expand menu". -->
       <div class="strip-foot">
         <a id="nav-trash-link" class="strip-btn" href="#/trash" data-view="trash"
            title="Deleted papers, PDFs and highlights"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span><span class="nt-label">Trash</span></a>
@@ -168,6 +163,8 @@
              setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
              leaves the screen but stays the name. -->
         <button id="theme" class="strip-btn" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span><span class="nt-label">Dark</span></button>
+        <button id="nav-toggle" class="strip-btn" type="button" aria-controls="app-nav"
+                aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span><span class="nt-label">Collapse</span></button>
       </div>
     </aside>
 
