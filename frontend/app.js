@@ -3840,7 +3840,7 @@ const INK_SHARP = Math.cos((55 * Math.PI) / 180); // a turn of more than 55° is
 function inkDensify(pts, step) {
   if (pts.length < 2) return pts;
   const turn = (a, b, c) => { // cosine of the turn at b: 1 straight on, below INK_SHARP a corner
-    if (!a || !c) return -1;
+    if (!a || !c) return 1; // a stroke's end isn't a corner: its first and last stretch curve too
     const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
     const n = Math.hypot(ux, uy) * Math.hypot(vx, vy);
     return n ? (ux * vx + uy * vy) / n : 1;
@@ -3856,8 +3856,12 @@ function inkDensify(pts, step) {
       const t = k / n;
       const pr = p1[2] + (p2[2] - p1[2]) * t;
       if (smooth) {
-        const a = p0 || [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]];
-        const d = p3 || [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
+        // At a stroke's end, a point beyond it that carries on the curve (from
+        // the next two; a straight extension when there are no more).
+        const a = p0 || (p3 ? [3 * p1[0] - 3 * p2[0] + p3[0], 3 * p1[1] - 3 * p2[1] + p3[1]]
+          : [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]]);
+        const d = p3 || (p0 ? [3 * p2[0] - 3 * p1[0] + p0[0], 3 * p2[1] - 3 * p1[1] + p0[1]]
+          : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]]);
         const [x, y] = catmullRom(a, p1, p2, d, t);
         out.push([x, y, pr]);
       } else {

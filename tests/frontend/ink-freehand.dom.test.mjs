@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 import { reader, plain, CIRCLE, layer, ptr, posts } from "./ink-fixture.mjs";
+import { load } from "./harness.mjs";
 
 const LIB = readFileSync(new URL("../../frontend/vendor/perfect-freehand/perfect-freehand.js", import.meta.url), "utf8");
 
@@ -130,4 +131,23 @@ test("a curve saved as straight facets is drawn as a curve again, through every 
   const size = 0.01 * W;
   assert.equal(near(want) < near(chord) + size / 2, true, `circle ${near(want).toFixed(2)} vs facet ${near(chord).toFixed(2)}`);
   for (const [x, y] of facets) assert.equal(near([x * W, y * H]) <= size, true); // through every saved point
+});
+
+// A saved curve's first and last stretch curve too: an end isn't a corner.
+// (They were drawn as straight chords, 1.7 px off a 200 px circle here.)
+test("an arc saved as a few points is drawn as a curve end to end", async () => {
+  const h = load();
+  await h.settle(5);
+  const dens = h.lex("inkDensify");
+  const pts = Array.from({ length: 6 }, (_, i) => {
+    const a = (i * 15 * Math.PI) / 180;
+    return [300 + 200 * Math.cos(a), 300 - 200 * Math.sin(a), 0.5];
+  });
+  const out = dens(pts, 2);
+  const off = Math.max(...out.map((p) => Math.abs(Math.hypot(p[0] - 300, p[1] - 300) - 200)));
+  assert.ok(off < 0.3, `every point near the circle (worst ${off.toFixed(2)} px)`);
+  // A zigzag's peaks still stay corners.
+  const zig = dens([[0, 100, 0.5], [50, 0, 0.5], [100, 100, 0.5]], 2);
+  assert.equal(zig.some((p) => p[0] === 50 && p[1] === 0), true);
+  assert.equal(zig.filter((p) => p[1] < 1).length, 1, "the peak is a point, not a rounded cap");
 });
