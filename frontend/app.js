@@ -1268,7 +1268,9 @@ function exportMatrix(fmt) {
 // Okabe–Ito: distinguishable with every common colour-vision deficiency.
 const CHART_COLORS = { main: "#0072b2", accent: "#d55e00", pooled: "#000000", ink: "#222222",
   muted: "#6b6b6b", grid: "#e4e4e4", bg: "#ffffff" };
-const CHART_FONT = "Inter, 'Helvetica Neue', Arial, sans-serif";
+// The interface font first; a chart shown through an <img> can't load the
+// bundled fonts, so it falls back to the next one installed.
+const CHART_FONT = "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif";
 const NUM = String.raw`[-+\u2212]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?`;
 
 const toNum = (s) => Number(String(s).replace(/\u2212/g, "-").replace(/,(?=\d{3}\b)/g, "").replace(/,/g, "."));
@@ -6677,7 +6679,7 @@ function drawMap() {
   }
   ctx.globalAlpha = 1;
 
-  ctx.font = "600 12px \"Source Sans 3\", system-ui, sans-serif";
+  ctx.font = "600 12px \"IBM Plex Sans\", system-ui, sans-serif";
   ctx.textBaseline = "middle";
   if (byCluster) {
     ctx.textAlign = "center";
@@ -6687,7 +6689,7 @@ function drawMap() {
     }
   }
   // Paper names, in the text colour, muted.
-  ctx.font = "12px \"Source Sans 3\", system-ui, sans-serif";
+  ctx.font = "12px \"IBM Plex Sans\", system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.fillStyle = theme.labelMuted;
   for (const lab of mapPaperLabels(ctx, scene)) ctx.fillText(lab.text, lab.x, lab.y);

@@ -10,7 +10,7 @@
 
 /* The same in every theme. */
 :root {
-  --font-ui: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-read: "STIX Two Text", "Times New Roman", Times, serif;
   --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Type scale, 14px body. Every font size in this file is one of these
