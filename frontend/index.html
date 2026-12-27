@@ -548,6 +548,14 @@
             </dl>
           </section>
           <p class="muted st-about" id="st-about"></p>
+          <!-- One Save for the page: the citation style, figure exports, the
+               trash and the theme wait here until saved; Discard puts back
+               what was saved. Leaving with unsaved changes asks first. -->
+          <div class="st-savebar" id="st-savebar" role="group" aria-label="Save settings">
+            <span id="st-save-state" class="st-save-state" aria-live="polite">All changes saved</span>
+            <button type="button" id="st-discard">Discard</button>
+            <button type="button" id="st-save" class="primary">Save</button>
+          </div>
         </div>
       </section>
 

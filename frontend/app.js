@@ -723,6 +723,13 @@ function showView(view) {
 }
 
 async function route() {
+  // Settings with changes not saved: going elsewhere asks first; Stay keeps the page.
+  if (currentView === "settings" && parseRoute().view !== "settings" && stDirty()) {
+    if (!await leaveSettings()) {
+      try { history.replaceState(null, "", "#/settings"); } catch (e) { /* no history */ }
+      return;
+    }
+  }
   // A dialog belongs to the page it was opened on: going elsewhere (a link,
   // Back) closes it. Focus moves with the page, so it isn't put back.
   if (addp.open) closeAddPaper(false);
@@ -2226,17 +2233,17 @@ function citeStyleName(id) {
   return short[id] || (s && s.title) || id;
 }
 
-async function formatCitations(body) {
+async function formatCitations(body, style = citeStyle()) {
   const ask = (style) => api("/api/cite", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, style }),
   });
   try {
-    return await ask(citeStyle());
+    return await ask(style);
   } catch (e) {
     // A project style that was removed: fall back to APA, once.
-    if (citeStyle() !== "apa" && /no citation style/.test(e.message)) { setCiteStyle("apa"); return ask("apa"); }
+    if (style !== "apa" && /no citation style/.test(e.message)) { if (style === citeStyle()) setCiteStyle("apa"); return ask("apa"); }
     throw e;
   }
 }
@@ -10876,6 +10883,7 @@ async function renderSettingsView() {
     return;
   }
   if (typeof st.trash_days === "number") syncTrashTip(st.trash_days);
+  stLoad(st.trash_days);
   const o = st.ollama;
   const [say, fix] = (OLLAMA_SAY[o.state] || OLLAMA_SAY.off)(o);
   const ollama = [el("span", "st-state", say)];
@@ -10925,6 +10933,127 @@ async function renderSettingsView() {
   $("#st-about").textContent = `MonalLab ${st.version}`;
 }
 
+// ---- Settings: one Save for the page ---------------------------------------------
+// The citation style, figure exports, the trash and the theme are a draft until
+// Save; Discard puts back what was saved. The theme shows as you pick it.
+// Leaving with unsaved changes (another page, a reload) asks first.
+const stDraft = { saved: null, now: null };
+const ST_KEYS = ["style", "figTxt", "days", "theme"];
+const ST_NAMES = { style: "citation style", figTxt: "figure exports", days: "trash", theme: "theme" };
+// "citation style", "citation style and theme", "a, b and c"
+const stList = (keys) => {
+  const w = keys.map((k) => ST_NAMES[k]);
+  return w.length < 2 ? w.join("") : `${w.slice(0, -1).join(", ")} and ${w.at(-1)}`;
+};
+
+function savedTheme() {
+  try { const t = localStorage.getItem("monal-theme"); if (THEMES.includes(t)) return t; } catch (e) { /* none kept */ }
+  return currentTheme();
+}
+
+// What is saved now; an unsaved draft survives a redraw of the page.
+function stLoad(days) {
+  const saved = { style: citeStyle(), figTxt: figTxtOn(), days, theme: savedTheme() };
+  const keep = stDraft.now && stDirty();
+  stDraft.saved = saved;
+  if (!keep) stDraft.now = { ...saved };
+  syncStBar();
+}
+
+function stChanged() {
+  if (!stDraft.now) return [];
+  return ST_KEYS.filter((k) => stDraft.now[k] !== stDraft.saved[k]);
+}
+const stDirty = () => stChanged().length > 0;
+
+function stSet(key, value) {
+  if (!stDraft.now) stLoad(stDraft.saved ? stDraft.saved.days : undefined);
+  stDraft.now[key] = value;
+  syncStBar();
+}
+
+function syncStBar() {
+  const bar = $("#st-savebar");
+  const changed = stChanged();
+  if (changed.length) bar.setAttribute("data-dirty", ""); else bar.removeAttribute("data-dirty");
+  $("#st-save-state").textContent = changed.length
+    ? "Unsaved changes: " + stList(changed)
+    : "All changes saved";
+  $("#st-save").disabled = !changed.length;
+  $("#st-discard").disabled = !changed.length;
+}
+
+// Save every change; false if one was refused or not confirmed (then nothing is).
+async function saveSettings() {
+  const { now, saved } = stDraft;
+  if (!now) return true;
+  let deleted = 0;
+  if (now.days !== saved.days) {
+    const n = now.days;
+    if (!(n === 0 || (Number.isInteger(n) && n >= 1 && n <= 3650))) {
+      setStatus("Choose from 1 to 3650 days, or “Until I empty it”.", "error");
+      const d = $("#st-trash").querySelector(".st-days");
+      if (d) d.focus();
+      return false;
+    }
+    const put = (dry) => api("/api/trash/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: n, dry_run: dry }) });
+    try {
+      const dry = await put(true);
+      if (dry.would_delete && !await appConfirm({
+        title: `Delete ${plural(dry.would_delete, "item")} from the trash now?`,
+        message: `${dry.would_delete === 1 ? "It is" : "They are"} older than ${plural(n, "day")}, so saving deletes `
+          + `${dry.would_delete === 1 ? "it" : "them"} for good. This can't be undone.`,
+        ok: dry.would_delete === 1 ? "Delete it and save" : "Delete them and save", danger: true })) return false;
+      deleted = (await put(false)).deleted || 0;
+      trashView.days = n;
+      syncTrashTip(n);
+    } catch (e) {
+      setStatus("could not save: " + e.message, "error");
+      return false;
+    }
+  }
+  if (now.style !== saved.style) setCiteStyle(now.style);
+  if (now.figTxt !== saved.figTxt) setFigTxt(now.figTxt);
+  if (now.theme !== saved.theme) setTheme(now.theme);
+  stDraft.saved = { ...now };
+  syncStBar();
+  setStatus("Settings saved." + (deleted ? ` ${plural(deleted, "item")} deleted from the trash for good.` : ""));
+  if (currentView === "settings") await renderSettingsView();
+  return true;
+}
+
+// Back to what is saved: the theme too, and the page redrawn with it.
+function discardSettings(redraw = true) {
+  if (!stDraft.now) return;
+  if (stDraft.now.theme !== stDraft.saved.theme) setTheme(stDraft.saved.theme, false);
+  stDraft.now = { ...stDraft.saved };
+  syncStBar();
+  if (redraw && currentView === "settings") renderSettingsView();
+}
+
+// Leaving Settings with changes not saved: true to go on (they're dropped).
+async function leaveSettings() {
+  if (!stDirty()) return true;
+  const ok = await appConfirm({ title: "Leave without saving?",
+    message: `Your changes to the ${stList(stChanged())} aren't saved.`,
+    ok: "Discard changes", cancel: "Stay", danger: true });
+  if (ok) discardSettings(false);
+  return ok;
+}
+
+$("#st-save").addEventListener("click", async () => {
+  const b = $("#st-save");
+  b.disabled = true;
+  try { await saveSettings(); } finally { syncStBar(); }
+});
+$("#st-discard").addEventListener("click", () => { discardSettings(); setStatus("Changes discarded."); });
+window.addEventListener("beforeunload", (e) => {
+  if (!stDirty()) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
 // The index is behind the sidecars: highlights missing from keyword search, or
 // (of those in it) from search by meaning.
 function indexBehind(ix) {
@@ -10971,9 +11100,10 @@ async function renderCiteSettings() {
   for (const s of styles) {
     const o = el("option", null, s.bundled ? s.title : `${s.title} (your style)`);
     o.value = s.id;
-    if (s.id === citeStyle()) o.selected = true;
     pick.append(o);
   }
+  const draftStyle = stDraft.now ? stDraft.now.style : citeStyle();
+  pick.value = styles.some((s) => s.id === draftStyle) ? draftStyle : citeStyle();
   const label = el("label", "st-check", "");
   label.htmlFor = "st-style";
   const preview = el("p", "st-preview");
@@ -10982,7 +11112,7 @@ async function renderCiteSettings() {
     const p = lib.papers.find((x) => x.authors && x.authors.length && x.year) || lib.papers[0];
     if (!p) { preview.textContent = ""; return; }
     try {
-      const out = await formatCitations({ paper_ids: [p.paper_id], cached_only: true });
+      const out = await formatCitations({ paper_ids: [p.paper_id], cached_only: true }, pick.value);
       // The server escapes every field and keeps only the formatter's own tags
       // (<i>, <b>, <sup>, …): see citestyles._safe_html.
       preview.innerHTML = out.entries[0].html;
@@ -10990,11 +11120,8 @@ async function renderCiteSettings() {
       preview.textContent = "";
     }
   };
-  pick.addEventListener("change", () => {
-    setCiteStyle(pick.value);
-    setStatus(`Citations will be copied in ${citeStyleName(pick.value)} style.`);
-    showPreview();
-  });
+  // Saved with the page's Save; the example shows it straight away.
+  pick.addEventListener("change", () => { stSet("style", pick.value); showPreview(); });
   const folder = el("code", "st-path", citeStyles.folder);
   setChildren(box,
     stRow("Style", pick, el("span", "st-fix", "Used by Copy citation and Copy bibliography.")),
@@ -11003,12 +11130,8 @@ async function renderCiteSettings() {
       const l = el("label", "st-check");
       const box2 = el("input");
       box2.type = "checkbox";
-      box2.checked = figTxtOn();
-      box2.addEventListener("change", () => {
-        setFigTxt(box2.checked);
-        setStatus(box2.checked ? "Exported figures get a .txt with their credit beside them."
-          : "Exported figures carry their credit inside the PNG only.");
-      });
+      box2.checked = stDraft.now ? stDraft.now.figTxt : figTxtOn();
+      box2.addEventListener("change", () => stSet("figTxt", box2.checked));
       l.append(box2, el("span", null, "Save a .txt with the credit beside each exported PNG (the credit is inside the PNG either way)"));
       return l;
     })()),
@@ -11064,14 +11187,15 @@ function confirmStrip(row, message, confirmLabel, onConfirm, opener = document.a
   return strip;
 }
 
-function renderTrashSettings(days, items) {
+function renderTrashSettings(savedDays, items) {
   const box = $("#st-trash");
+  const days = stDraft.now ? stDraft.now.days : savedDays;
   const until = days === 0;
   const input = el("input", "st-days");
   input.type = "number";
   input.min = "1";
   input.max = "3650";
-  input.value = String(until ? 30 : days);
+  input.value = until ? "30" : String(Number.isFinite(days) ? days : "");
   input.id = "st-days";
   input.disabled = until;
   const label = el("label", null, "days");
@@ -11082,40 +11206,17 @@ function renderTrashSettings(days, items) {
   never.checked = until;
   const neverL = el("label", "st-check");
   neverL.append(never, " Until I empty it");
-  never.addEventListener("change", () => { input.disabled = never.checked; });
-  const save = el("button", null, "Save");
-  save.type = "button";
-  const keepRow = stRow("Keep deleted items", input, label, neverL, save,
+  // Saved with the page's Save, which asks first when a shorter time deletes some now.
+  // 0 is "Until I empty it" (the checkbox); a typed 0, nothing or a word is no
+  // number of days, and Save says so.
+  const draft = () => {
+    const v = Number(input.value);
+    stSet("days", never.checked ? 0 : (input.value.trim() !== "" && v >= 1 ? v : NaN));
+  };
+  never.addEventListener("change", () => { input.disabled = never.checked; draft(); });
+  input.addEventListener("input", draft);
+  const keepRow = stRow("Keep deleted items", input, label, neverL,
     el("span", "st-fix", "Papers, PDFs and highlights you delete wait in the trash this long, then they are deleted for good."));
-
-  save.addEventListener("click", async () => {
-    const n = never.checked ? 0 : Math.round(Number(input.value));
-    if (!never.checked && !(n >= 1 && n <= 3650)) {
-      setStatus("Choose from 1 to 3650 days, or “Until I empty it”.", "error");
-      input.focus();
-      return;
-    }
-    const put = (dry) => api("/api/trash/settings", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: n, dry_run: dry }) });
-    const done = async () => {
-      const r = await put(false);
-      trashView.days = n;
-      setStatus(n ? `Deleted items are kept for ${plural(n, "day")}`
-        + (r.deleted ? `; ${plural(r.deleted, "older item")} deleted for good.` : ".")
-        : "Deleted items are kept until you empty the trash.");
-      await renderSettingsView();
-    };
-    try {
-      const dry = await put(true);
-      if (dry.would_delete) {
-        confirmStrip(keepRow,
-          `${plural(dry.would_delete, "item")} in the trash ${dry.would_delete === 1 ? "is" : "are"} older than ${plural(n, "day")} and will be deleted for good now.`,
-          dry.would_delete === 1 ? "Delete it and save" : "Delete them and save", done, save);
-      } else await done();
-    } catch (e) {
-      setStatus("could not save: " + e.message, "error");
-    }
-  });
 
   const link = el("a", null, items ? plural(items, "item") : "Nothing");
   link.href = "#/trash";
@@ -11405,7 +11506,8 @@ function currentTheme() {
   return THEMES.includes(t) ? t : "dark";
 }
 
-function setTheme(theme) {
+// persist false: shown only (Settings' picker, until Save).
+function setTheme(theme, persist = true) {
   document.documentElement.setAttribute("data-theme", theme);
   const btn = $("#theme");
   if (btn) {
@@ -11414,7 +11516,11 @@ function setTheme(theme) {
     btn.querySelector(".nt-label").textContent = word;
     btn.title = `Theme: ${theme} — click to switch`;
   }
-  try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
+  if (persist) {
+    try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
+    // The strip's theme button saves at once: Settings' draft follows it.
+    if (stDraft.now) { stDraft.saved.theme = stDraft.now.theme = theme; syncStBar(); }
+  }
   syncThemePicker();
 }
 
@@ -11650,8 +11756,9 @@ document.querySelectorAll("#swatches .swatch").forEach((b) => {
 wireHlPicker();
 setHlColor(state.hlColor); // mark the default swatch active
 // Reindex lives on the Settings page and in Ctrl K.
+// Settings' picker shows the theme at once and saves it with the page's Save.
 document.querySelectorAll("[data-theme-pick]").forEach((b) =>
-  b.addEventListener("click", () => setTheme(b.dataset.themePick)));
+  b.addEventListener("click", () => { setTheme(b.dataset.themePick, false); stSet("theme", b.dataset.themePick); }));
 
 // "/" from any page: open Highlights and put the cursor in its search box.
 // The box can only take focus once the view is shown, so a jump from another

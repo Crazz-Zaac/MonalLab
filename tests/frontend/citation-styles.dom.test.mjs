@@ -116,6 +116,10 @@ test("Settings lists the styles, your own marked, and remembers the choice", asy
   pick.value = "ieee";
   pick.dispatchEvent({ type: "change" });
   await h.settle(5);
+  assert.equal(posted.at(-1).style, "ieee", "the example shows it at once");
+  assert.equal(h.run("citeStyle()"), "apa", "kept only with the page's Save");
+  h.$("#st-save").click();
+  await h.settle(5);
   assert.equal(h.run("citeStyle()"), "ieee");
-  assert.equal(h.$("#status").textContent, "Citations will be copied in IEEE style.");
+  assert.equal(h.$("#status").textContent, "Settings saved.");
 });

@@ -1684,6 +1684,13 @@ button.primary:disabled { opacity: .6; }
 
 /* --- Settings --- */
 .st-sec { margin-top: 18px; }
+/* One Save for the page, kept in view at the bottom while scrolling. */
+.st-savebar {
+  position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin: 8px -24px -24px; padding: 12px 24px; background: var(--panel); border-top: 1px solid var(--line);
+}
+.st-save-state { margin-right: auto; font-size: var(--fs-s); color: var(--muted); }
+.st-savebar[data-dirty] .st-save-state { color: var(--text); font-weight: 600; }
 .st-sec h2 { margin: 0 0 6px; }
 .st-rows { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .st-row {
