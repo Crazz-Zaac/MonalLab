@@ -719,7 +719,7 @@ function showView(view) {
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
   const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
-  document.title = `${titles[view]} · MonalLab`;
+  document.title = `${titles[view]} · ${projView.active ? projName() + " · " : ""}MonalLab`;
 }
 
 async function route() {
@@ -799,6 +799,233 @@ function renderCurrentView() {
   else if (currentView === "trash") renderTrashView();
   else if (currentView === "settings") renderSettingsView();
 }
+
+// ---- Projects (#76) -----------------------------------------------------------
+// One library, any number of projects in it: each holds some of its papers (by
+// reference: one copy, the same highlights) and its own table, claims, credits,
+// experiments and datasets. The choice is a cookie, so every request carries
+// it (Visualization's and downloads too); switching reloads the app in it.
+const projView = { active: "", projects: [], library: 0, loaded: false };
+
+const projName = () => {
+  const p = projView.projects.find((x) => x.id === projView.active);
+  return p ? p.name : "Whole library";
+};
+
+async function loadProjects() {
+  try {
+    const r = await api("/api/projects");
+    projView.active = r.active || "";
+    projView.projects = r.projects || [];
+    projView.library = (r.library && r.library.papers) || 0;
+    projView.loaded = true;
+  } catch (e) { /* one library, as before */ }
+  syncProjectUi();
+}
+
+function syncProjectUi() {
+  $("#proj-name").textContent = projName();
+  $("#proj-btn").title = projView.active ? `Project: ${projName()}. Switch project` : "The whole library. Switch to a project";
+  if (projView.active) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
+}
+
+function switchProject(id) {
+  // Empty is the whole library (not the server's default): an explicit choice.
+  document.cookie = `monal_project=${encodeURIComponent(id || "")}; path=/; max-age=31536000; SameSite=Strict`;
+  location.hash = "#/home";
+  location.reload();
+}
+
+function renderProjectMenu() {
+  const box = $("#proj-menu");
+  box.textContent = "";
+  const item = (label, fn, { n = null, checked = null } = {}) => {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.setAttribute("role", checked == null ? "menuitem" : "menuitemradio");
+    if (checked != null) b.setAttribute("aria-checked", String(checked));
+    if (n != null) b.append(el("span", "proj-n", String(n)));
+    b.addEventListener("click", () => { closeProjectMenu(); fn(); });
+    box.append(b);
+    return b;
+  };
+  item("Whole library", () => { if (projView.active) switchProject(""); },
+    { n: projView.library, checked: !projView.active });
+  for (const p of projView.projects) {
+    item(p.name, () => { if (p.id !== projView.active) switchProject(p.id); }, { n: p.papers, checked: p.id === projView.active });
+  }
+  box.append(el("hr"));
+  item("New project…", newProject);
+  if (projView.active) {
+    item("Rename this project…", renameProject);
+    item("Delete this project…", deleteProject);
+  }
+}
+
+const projMenuOpen = () => !$("#proj-menu").hasAttribute("hidden");
+
+function openProjectMenu() {
+  renderProjectMenu();
+  $("#proj-menu").removeAttribute("hidden");
+  $("#proj-btn").setAttribute("aria-expanded", "true");
+  const on = $("#proj-menu").querySelector('[aria-checked="true"]') || $("#proj-menu").querySelector("button");
+  if (on) on.focus();
+}
+
+function closeProjectMenu(refocus = false) {
+  if (!projMenuOpen()) return;
+  $("#proj-menu").setAttribute("hidden", "");
+  $("#proj-btn").setAttribute("aria-expanded", "false");
+  if (refocus) $("#proj-btn").focus();
+}
+
+async function newProject() {
+  const name = await appPrompt({ title: "New project",
+    message: "Its own papers (from this library, or new ones), table, claims and experiments.",
+    label: "Name", value: "", ok: "Create project" });
+  if (name == null) return;
+  try {
+    const p = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }) });
+    switchProject(p.id);
+  } catch (e) {
+    setStatus("Couldn't create the project: " + e.message, "error");
+  }
+}
+
+async function renameProject() {
+  const name = await appPrompt({ title: "Rename the project", label: "Name", value: projName(), ok: "Rename" });
+  if (name == null) return;
+  try {
+    const p = await api(`/api/projects/${encodeURIComponent(projView.active)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    const it = projView.projects.find((x) => x.id === projView.active);
+    if (it) it.name = p.name;
+    syncProjectUi();
+    renderCurrentView();
+    setStatus(`Renamed to “${p.name}”.`);
+  } catch (e) {
+    setStatus("Couldn't rename the project: " + e.message, "error");
+  }
+}
+
+async function deleteProject() {
+  const name = projName();
+  if (!await appConfirm({ title: `Delete the project “${name}”?`,
+    message: "Its Synthesis table, Argument map, credits, experiments and datasets go to the trash, "
+      + "where Restore brings them back. Its papers stay in the library.",
+    ok: "Delete project", danger: true })) return;
+  try {
+    await api(`/api/projects/${encodeURIComponent(projView.active)}`, { method: "DELETE" });
+    switchProject("");
+  } catch (e) {
+    setStatus("Couldn't delete the project: " + e.message, "error");
+  }
+}
+
+// Papers in, out: they stay in the library either way.
+async function changeProjectPapers(add, remove) {
+  return api(`/api/projects/${encodeURIComponent(projView.active)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ add, remove }) });
+}
+
+async function removeFromProject(p) {
+  try {
+    await changeProjectPapers([], [p.paper_id]);
+    await refreshLibrary();
+    setStatus(`“${p.title || p.paper_id}” is out of ${projName()}; it is still in the library.`);
+  } catch (e) {
+    setStatus("Couldn't take it out of the project: " + e.message, "error");
+  }
+}
+
+const projAdd = { all: [], picked: new Set() };
+
+async function openProjectAdd() {
+  const dlg = $("#proj-add");
+  try {
+    const all = await api("/api/papers?scope=all");
+    projAdd.all = all.filter((p) => !lib.byId.has(p.paper_id));
+  } catch (e) {
+    setStatus("Couldn't list the library: " + e.message, "error");
+    return;
+  }
+  projAdd.picked = new Set();
+  $("#proj-add-q").value = "";
+  $("#proj-add-title").textContent = `Add papers to ${projName()}`;
+  renderProjectAdd();
+  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+  $("#proj-add-q").focus();
+}
+
+function renderProjectAdd() {
+  const q = $("#proj-add-q").value.trim().toLowerCase();
+  const box = $("#proj-add-list");
+  box.textContent = "";
+  const shown = projAdd.all.filter((p) => !q || [p.title, (p.authors || []).join(" "), p.year].join(" ").toLowerCase().includes(q));
+  if (!projAdd.all.length) box.append(el("p", "muted", "Every paper in the library is in this project already."));
+  else if (!shown.length) box.append(el("p", "muted", "No papers match."));
+  for (const p of shown) {
+    const lab = el("label");
+    const c = el("input");
+    c.type = "checkbox";
+    c.value = p.paper_id;
+    c.checked = projAdd.picked.has(p.paper_id);
+    c.addEventListener("change", () => {
+      if (c.checked) projAdd.picked.add(p.paper_id); else projAdd.picked.delete(p.paper_id);
+      syncProjectAddOk();
+    });
+    const text = el("span", null, p.title || p.paper_id);
+    text.append(" ", el("span", "proj-add-meta", citeLine(shortAuthors(p.authors || []), p.year)));
+    lab.append(c, text);
+    box.append(lab);
+  }
+  syncProjectAddOk();
+}
+
+function syncProjectAddOk() {
+  const n = projAdd.picked.size;
+  $("#proj-add-ok").disabled = !n;
+  $("#proj-add-ok").textContent = n ? `Add ${plural(n, "paper")}` : "Add papers";
+}
+
+function closeProjectAdd() {
+  const dlg = $("#proj-add");
+  if (dlg.open) { try { dlg.close(); } catch (e) { /* closed */ } }
+  dlg.removeAttribute("open");
+}
+
+$("#proj-btn").addEventListener("click", (e) => {
+  e.stopPropagation(); // not the click outside that closes it
+  if (projMenuOpen()) closeProjectMenu(); else openProjectMenu();
+});
+$("#proj-menu").addEventListener("click", (e) => e.stopPropagation());
+$("#proj-menu").addEventListener("keydown", (e) => {
+  const items = [...$("#proj-menu").querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeProjectMenu(true); }
+});
+document.addEventListener("click", () => { if (projMenuOpen()) closeProjectMenu(); });
+$("#papers-fromlib").addEventListener("click", openProjectAdd);
+$("#proj-add-q").addEventListener("input", renderProjectAdd);
+$("#proj-add-cancel").addEventListener("click", closeProjectAdd);
+$("#proj-add").addEventListener("keydown", (e) => e.stopPropagation());
+$("#proj-add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const ids = [...projAdd.picked];
+  if (!ids.length) return;
+  try {
+    await changeProjectPapers(ids, []);
+    closeProjectAdd();
+    await refreshLibrary();
+    await loadProjects();
+    setStatus(`${plural(ids.length, "paper")} added to ${projName()}.`);
+  } catch (err) {
+    setStatus("Couldn't add them: " + err.message, "error");
+  }
+});
 
 // ---- The app's own dialogs ----------------------------------------------------
 // confirm() and prompt() in the app's look, in place of the browser's ("127.0.0.1
@@ -2127,7 +2354,9 @@ function renderPapers() {
   body.innerHTML = "";
   if (!rows.length) {
     const tr = el("tr");
-    const td = el("td", "empty", lib.papers.length ? "No papers match." : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
+    const td = el("td", "empty", lib.papers.length ? "No papers match."
+      : projView.active ? `No papers in ${projName()} yet: Add from library, or Add paper for a new one.`
+        : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
     td.colSpan = 6;
     tr.append(td);
     body.append(tr);
@@ -2944,6 +3173,7 @@ function openRowMenu(button, p) {
       window.open("https://scholar.google.com/scholar?q=" + encodeURIComponent(p.title || p.paper_id), "_blank", "noopener");
     });
   }
+  if (projView.active) item(`Remove from ${projName()}`, () => removeFromProject(p));
   const removes = removeButtons(p);
   for (const b of removes.querySelectorAll("button")) b.setAttribute("role", "menuitem");
   box.append(removes);
@@ -12666,6 +12896,7 @@ if (observesPages()) {
 
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
 loadTagVocab(); // tag suggestions; failure is non-fatal
+loadProjects(); // which project this is; failure leaves the whole library
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())

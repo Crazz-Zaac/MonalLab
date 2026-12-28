@@ -9,14 +9,31 @@
 
 Privacy tier is derived *structurally* from which folder a paper lives in, not
 from a flag inside the JSON — the filesystem is the enforcement boundary.
+
+Projects (#76): a thesis, a survey and a grant each get a workspace of their
+own under ``projects/<id>/`` (see storage/projects.py): the papers it holds
+(by reference: one copy of each paper, its highlights shared), and its own
+Synthesis table, Argument map, credits, experiment log and datasets. The
+library folder itself is the default workspace, holding every paper, so a
+library made before projects works unchanged. Which project a request is
+about is a context variable (``using``), set from the browser's choice.
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import config
+
+PROJECTS_DIR = "projects"
+PROJECT_FILE = "project.json"
+# The active project's id; "" is the default workspace (the whole library).
+# The CLI takes MONAL_PROJECT; the web app sets it per request.
+ACTIVE: ContextVar[str] = ContextVar("monal_project", default=os.environ.get("MONAL_PROJECT", ""))
 
 
 @dataclass
@@ -41,8 +58,54 @@ class Project:
 
     @property
     def matrix_file(self) -> Path:
-        """The literature matrix JSON (may not exist yet)."""
-        return self.root / config.MATRIX_FILE
+        """The literature matrix JSON (may not exist yet), of the active project."""
+        return self.workspace / config.MATRIX_FILE
+
+    # --- projects (#76) ---------------------------------------------------------
+
+    @property
+    def active(self) -> str:
+        """The active project's id, "" for the default workspace; an id with no
+        project behind it (deleted, mistyped) counts as the default."""
+        pid = ACTIVE.get()
+        if pid and (self.root / PROJECTS_DIR / pid / PROJECT_FILE).is_file():
+            return pid
+        return ""
+
+    @property
+    def workspace(self) -> Path:
+        """Where the active project's own files live: its folder, or the library
+        folder itself for the default workspace."""
+        pid = self.active
+        return self.root / PROJECTS_DIR / pid if pid else self.root
+
+    @contextmanager
+    def using(self, project_id: str) -> Iterator[None]:
+        """Act on one project for the duration (a restore into the project an
+        item came from, the CLI's --project)."""
+        token = ACTIVE.set(project_id or "")
+        try:
+            yield
+        finally:
+            ACTIVE.reset(token)
+
+    def scope(self) -> set[str] | None:
+        """The paper ids the active project holds; None for the whole library."""
+        if not self.active:
+            return None
+        from ..storage import projects
+
+        return set(projects.papers(self, self.active))
+
+    def iter_scope(self) -> Iterator[tuple[Path, str]]:
+        """iter_sidecars, narrowed to the active project's papers: what its
+        paper list, highlights, search, table, map and .bib show. Lookups of
+        one paper (a link, a citation, "is it in the library?") use
+        iter_sidecars, which is always the whole library."""
+        keep = self.scope()
+        for sc, tier in self.iter_sidecars():
+            if keep is None or sc.stem in keep:
+                yield sc, tier
 
     def init(self) -> None:
         for d in (self.open_access, self.private, self.root / config.INDEX_DIR):

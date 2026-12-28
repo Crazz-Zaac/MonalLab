@@ -193,8 +193,10 @@ def embedding_vectors(
         fresh = embed([prefix + text for _pid, text in todo])
         for (pid, text), vec in zip(todo, fresh):
             vectors[pid] = {"hash": _digest(text), "vector": vec}
-    # Drop papers that left the library, so the cache can't grow forever.
-    keep = {pid for pid, _t in items}
+    # Drop papers that left the library, so the cache can't grow forever (a
+    # project's map embeds some of them: the others' vectors stay).
+    on_disk = {sc.stem for sc in (root / config.LITERATURE_DIR).rglob("*.json")}
+    keep = {pid for pid, _t in items} | on_disk
     cache["vectors"] = {pid: v for pid, v in vectors.items() if pid in keep}
     if todo or len(cache["vectors"]) != len(vectors):
         _save_json(path, cache)
@@ -513,7 +515,8 @@ def cluster_labels(texts: list[str], labels: list[int], titles: list[str]) -> li
 
 def _library(project) -> list[tuple[Any, str]]:
     papers = []
-    for sidecar, tier in project.iter_sidecars():
+    each = getattr(project, "iter_scope", project.iter_sidecars)
+    for sidecar, tier in each():  # the active project's papers
         try:
             paper = load_sidecar(sidecar)
         except Exception:  # noqa: BLE001 — one unreadable sidecar is not fatal
@@ -628,7 +631,10 @@ def build(
         "items": [(pid, _digest(t)) for pid, _ti, t in items],
     }))
 
-    path = Path(project.root) / config.INDEX_DIR / LAYOUT_FILE
+    # One layout per project: switching back and forth recomputes nothing.
+    active = getattr(project, "active", "")
+    name = LAYOUT_FILE.replace(".json", f"-{active}.json") if active else LAYOUT_FILE
+    path = Path(project.root) / config.INDEX_DIR / name
     cached = None if refresh else _load_json(path)
     cache_hit = bool(cached) and cached.get("signature") == signature
     if cache_hit:

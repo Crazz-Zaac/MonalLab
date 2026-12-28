@@ -146,7 +146,7 @@ def licence(project: Any, paper: Any, *, allow_network: bool = True) -> dict[str
 # --- the credits list ---------------------------------------------------------------
 
 def _path(project: Any) -> Path:
-    return project.root / CREDITS_FILE
+    return project.workspace / CREDITS_FILE
 
 
 def load(project: Any) -> list[dict[str, Any]]:

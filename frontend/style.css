@@ -207,10 +207,6 @@ button.primary, .pd-open, .empty-act, .ink-pop-main, .eq-save {
   background: var(--panel); border-right: 1px solid var(--line);
 }
 .navmenu { display: flex; flex-direction: column; gap: 2px; padding: 12px 10px; overflow-y: auto; min-width: 0; }
-.brand {
-  display: flex; align-items: center; gap: 8px; text-decoration: none;
-  font-weight: 700; font-size: var(--fs-read); color: var(--text); padding: 7px 10px 10px; min-height: 26px;
-}
 .brand-logo { height: 26px; width: auto; display: block; }
 .navlinks { display: flex; flex-direction: column; gap: 2px; }
 /* Group headings ("Library", "Review"): quiet, in sentence case. */
@@ -1042,15 +1038,13 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 :root[data-nav="rail"] .spacebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 0 8px; }
 :root[data-nav="rail"] .navmenu { padding: 8px 6px; flex: 1; }
 :root[data-nav="rail"] .strip-foot { border-right: 0; border-top: 1px solid var(--line); padding: 6px 0 8px; }
-:root[data-nav="rail"] .navmenu > .brand { display: none; }
+:root[data-nav="rail"] .proj-switch { display: none; }
 :root[data-nav="rail"] .space-tab span, :root[data-nav="rail"] .space-note {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
-:root[data-nav="rail"] .brand { justify-content: center; padding: 4px 0 14px; }
 :root[data-nav="rail"] .navlink { justify-content: center; padding: 8px 0; }
 :root[data-nav="rail"] .nav-sub svg { width: 18px; height: 18px; flex-basis: 18px; }
 /* Labels leave the screen but stay the links' accessible names. */
-:root[data-nav="rail"] .brand span,
 :root[data-nav="rail"] .navlink > span,
 :root[data-nav="rail"] .nt-label {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -1737,6 +1731,38 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 .app-dialog-field[hidden] { display: none; }
 .app-dialog-field input { width: 100%; box-sizing: border-box; color: var(--text); }
 .app-dialog-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+/* The project in use (#76): the menu's heading, a button opening the list. */
+.proj-switch { position: relative; margin-bottom: 6px; }
+.proj-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%;
+  padding: 6px 10px 8px; border: 0; border-radius: var(--radius-m); background: none; color: var(--text); text-align: start; cursor: pointer;
+}
+.proj-btn:hover, .proj-btn[aria-expanded="true"] { background: var(--panel-2); }
+.proj-k { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); }
+.proj-name { display: flex; align-items: center; gap: 6px; max-width: 100%; font-weight: 700; font-size: var(--fs-read); }
+.proj-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-caret { font-size: var(--fs-2xs); color: var(--muted); flex: none; }
+.proj-menu {
+  position: absolute; z-index: 30; top: calc(100% + 2px); left: 0; right: 0;
+  display: flex; flex-direction: column; padding: 6px; gap: 1px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-md);
+}
+.proj-menu[hidden] { display: none; }
+.proj-menu button {
+  display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border: 0; border-radius: var(--radius-s);
+  background: none; color: var(--text); text-align: start; font-size: var(--fs-m); cursor: pointer;
+}
+.proj-menu button:hover, .proj-menu button:focus-visible { background: var(--panel-2); }
+.proj-menu button[aria-checked="true"] { font-weight: 600; }
+.proj-menu button[aria-checked="true"]::before { content: "✓"; }
+.proj-menu button[aria-checked="false"]::before { content: "✓"; visibility: hidden; }
+.proj-menu .proj-n { margin-left: auto; padding-left: 12px; font-size: var(--fs-s); color: var(--muted); }
+.proj-menu hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.proj-add-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; margin-top: 10px; }
+.proj-add-list label { display: flex; gap: 8px; align-items: baseline; padding: 5px 4px; font-size: var(--fs-m); color: var(--text); }
+.proj-add-list .proj-add-meta { color: var(--muted); font-size: var(--fs-s); }
+#proj-add-q { width: 100%; box-sizing: border-box; margin-top: 12px; }
 .confirm-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
   padding: 10px 12px; margin: 6px 0; font-size: var(--fs-m);

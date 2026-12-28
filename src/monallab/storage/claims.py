@@ -31,7 +31,7 @@ _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 
 
 def path(project: Any):
-    return project.root / CLAIMS_FILE
+    return project.workspace / CLAIMS_FILE
 
 
 def empty() -> dict[str, Any]:

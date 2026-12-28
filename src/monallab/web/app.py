@@ -452,6 +452,53 @@ def _cite_format(value: str) -> str:
     return v
 
 
+def _projects() -> Any:
+    from ..storage import projects
+
+    return projects
+
+
+class ProjectIn(BaseModel):
+    """A new project, or a change to one: its name, papers to add or remove."""
+
+    name: str | None = None
+    add: list[str] | None = None
+    remove: list[str] | None = None
+
+
+class _ProjectScope:
+    """Sets the active project (core.project.ACTIVE) for each request, from the
+    ``monal_project`` cookie; without one, the server's default (MONAL_PROJECT,
+    ``monal serve --project``). An empty cookie is the whole library."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        from http.cookies import SimpleCookie
+
+        from ..core.project import ACTIVE
+
+        pid = None
+        for k, v in scope.get("headers") or []:
+            if k == b"cookie":
+                try:
+                    c = SimpleCookie(v.decode("latin-1"))
+                except Exception:  # noqa: BLE001 — a malformed cookie is no choice
+                    continue
+                if "monal_project" in c:
+                    pid = c["monal_project"].value
+        token = ACTIVE.set(pid) if pid is not None else None
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if token is not None:
+                ACTIVE.reset(token)
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
@@ -470,6 +517,9 @@ def create_app(project: Project | None = None) -> FastAPI:
     # shrink several-fold); already-compressed PDFs/images gain little but stay
     # correct (the browser transparently decompresses).
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # Which project (#76) each request is about: the browser's choice, kept in a
+    # cookie so every request carries it (the app's, Visualization's, a download).
+    app.add_middleware(_ProjectScope)
 
     @app.middleware("http")
     async def cache_control(request, call_next):
@@ -486,9 +536,11 @@ def create_app(project: Project | None = None) -> FastAPI:
         return response
 
     @app.get("/api/papers")
-    def list_papers() -> list[dict[str, Any]]:
+    def list_papers(scope: str = "") -> list[dict[str, Any]]:
+        """The active project's papers; ``scope=all``: the whole library."""
         items = []
-        for sc, tier in proj.iter_sidecars():
+        each = proj.iter_sidecars if scope == "all" else proj.iter_scope
+        for sc, tier in each():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -506,7 +558,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         """
         paper_rows: list[dict[str, Any]] = []
         hl_rows: list[dict[str, Any]] = []
-        for sc, tier in proj.iter_sidecars():
+        for sc, tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -544,7 +596,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         Search stays on /api/search; this is the unfiltered list it narrows.
         """
         rows: list[dict[str, Any]] = []
-        for sc, tier in proj.iter_sidecars():
+        for sc, tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -597,7 +649,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         tier = body.tier or config.TIER_OPEN
         if tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
             raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
-        return bibtex.import_records(proj, records, tier=tier)
+        out = bibtex.import_records(proj, records, tier=tier)
+        _projects().include(proj, out.get("keys") or [])
+        return out
 
     @app.get("/api/papers/{paper_id}/licence")
     def paper_licence(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
@@ -779,6 +833,43 @@ def create_app(project: Project | None = None) -> FastAPI:
     _collection_routes("experiments")
     _collection_routes("datasets")
 
+    # --- projects (#76) -------------------------------------------------------------
+
+    @app.get("/api/projects")
+    def list_projects() -> dict[str, Any]:
+        """The projects, with how many papers each holds, and the active one."""
+        return _projects().summary(proj)
+
+    @app.post("/api/projects")
+    def create_project(body: ProjectIn) -> dict[str, Any]:
+        pm = _projects()
+        try:
+            return pm.create(proj, body.name, body.add or [])
+        except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.patch("/api/projects/{project_id}")
+    def update_project(project_id: str, body: ProjectIn) -> dict[str, Any]:
+        """Rename it, or add and remove papers (they stay in the library)."""
+        pm = _projects()
+        try:
+            return pm.update(proj, project_id, name=body.name, add=body.add, remove=body.remove)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+        except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> dict[str, Any]:
+        """To the trash, with its table, claims, experiments and datasets; its
+        papers stay in the library."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.delete_project(proj, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+
     @app.get("/api/experiments/{item_id}/outputs")
     def experiment_outputs(item_id: str) -> dict[str, Any]:
         """The plots, images and videos in the experiment's outputs folder, for
@@ -840,6 +931,7 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         try:
             out = zotero.import_items(proj, body.collections or None, tier=body.tier)
+            _projects().include(proj, out.get("papers") or [])
             background.add_task(_index_imported, proj, out.get("papers") or [])
             return out
         except zotero.ZoteroUnavailable as e:
@@ -1371,6 +1463,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             except pdffetch.FetchError as e:
                 pdf_note = f"no pdf ({e})"
         save_sidecar(paper, sc_dest)
+        _projects().include(proj, [pid])
         return {"paper_id": pid, "title": paper.title, "pdf": pdf_note,
                 "has_pdf": pdf_dest.exists()}
 
@@ -1434,6 +1527,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             upload.replace(pdf)
             paper.source_pdf = pdf.name
             save_sidecar(paper, sc)
+            _projects().include(proj, [paper.paper_id])
             return {"paper_id": paper.paper_id, "title": paper.title, "attached": True}
 
         title = " ".join(body.title.split())
@@ -1445,6 +1539,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         pid = openalex.citation_key(title, authors, body.year)
         known = _paper_map(proj).get(pid)
         if known is not None:
+            _projects().include(proj, [pid])  # in the library already: into this project
             return {"exists": pid, "has_pdf": known[0].with_suffix(".pdf").exists()}
         dest = proj.private if body.tier == config.TIER_PRIVATE else proj.open_access
         dest.mkdir(parents=True, exist_ok=True)
@@ -1460,6 +1555,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         upload.replace(pdf)
         paper.source_pdf = pdf.name
         save_sidecar(paper, dest / f"{pid}.json")
+        _projects().include(proj, [pid])
         return {"paper_id": pid, "title": title, "tier": body.tier}
 
     # --- citation styles (#156) ---------------------------------------------------
@@ -1783,7 +1879,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         Backs the tag picker (suggestions) and the highlights filter.
         """
         counts: dict[str, int] = {}
-        for sc, _tier in proj.iter_sidecars():
+        for sc, _tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -1826,6 +1922,10 @@ def create_app(project: Project | None = None) -> FastAPI:
         from ..llm.embeddings import EmbeddingError
         from ..storage.index import connect, search_keyword, search_semantic
 
+        # One index for the library; a project's search keeps its papers' hits,
+        # asking for more so it still gets k of them.
+        keep = proj.scope()
+        want = k if keep is None else max(k * 6, 60)
         db = connect(proj.index_db)
         try:
             indexed = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
@@ -1836,13 +1936,15 @@ def create_app(project: Project | None = None) -> FastAPI:
                     used, fallback = "keyword", "no-vectors"
                 elif mode != "keyword":
                     try:
-                        rows = search_semantic(db, q, k=k, tier=tier)
+                        rows = search_semantic(db, q, k=want, tier=tier)
                     except EmbeddingError as e:
                         used, fallback, note = "keyword", "ollama", str(e)
                 if used == "keyword":
-                    rows = search_keyword(db, q, k=k, tier=tier)
+                    rows = search_keyword(db, q, k=want, tier=tier)
         finally:
             db.close()
+        if keep is not None:
+            rows = [r for r in rows if r[0] in keep][:k]
         results = [
             {
                 "paper_id": r[0], "title": r[1], "text": r[2], "note": r[3],

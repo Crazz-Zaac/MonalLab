@@ -200,6 +200,33 @@ Figures exported from the reader (PNG, or Copy with credit) carry their credit a
 paper's licence (from OpenAlex or arXiv) inside the PNG, and go on the project's
 credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures tab.
 
+## Projects
+
+One library can hold several projects: a thesis, a survey, a grant. A project
+holds some of the library's papers, by reference (each paper, its PDF and its
+highlights exist once, and any number of projects can list it), and has its own
+Synthesis table, Argument map, figure credits, experiment log and datasets. The
+paper list, highlights, search, topic map and `.bib` export follow the project
+in use; the whole library is always one click away.
+
+- In the app: the name at the top of the menu is the project in use; it lists
+  the others, makes a new one, renames or deletes this one. **Add from library**
+  (Papers) puts papers you already have into it; a paper's ⋯ menu takes it out
+  again (it stays in the library). A paper added while a project is open joins it.
+- On disk: `projects/<id>/project.json` (its name and papers) beside its own
+  `matrix.json`, `claims.json`, `credits.json`, `experiments/` and `datasets/`.
+  The library folder is the default workspace: nothing moves when the first
+  project is made, and a deleted project goes to the trash.
+- From the command line:
+
+```bash
+monal project create "GNN survey" kipf2017semi velickovic2018graph
+monal project add gnn-survey xu2019powerful
+monal project use gnn-survey        # where the CLI (and a new browser) starts
+monal project list
+monal --project "" list             # the whole library, once
+```
+
 ## Experiments
 
 Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)
