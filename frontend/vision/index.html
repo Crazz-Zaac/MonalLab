@@ -580,6 +580,11 @@ button.on2{background:var(--acc);border-color:var(--acc);color:#fff}
     <label class="ck" id="saOvL" style="display:block;margin-bottom:8px"><input type="checkbox" id="saOvOk"> I understand the original image will be replaced permanently</label>
     <button type="button" id="saOv" class="kill" disabled>Overwrite original</button>
   </div>
+  <div style="border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px">
+    <b>Add to the notebook</b>
+    <p class="mut" style="margin:4px 0 8px">Puts the annotated picture into the project's notebook, with where it came from.</p>
+    <button type="button" id="saNb">Add to the notebook</button>
+  </div>
   <div class="acts"><button type="button" id="saCancel">Cancel</button></div>
 </dialog>
 
@@ -1434,7 +1439,17 @@ function openSaveAnnotated(){const P=panes[S.active],o=S.byId.get(P.id);if(!o||!
     if(!/\.[a-z0-9]+$/i.test(n))n+='.'+newExt;const t=ENC[(n.split('.').pop()||'').toLowerCase()]||'image/png';
     $('#dSaveA').close();saveAnnotatedNew(P,o,n,t,inFolder)};
   $('#saOv').onclick=()=>{$('#dSaveA').close();overwriteAnnotated(P,o,type)};
+  $('#saNb').onclick=()=>{$('#dSaveA').close();annotatedToNotebook(P,o)};
   $('#dSaveA').showModal();$('#saName').focus();$('#saName').select()}
+/* The notebook (#75): the annotated picture goes to the server beside the
+   project's notes; the app adds it to the note in use, with a line saying
+   where it came from (an experiment's outputs link back to the experiment). */
+async function annotatedToNotebook(P,o){let b;try{b=await renderAnnotated(P,o,'image/png')}catch(e){toast('Not added: '+e.message);return}
+  try{const res=await fetch('../api/notebook-assets?hint='+encodeURIComponent(stem(o.name)),{method:'POST',headers:{'Content-Type':'image/png'},body:b});
+    if(!res.ok)throw new Error('the server said '+res.status);const{path}=await res.json(),r=rootOf(o),run=r&&r.handle._run;
+    const src={path,name:o.name,file:o.src,annotations:o.annos.length,experiment:run?{id:run.id,title:run.title}:null};
+    if(parent!==window)parent.postMessage({monalNotebook:src},location.origin);else toast('Saved for the notebook: '+path)}
+  catch(e){toast('Not added: '+e.message)}}
 async function saveAnnotatedNew(P,o,name,type,inFolder){let b;try{b=await renderAnnotated(P,o,type)}catch(e){toast('Not saved: '+e.message);return}
   if(!inFolder){dl(b,name);return}const r=rootOf(o);if(!r||!await canWrite(r))return;
   try{const[d]=await parentDir(o),n=await freeName(d,name);await writeBlob(d,n,b);toast('Saved '+n+' in '+o.dir);syncRoot(r,false)}

@@ -646,7 +646,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "notebook", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
 // Views of the Experiments space (#158); the rest are Literature.
 const EXP_VIEWS = new Set(["experiments", "datasets", "visualization"]);
 let currentView = null;
@@ -671,6 +671,7 @@ function parseRoute() {
     };
   }
   if (parts[0] === "vision") return { view: "vision", id: parts[1] || null, params };
+  if (parts[0] === "notebook") return { view: "notebook", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
 }
@@ -718,7 +719,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", notebook: "Notebook", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · ${projView.active ? projName() + " · " : ""}MonalLab`;
 }
 
@@ -737,6 +738,7 @@ async function route() {
   if (dg.open) closeDigitizer(false);
   if (crView.open) closeCredits(false);
   if (exView.saveTimer) await exSaveNow(); // an edit waiting to be saved goes first
+  if (nb.saveTimer) await nbSaveNow();
   const r = parseRoute();
   if (r.legacy) {
     location.replace("#/papers/suggested");
@@ -772,6 +774,8 @@ async function route() {
   } else if (r.view === "map") {
     // Status and tags change elsewhere; the server's layout cache makes this cheap.
     mapView.data = null;
+  } else if (r.view === "notebook") {
+    nb.want = r.id;
   } else if (r.view === "claims") {
     // Evidence is resolved against highlights that may have changed: refetch,
     // unless an edit is still waiting to be saved.
@@ -794,6 +798,7 @@ function renderCurrentView() {
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
+  else if (currentView === "notebook") renderNotebookView();
   else if (currentView === "experiments") renderExperimentsView();
   else if (currentView === "datasets") renderDatasetsView();
   else if (currentView === "trash") renderTrashView();
@@ -1027,6 +1032,454 @@ $("#proj-add-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---- The notebook (#75) -------------------------------------------------------
+// Markdown notes of the project in use, one file each (notebook/*.md): written
+// on the left, shown on the right. [@key] cites a paper (pandoc's syntax, so a
+// LaTeX export keeps it), $…$ and $$…$$ are math (KaTeX); a highlight goes in
+// as a quote whose citation links back to it, a figure or a plot as a picture
+// with a line saying where it came from. Saved as you type.
+const nb = { notes: [], pandoc: false, folder: "", name: null, text: "", saveTimer: null, renderTimer: null,
+  want: null, all: null, md: null };
+const NB_LAST = () => "monal-nb-last:" + (projView.active || "");
+
+function nbLast() { try { return localStorage.getItem(NB_LAST()) || ""; } catch (e) { return ""; } }
+function setNbLast(name) { try { localStorage.setItem(NB_LAST(), name); } catch (e) { /* not kept */ } }
+
+async function loadNotes() {
+  const r = await api("/api/notebook");
+  nb.notes = r.notes || [];
+  nb.pandoc = !!r.pandoc;
+  nb.folder = r.folder || "";
+  $("#nav-notebook").textContent = nb.notes.length || "";
+  return nb.notes;
+}
+
+// Every paper, for citations of papers outside the project (still in the library).
+async function nbPapers() {
+  if (!nb.all) {
+    try { nb.all = new Map((await api("/api/papers?scope=all")).map((p) => [p.paper_id, p])); }
+    catch (e) { nb.all = new Map(); }
+  }
+  return nb.all;
+}
+
+async function renderNotebookView() {
+  try { await loadNotes(); } catch (e) { setStatus(featureError(e, "The notebook"), "error"); return; }
+  await nbPapers();
+  const names = nb.notes.map((n) => n.name);
+  let name = nb.want && names.includes(nb.want) ? nb.want : null;
+  if (!name) name = names.includes(nbLast()) ? nbLast() : names[0] || null;
+  nb.want = null;
+  if (name && name !== nb.name) {
+    try {
+      const note = await api(`/api/notebook/${encodeURIComponent(name)}`);
+      nb.name = note.name;
+      nb.text = note.text;
+      $("#nb-text").value = note.text;
+    } catch (e) { setStatus("Couldn't open the note: " + e.message, "error"); name = null; }
+  } else if (!name) {
+    nb.name = null;
+  }
+  if (nb.name) {
+    setNbLast(nb.name);
+    if (location.hash !== "#/notebook/" + nb.name) {
+      try { history.replaceState(null, "", "#/notebook/" + encodeURIComponent(nb.name)); } catch (e) { /* no history */ }
+    }
+  }
+  renderNoteList();
+  renderNoteBar();
+  const has = !!nb.name;
+  if (has) $("#nb-panes").removeAttribute("hidden"); else $("#nb-panes").setAttribute("hidden", "");
+  const empty = $("#nb-empty");
+  if (has) empty.setAttribute("hidden", "");
+  else {
+    empty.removeAttribute("hidden");
+    empty.textContent = `No notes in ${projName()} yet. New note starts one: write in Markdown, cite papers `
+      + "with [@key], and put in highlights, figures and plots from the rest of the app.";
+  }
+  $("#nb-where").textContent = nb.folder ? "Plain Markdown files in " + nb.folder : "";
+  if (has) nbRenderPreview();
+}
+
+function renderNoteList() {
+  const ul = $("#nb-notes");
+  ul.textContent = "";
+  for (const n of nb.notes) {
+    const li = el("li");
+    const a = el("a", null, n.title);
+    a.setAttribute("href", "#/notebook/" + encodeURIComponent(n.name));
+    if (n.name === nb.name) a.setAttribute("aria-current", "page");
+    a.append(el("span", "nb-when", relTime(n.updated_at) + (n.cites ? ` · cites ${plural(n.cites, "paper")}` : "")));
+    li.append(a);
+    ul.append(li);
+  }
+}
+
+const relTime = (iso) => {
+  const t = Date.parse(iso || "");
+  if (!t) return "";
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString();
+};
+
+function renderNoteBar() {
+  const bar = $("#nb-bar");
+  bar.textContent = "";
+  if (!nb.name) return;
+  const btn = (label, title, fn, cls = null) => {
+    const b = el("button", cls, label);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", fn);
+    bar.append(b);
+    return b;
+  };
+  btn("Cite a paper…", "Insert [@key] at the cursor", () => openNbPick("cite"));
+  btn("Insert a highlight…", "A quote that links back to the highlight", () => openNbPick("highlight"));
+  const ex = (fmt, label, title) => btn(label, title, () => nbDownload(fmt));
+  ex("md", "Export .md", "The note as written");
+  ex("bib", "Export .bib", "The papers it cites, as BibTeX");
+  const tex = ex("latex", "Export LaTeX", "A zip: the note as .tex (via pandoc), refs.bib and its pictures");
+  if (!nb.pandoc) {
+    tex.disabled = true;
+    tex.title = "Needs pandoc on this computer (pandoc.org); Markdown and .bib work without it";
+  }
+  btn("Delete note", "Move this note to the trash", deleteNote, "danger");
+  const st = el("span", "nb-save", "Saved");
+  st.setAttribute("aria-live", "polite");
+  bar.append(st);
+}
+
+function nbDownload(fmt) {
+  const a = el("a");
+  a.setAttribute("href", `/api/notebook/${encodeURIComponent(nb.name)}/export?format=${fmt}`);
+  a.setAttribute("download", "");
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+async function newNote() {
+  const title = await appPrompt({ title: "New note", label: "Title", value: "", ok: "Create note" });
+  if (title == null) return;
+  if (nb.saveTimer) await nbSaveNow();
+  try {
+    const n = await api("/api/notebook", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }) });
+    nb.name = null;
+    location.hash = "#/notebook/" + encodeURIComponent(n.name);
+  } catch (e) {
+    setStatus("Couldn't create the note: " + e.message, "error");
+  }
+}
+
+async function deleteNote() {
+  const n = nb.notes.find((x) => x.name === nb.name);
+  if (!n || !await appConfirm({ title: `Delete “${n.title}”?`,
+    message: "It goes to the trash, where Restore brings it back. Pictures in it stay.",
+    ok: "Delete note", danger: true })) return;
+  if (nb.saveTimer) await nbSaveNow();
+  try {
+    await api(`/api/notebook/${encodeURIComponent(n.name)}`, { method: "DELETE" });
+    nb.name = null;
+    setNbLast("");
+    setStatus(`“${n.title}” moved to the trash.`);
+    if (location.hash === "#/notebook") renderNotebookView(); else location.hash = "#/notebook";
+  } catch (e) {
+    setStatus("Couldn't delete the note: " + e.message, "error");
+  }
+}
+
+function nbEdited() {
+  nb.text = $("#nb-text").value;
+  const st = $("#nb-bar").querySelector(".nb-save");
+  if (st) st.textContent = "…";
+  clearTimeout(nb.saveTimer);
+  nb.saveTimer = setTimeout(nbSaveNow, 800);
+  clearTimeout(nb.renderTimer);
+  nb.renderTimer = setTimeout(nbRenderPreview, 150);
+}
+
+async function nbSaveNow() {
+  clearTimeout(nb.saveTimer);
+  nb.saveTimer = null;
+  const name = nb.name, text = nb.text;
+  if (!name) return;
+  try {
+    const out = await api(`/api/notebook/${encodeURIComponent(name)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const n = nb.notes.find((x) => x.name === name);
+    if (n && (n.title !== out.title)) { n.title = out.title; renderNoteList(); }
+    const st = $("#nb-bar").querySelector(".nb-save");
+    if (st && nb.name === name) st.textContent = "Saved";
+  } catch (e) {
+    const st = $("#nb-bar").querySelector(".nb-save");
+    if (st) st.textContent = "Not saved: " + e.message;
+  }
+}
+
+// Put text in at the cursor (or the end), as its own block when it is one.
+function nbInsert(text, block = false) {
+  const ta = $("#nb-text");
+  const v = ta.value;
+  const at = typeof ta.selectionStart === "number" ? ta.selectionStart : v.length;
+  const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : at;
+  let ins = text;
+  if (block) {
+    const before = v.slice(0, at);
+    ins = (before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "") + text + "\n\n";
+  }
+  ta.value = v.slice(0, at) + ins + v.slice(end);
+  const pos = at + ins.length;
+  try { ta.setSelectionRange(pos, pos); } catch (e) { /* not focusable here */ }
+  ta.focus();
+  nbEdited();
+}
+
+// ---- what goes into a note ----
+
+// "> the passage\n> — [@key, p. 3](#/paper/key?hl=h_0001)"
+function nbHighlightBlock(h) {
+  const body = (h.latex ? `$$${h.latex}$$` : (h.text || h.note || `A mark on page ${h.page}`)).trim();
+  const quote = body.split("\n").map((l) => "> " + l).join("\n");
+  const loc = h.page ? `, p. ${h.page}` : "";
+  return `${quote}\n> — [@${h.paper_id}${loc}](#/paper/${encodeURIComponent(h.paper_id)}?hl=${encodeURIComponent(h.id)})`;
+}
+
+// The note new things go into: the one open last, or a new "Notes".
+async function nbTarget() {
+  const notes = await loadNotes();
+  const last = nbLast();
+  if (notes.some((n) => n.name === last)) return notes.find((n) => n.name === last);
+  if (notes.length) return notes[0];
+  const n = await api("/api/notebook", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "Notes" }) });
+  return { name: n.name, title: n.title };
+}
+
+// Add a block to the end of the note in use; if it is open, into the editor.
+async function nbAppend(block, what) {
+  try {
+    const t = await nbTarget();
+    if (currentView === "notebook" && nb.name === t.name) {
+      $("#nb-text").setSelectionRange && $("#nb-text").setSelectionRange($("#nb-text").value.length, $("#nb-text").value.length);
+      nbInsert(block, true);
+    } else {
+      const note = await api(`/api/notebook/${encodeURIComponent(t.name)}`);
+      const text = note.text.replace(/\s*$/, "") + "\n\n" + block + "\n";
+      await api(`/api/notebook/${encodeURIComponent(t.name)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      if (nb.name === t.name) { nb.text = text; $("#nb-text").value = text; }
+    }
+    setNbLast(t.name);
+    setStatus(`${what} added to “${t.title}” in the notebook.`);
+    return true;
+  } catch (e) {
+    setStatus(`Couldn't add it to the notebook: ${e.message}`, "error");
+    return false;
+  }
+}
+
+async function highlightToNotebook(h) {
+  return nbAppend(nbHighlightBlock(h), "The highlight");
+}
+
+async function figureToNotebook(fig) {
+  if (!figRegion(fig) || !(await waitForPdf())) return;
+  try {
+    const blob = await figurePngBlob(fig);
+    if (!blob) return;
+    const res = await fetch(`/api/notebook-assets?hint=${encodeURIComponent(figureFileName(fig))}`,
+      { method: "POST", headers: { "Content-Type": "image/png" }, body: blob });
+    if (!res.ok) throw new Error(`the server said ${res.status}`);
+    const { path } = await res.json();
+    const pid = state.paperId;
+    const cap = (fig.caption || "").replace(/\s+/g, " ").replace(/[[\]]/g, "").slice(0, 300);
+    const block = `![${fig.label}${cap ? ": " + cap : ""}](${path})\n— [@${pid}, p. ${fig.page}](#/paper/${encodeURIComponent(pid)}?page=${fig.page})`;
+    if (await nbAppend(block, fig.label)) recordCredit(fig, "notebook", await loadLicence(pid));
+  } catch (e) {
+    setStatus(`Couldn't add ${fig.label} to the notebook: ${e.message}`, "error");
+  }
+}
+
+// A plot annotated in Visualization, sent here with where it came from.
+function snapshotBlock(src) {
+  const name = String(src.name || "picture").replace(/[[\]]/g, "");
+  const n = src.annotations ? `, ${plural(src.annotations, "annotation")}` : "";
+  const from = src.experiment
+    ? `— From the outputs of [${String(src.experiment.title).replace(/[[\]]/g, "")}](#/experiments/${encodeURIComponent(src.experiment.id)}): ${src.file}${n}`
+    : `— From Visualization: ${src.file}${n}`;
+  return `![${name}](${src.path})\n${from}`;
+}
+
+// ---- the picker: a paper to cite, a highlight to quote ----
+const nbPick = { mode: "cite", items: [] };
+
+async function openNbPick(mode) {
+  nbPick.mode = mode;
+  $("#nb-pick-title").textContent = mode === "cite" ? "Cite a paper" : "Insert a highlight";
+  if (mode === "cite") nbPick.items = lib.papers.map((p) => ({ key: p.paper_id, label: p.title || p.paper_id,
+    meta: `${citeLine(shortAuthors(p.authors || []), p.year)} · @${p.paper_id}`, value: p }));
+  else {
+    await ensureHighlights();
+    nbPick.items = (lib.highlights || []).map((h) => ({ key: h.paper_id + "/" + h.id,
+      label: (h.text || h.note || "(a mark)").slice(0, 200), meta: `${h.title || h.paper_id}${h.page ? ", p. " + h.page : ""}`, value: h }));
+  }
+  $("#nb-pick-q").value = "";
+  renderNbPick();
+  const d = $("#nb-pick");
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+  $("#nb-pick-q").focus();
+}
+
+function renderNbPick() {
+  const q = $("#nb-pick-q").value.trim().toLowerCase();
+  const list = $("#nb-pick-list");
+  list.textContent = "";
+  const shown = nbPick.items.filter((it) => !q || (it.label + " " + it.meta).toLowerCase().includes(q)).slice(0, 200);
+  if (!shown.length) list.append(el("p", "muted", nbPick.items.length ? "Nothing matches." : "Nothing here yet."));
+  for (const it of shown) {
+    const b = el("button", null, it.label);
+    b.type = "button";
+    b.setAttribute("role", "option");
+    b.append(el("span", "nb-pick-meta", it.meta));
+    b.addEventListener("click", () => {
+      closeNbPick();
+      if (nbPick.mode === "cite") nbInsert(`[@${it.value.paper_id}]`);
+      else nbInsert(nbHighlightBlock(it.value), true);
+    });
+    list.append(b);
+  }
+}
+
+function closeNbPick() {
+  const d = $("#nb-pick");
+  if (d.open) { try { d.close(); } catch (e) { /* closed */ } }
+  d.removeAttribute("open");
+}
+
+// ---- the preview ----
+
+function nbSurname(name) {
+  const n = String(name || "").trim();
+  if (n.includes(",")) return n.split(",")[0].trim();
+  return n.split(/\s+/).pop() || n;
+}
+
+function nbCiteName(p) {
+  const a = (p.authors || []).map(nbSurname);
+  const who = !a.length ? (p.title || p.paper_id) : a.length === 1 ? a[0] : a.length === 2 ? `${a[0]} & ${a[1]}` : `${a[0]} et al.`;
+  return `${who}, ${p.year || "n.d."}`;
+}
+
+// "[see @a; @b, p. 2]" -> "(see Kipf & Welling, 2017; He, 2016, p. 2)"
+function nbCiteHtml(group, link) {
+  const inner = group.slice(1, -1);
+  let missing = false;
+  const parts = inner.split(";").map((part) => {
+    const m = part.match(/^(.*?)(-?)@([A-Za-z0-9_][A-Za-z0-9_:.\-]*[A-Za-z0-9_])(.*)$/s);
+    if (!m) return escapeHtml(part.trim());
+    const p = (nb.all && nb.all.get(m[3])) || lib.byId.get(m[3]);
+    if (!p) missing = true;
+    const name = p ? (m[2] ? String(p.year || "n.d.") : nbCiteName(p)) : "@" + m[3] + "?";
+    return escapeHtml(m[1].trimStart()) + escapeHtml(name) + escapeHtml(m[4].replace(/\s+$/, ""));
+  });
+  const text = "(" + parts.join("; ") + ")";
+  const keys = [...inner.matchAll(/@([A-Za-z0-9_][A-Za-z0-9_:.\-]*[A-Za-z0-9_])/g)].map((m) => m[1]);
+  const href = link ? link.slice(1, -1) : keys.length === 1 && !missing ? "#/paper/" + encodeURIComponent(keys[0]) : "";
+  const title = missing ? "Not in the library" : keys.map((k) => { const p = (nb.all && nb.all.get(k)) || lib.byId.get(k); return p ? p.title : k; }).join("; ");
+  const cls = "nb-cite" + (missing ? " missing" : "");
+  return href && /^#\//.test(href)
+    ? `<a class="${cls}" href="${escapeHtml(href)}" title="${escapeHtml(title)}">${text}</a>`
+    : `<span class="${cls}" title="${escapeHtml(title)}">${text}</span>`;
+}
+
+function nbMath(tex, display) {
+  if (typeof katex === "undefined") return `<code>${escapeHtml(display ? `$$${tex}$$` : `$${tex}$`)}</code>`;
+  try { return katex.renderToString(tex, { displayMode: display, throwOnError: true, output: "html" }); }
+  catch (e) { return `<span class="nb-math-err" title="${escapeHtml(e.message)}">${escapeHtml(tex)}</span>`; }
+}
+
+// A picture in a note: assets/x.png from the server, with its caption (which
+// may cite); a web address as it is; nothing else (no local files).
+function nbImageHtml(alt, src, cite) {
+  let url = "";
+  if (/^assets\/[a-z0-9][a-z0-9._-]*$/.test(src)) url = "/api/notebook-assets/" + src.slice(7);
+  else if (/^https?:\/\//i.test(src)) url = src;
+  const cap = cite(alt);
+  if (!url) return `<span class="muted">[picture: ${escapeHtml(src)}]</span>`;
+  return `<figure><img src="${escapeHtml(url)}" alt="${escapeHtml(alt.replace(/\[[^\]]*@[^\]]*\]/g, "").trim())}" loading="lazy">`
+    + (cap ? `<figcaption>${cap}</figcaption>` : "") + "</figure>";
+}
+
+function nbMarked() {
+  if (nb.md || typeof marked === "undefined") return nb.md;
+  const safe = (href) => /^(#\/|https?:\/\/|mailto:)/i.test(href || "");
+  nb.md = new marked.Marked({ gfm: true, breaks: false });
+  nb.md.use({ renderer: {
+    // Raw HTML in a note is shown as text, never run.
+    html(token) { return escapeHtml(token.text || token.raw || ""); },
+    link(token) {
+      const inner = this.parser.parseInline(token.tokens);
+      if (!safe(token.href)) return inner;
+      const ext = /^https?:/i.test(token.href);
+      return `<a href="${escapeHtml(token.href)}"${ext ? ' target="_blank" rel="noopener noreferrer"' : ""}>${inner}</a>`;
+    },
+    image(token) { return nbImageHtml(token.text || "", token.href || "", (t) => escapeHtml(t)); },
+  } });
+  return nb.md;
+}
+
+// Markdown -> HTML: code left alone; math, citations and pictures made here,
+// held out of Markdown's way as placeholders and put back after it.
+function nbToHtml(md) {
+  const stash = [];
+  const keep = (html) => `NBX${stash.push(html) - 1}XNB`;
+  const cites = (s) => s.replace(/(\[[^[\]]*@[^[\]]*\])(\(#\/[^)\s]*\))?/g, (_, c, link) => keep(nbCiteHtml(c, link)));
+  const inline = (s) => cites(s
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => keep(nbMath(t.trim(), true)))
+    .replace(/(^|[^\\$\w])\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?![\w$])/g, (_, pre, t) => pre + keep(nbMath(t, false))));
+  const parts = md.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/);
+  const out = parts.map((seg, i) => (i % 2 ? seg : inline(seg
+    // A picture whose caption cites: ![Figure 1 [@key, p. 4]](assets/x.png)
+    .replace(/!\[((?:[^[\]]|\[[^[\]]*\])*)\]\(([^)\s]+)\)/g, (_, alt, src) =>
+      keep(nbImageHtml(alt, src, (t) => cites(escapeHtml(t)).replace(/NBX(\d+)XNB/g, (__, n) => stash[n]))))))).join("");
+  const m = nbMarked();
+  let html = m ? m.parse(out) : `<pre>${escapeHtml(out)}</pre>`;
+  // A picture on its own line is a figure, not inside a paragraph.
+  html = html.replace(/<p>\s*NBX(\d+)XNB\s*<\/p>/g, (all, n) => (String(stash[n] || "").startsWith("<figure") ? stash[n] : all));
+  for (let k = 0; k < 3 && /NBX\d+XNB/.test(html); k++) html = html.replace(/NBX(\d+)XNB/g, (_, n) => stash[n] ?? "");
+  return html;
+}
+
+function nbRenderPreview() {
+  clearTimeout(nb.renderTimer);
+  nb.renderTimer = null;
+  // Our own HTML: Markdown's raw HTML is escaped, links are #/, http(s) or
+  // mailto only, and citations and captions are escaped text.
+  nb.html = nbToHtml(nb.text || "");
+  try { $("#nb-preview").innerHTML = nb.html; } catch (e) { /* a DOM without HTML parsing (tests) */ }
+}
+
+$("#nb-new").addEventListener("click", newNote);
+$("#nb-text").addEventListener("input", nbEdited);
+$("#nb-text").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); nbSaveNow(); }
+  e.stopPropagation(); // typing here is writing, not shortcuts
+});
+$("#nb-pick-q").addEventListener("input", renderNbPick);
+$("#nb-pick-cancel").addEventListener("click", closeNbPick);
+$("#nb-pick").addEventListener("keydown", (e) => e.stopPropagation());
+window.addEventListener("message", (e) => {
+  if (e.origin !== location.origin || !e.data || !e.data.monalNotebook) return;
+  if (e.source !== $("#vision-frame").contentWindow) return;
+  nbAppend(snapshotBlock(e.data.monalNotebook), "The annotated plot");
+});
+window.addEventListener("beforeunload", () => { if (nb.saveTimer) nbSaveNow(); });
+
 // ---- The app's own dialogs ----------------------------------------------------
 // confirm() and prompt() in the app's look, in place of the browser's ("127.0.0.1
 // says"): a title, the consequence below it, and a button that names the action.
@@ -1255,6 +1708,10 @@ function highlightCard(h, { showPaper = true, compact = false, match = null, sel
         setTimeout(() => { cite.textContent = "Copy as citation"; }, 1200);
       } catch (e) { setStatus("clipboard blocked", "error"); }
     });
+    const toNb = el("button", null, "To notebook");
+    toNb.type = "button";
+    toNb.title = "Add it to the note in use, as a quote that links back here";
+    toNb.addEventListener("click", (ev) => { ev.stopPropagation(); highlightToNotebook(h); });
     const open = el("a", "open", "Open");
     open.href = paperHref(h);
     open.setAttribute("aria-label", h.page ? `Open at page ${h.page}` : "Open in the reader");
@@ -1270,7 +1727,7 @@ function highlightCard(h, { showPaper = true, compact = false, match = null, sel
         loadTagVocab();
       });
     });
-    actions.append(open, copy, cite, note, deleteButton(h));
+    actions.append(open, copy, cite, toNb, note, deleteButton(h));
     meta.append(actions);
     card.append(meta);
   } else {
@@ -7802,6 +8259,8 @@ function figureCard(fig) {
       () => exportFigurePng(fig)));
     acts.append(action("Copy", "Copy the figure with a credit line, to paste into slides or a document",
       () => copyFigureWithCredit(fig)));
+    acts.append(action("Notebook", "Add the figure to the note in use, with its citation and a link back",
+      () => figureToNotebook(fig)));
   }
   acts.append(action("Caption", "Copy the caption with its citation key",
     () => copyFigureCaption(fig)));

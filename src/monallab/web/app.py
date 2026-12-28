@@ -211,7 +211,7 @@ class CreditIn(BaseModel):
     figure: str = Field(min_length=3, max_length=90)  # "page|label"
     label: str = Field(min_length=1, max_length=80)
     page: int = Field(ge=1)
-    how: str = Field(pattern="^(png|copy)$")
+    how: str = Field(pattern="^(png|copy|notebook)$")
     credit: str = Field(min_length=1, max_length=2000)
 
 
@@ -456,6 +456,13 @@ def _projects() -> Any:
     from ..storage import projects
 
     return projects
+
+
+class NoteIn(BaseModel):
+    """A new note (its title) or a note's text."""
+
+    title: str | None = None
+    text: str | None = None
 
 
 class ProjectIn(BaseModel):
@@ -832,6 +839,106 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     _collection_routes("experiments")
     _collection_routes("datasets")
+
+    # --- the notebook (#75) ------------------------------------------------------
+
+    def _nb() -> Any:
+        from ..storage import notebook
+
+        return notebook
+
+    @app.get("/api/notebook")
+    def list_notes() -> dict[str, Any]:
+        """The active project's notes, newest first, and whether pandoc is there."""
+        nb = _nb()
+        return {"notes": nb.list_notes(proj), "pandoc": nb.pandoc_available(),
+                "folder": str(nb.folder(proj))}
+
+    @app.post("/api/notebook")
+    def create_note(body: NoteIn) -> dict[str, Any]:
+        return _nb().create(proj, body.title or "")
+
+    @app.get("/api/notebook/{name}")
+    def get_note(name: str) -> dict[str, Any]:
+        try:
+            return _nb().get(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+
+    @app.put("/api/notebook/{name}")
+    def save_note(name: str, body: NoteIn) -> dict[str, Any]:
+        nb = _nb()
+        try:
+            return nb.save(proj, name, body.text or "")
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=413, detail=str(e)) from e
+
+    @app.delete("/api/notebook/{name}")
+    def delete_note(name: str) -> dict[str, Any]:
+        """To the trash, with Restore."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.delete_note(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+
+    @app.post("/api/notebook-assets")
+    async def add_note_asset(request: Request, hint: str = "") -> dict[str, Any]:
+        """A picture for a note (the request body: PNG, JPEG, WebP or SVG): a
+        figure from a paper, a plot from Visualization. Returns its path."""
+        nb = _nb()
+        if int(request.headers.get("content-length") or 0) > nb.MAX_ASSET:
+            raise HTTPException(status_code=413, detail="the picture is too large")
+        data = await request.body()
+        try:
+            return {"path": nb.add_asset(proj, data, request.headers.get("content-type", ""), hint)}
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/notebook-assets/{file}")
+    def get_note_asset(file: str) -> FileResponse:
+        import mimetypes
+
+        try:
+            p = _nb().asset_path(proj, file)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such picture") from e
+        kind = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        # An SVG is shown as a picture, never run as a page.
+        return FileResponse(str(p), media_type=kind,
+                            headers={"Content-Security-Policy": "script-src 'none'; sandbox"})
+
+    @app.get("/api/notebook/{name}/export")
+    def export_note(name: str, format: str = "md") -> Response:
+        """The note as Markdown (as written), the .bib of the papers it cites,
+        or LaTeX (pandoc: a zip with the .tex, refs.bib and its pictures)."""
+        from ..storage import bibtex
+
+        nb = _nb()
+        try:
+            note = nb.get(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+        lib = _paper_map(proj)
+        keys = [k for k in nb.cited_keys(note["text"]) if k in lib]
+        bib = "\n".join(bibtex.to_bibtex(load_sidecar(lib[k][0])) for k in keys)
+        if format == "md":
+            return Response(note["text"], media_type="text/markdown", headers={
+                "Content-Disposition": f'attachment; filename="{name}.md"'})
+        if format == "bib":
+            return Response(bib, media_type="application/x-bibtex", headers={
+                "Content-Disposition": f'attachment; filename="{name}.bib"'})
+        if format != "latex":
+            raise HTTPException(status_code=400, detail="format is md, bib or latex")
+        try:
+            data = nb.latex_bundle(proj, name, bib)
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        return Response(data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{name}-latex.zip"'})
 
     # --- projects (#76) -------------------------------------------------------------
 

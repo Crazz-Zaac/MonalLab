@@ -24,7 +24,7 @@ test("the menu opens on Literature; Experiments holds Runs (log, datasets), then
   assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
     ["#/experiments", "#/datasets", "#/visualization/browse", "#/visualization/compare", "#/visualization/videos"]);
   assert.equal([...h.$$("#space-literature .navlink[data-view]")].map((a) => a.dataset.view).join(" "),
-    "home papers highlights map matrix claims");
+    "home papers highlights map matrix claims notebook");
 });
 
 test("the switcher shows one space at a time, by click or arrow key", async () => {
@@ -60,7 +60,7 @@ test("the space strip sits on the menu's edge; Literature's pages are Library an
   const pages = (sec) => [...h.$$(`nav[aria-labelledby="${sec}"] .navlink[data-view]`)]
     .map((a) => a.querySelector("span").textContent);
   assert.deepEqual(pages("navsec-lit"), ["Home", "Papers", "Highlights"]);
-  assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map"]);
+  assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map", "Notebook"]);
 
   h.$("#spaces").dispatchEvent({ type: "keydown", key: "ArrowDown", bubbles: true, preventDefault() {} });
   assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");

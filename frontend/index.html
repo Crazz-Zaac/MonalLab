@@ -41,6 +41,7 @@
   <script defer src="vendor/pdfjs/pdf.min.js"></script>
   <script defer src="vendor/katex/katex.min.js"></script>
   <script defer src="vendor/perfect-freehand/perfect-freehand.js"></script>
+  <script defer src="vendor/marked/marked.umd.js"></script>
 </head>
 <body>
   <div class="app">
@@ -119,6 +120,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
           <span>Argument map</span><span class="navcount" id="nav-claims"></span>
         </a>
+        <a class="navlink" href="#/notebook" data-view="notebook" title="Notes and drafts in Markdown, citing your papers, highlights and figures">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6z"/><path d="M6 3v18M4 7h4M4 12h4M4 17h4M10 8h5M10 12h5"/></svg>
+          <span>Notebook</span><span class="navcount" id="nav-notebook"></span>
+        </a>
       </nav>
 
       </div>
@@ -186,6 +191,14 @@
       <!-- The app's own confirm and prompt (askDialog in app.js), in place of
            the browser's: in the app's look, with a title, the consequence,
            and buttons that say what they do. -->
+      <!-- Insert into a note: a citation or a highlight, picked from the list. -->
+      <dialog id="nb-pick" class="app-dialog nb-pick" aria-labelledby="nb-pick-title">
+        <h2 id="nb-pick-title">Insert</h2>
+        <input type="search" id="nb-pick-q" placeholder="Filter" aria-label="Filter" autocomplete="off" />
+        <div id="nb-pick-list" class="nb-pick-list" role="listbox" aria-labelledby="nb-pick-title"></div>
+        <div class="app-dialog-acts"><button type="button" id="nb-pick-cancel">Cancel</button></div>
+      </dialog>
+
       <!-- Papers from the library into the project in use (#76). -->
       <dialog id="proj-add" class="app-dialog proj-add" aria-labelledby="proj-add-title">
         <form method="dialog" id="proj-add-form">
@@ -487,6 +500,29 @@
             <span class="muted" id="ds-count"></span>
           </div>
           <div id="ds-body"></div>
+        </div>
+      </section>
+
+      <!-- The notebook (#75): Markdown notes of the project in use, written on
+           the left and shown on the right (KaTeX math, [@key] citations,
+           highlights and figures that link back to where they came from). -->
+      <section id="view-notebook" class="view nb-view" aria-labelledby="nb-h" hidden>
+        <div class="nb-layout">
+          <nav class="nb-list" aria-labelledby="nb-h">
+            <div class="nb-list-head"><h1 id="nb-h">Notebook</h1>
+              <button type="button" id="nb-new" class="primary" title="A new note in this project">New note</button></div>
+            <ul id="nb-notes" class="nb-notes"></ul>
+            <p id="nb-where" class="muted nb-where"></p>
+          </nav>
+          <div class="nb-main" id="nb-main">
+            <div class="nb-bar" id="nb-bar"></div>
+            <div class="nb-panes" id="nb-panes">
+              <textarea id="nb-text" class="nb-text" spellcheck="true" aria-label="The note, in Markdown"
+                        placeholder="Write in Markdown. [@key] cites a paper, $x^2$ is math; Insert puts in a highlight or a citation."></textarea>
+              <article id="nb-preview" class="nb-preview" aria-label="Preview" aria-live="off"></article>
+            </div>
+            <p id="nb-empty" class="muted nb-empty" hidden></p>
+          </div>
         </div>
       </section>
 

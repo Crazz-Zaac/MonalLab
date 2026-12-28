@@ -76,7 +76,7 @@ test("a figure with no detected region says so and offers to mark it", async () 
   const { h } = await gallery();
   const [withRegion, without] = cards(h);
 
-  assert.deepEqual(actionLabels(withRegion), ["Save", "Digitize", "PNG", "Copy", "Caption", "Remove"]);
+  assert.deepEqual(actionLabels(withRegion), ["Save", "Digitize", "PNG", "Copy", "Notebook", "Caption", "Remove"]);
   assert.equal(withRegion.querySelector(".fig-note"), null);
 
   assert.deepEqual(actionLabels(without), ["Mark region", "Caption", "Remove"],
@@ -91,7 +91,7 @@ test("a figure already saved shows that, and offers to redraw", async () => {
   ] };
   const { h } = await gallery(FIGURES, paper);
 
-  assert.deepEqual(actionLabels(cards(h)[1]), ["Saved ✓", "Redraw", "Digitize", "PNG", "Copy", "Caption", "Remove"],
+  assert.deepEqual(actionLabels(cards(h)[1]), ["Saved ✓", "Redraw", "Digitize", "PNG", "Copy", "Notebook", "Caption", "Remove"],
     "a drawn region also unlocks PNG export");
   assert.ok(cards(h)[1].querySelector(".fig-saved"));
   assert.equal(cards(h)[1].querySelector(".fig-note"), null);
@@ -587,7 +587,7 @@ test("a figure added by hand is listed with the detected ones, and can be remove
     ["Figure 1", "Figure 2", "Figure 5", "Table 1"], "in page order");
   assert.equal(h.$("#figs-count").textContent, "4");
   const card = cards(h)[2];
-  assert.deepEqual(actionLabels(card), ["Saved ✓", "Remove", "Redraw", "Digitize", "PNG", "Copy", "Caption"]);
+  assert.deepEqual(actionLabels(card), ["Saved ✓", "Remove", "Redraw", "Digitize", "PNG", "Copy", "Notebook", "Caption"]);
   assert.equal(card.querySelector(".fig-note"), null, "its region is the box you drew");
 
   h.reply({ json: {} }, { json: PAPER }, { json: [] });

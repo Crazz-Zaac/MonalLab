@@ -503,6 +503,39 @@ def _restore_project(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]
     return {**m, "restored": [pid]}
 
 
+def delete_note(project: Any, name: str) -> dict[str, Any]:
+    """Move a notebook note to the trash (#75), from the active project."""
+    from ..storage import notebook
+
+    note = notebook.get(project, name)
+    now = datetime.now(timezone.utc)
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-note-{name}"
+    manifest = {"entry": entry, "kind": "note", "item_id": name, "title": note["title"],
+                "deleted_at": now.isoformat(), "files": [], "project": project.active}
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    notebook.move_out(project, name, dest / "note")
+    return manifest
+
+
+def _restore_note(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    from ..storage import notebook
+
+    name = m.get("item_id") or ""
+    with project.using(m.get("project") or ""):
+        try:
+            dst = notebook._path(project, name)
+        except KeyError as e:
+            raise TrashError(f"not a note name: {name}") from e
+        if dst.exists():
+            raise RestoreConflict(f"there is already a note {name}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(d / "note" / f"{name}.md"), str(dst))
+    shutil.rmtree(d)
+    return {**m, "restored": [name]}
+
+
 def restore(project: Any, entry: str) -> dict[str, Any]:
     """Move an entry's files back where they were, and drop the entry.
 
@@ -518,6 +551,8 @@ def restore(project: Any, entry: str) -> dict[str, Any]:
         return _restore_ex_item(project, d, m)
     if m.get("kind") == "project":
         return _restore_project(project, d, m)
+    if m.get("kind") == "note":
+        return _restore_note(project, d, m)
     literature = project.literature.resolve()
     pairs = []
     for f in m["files"]:

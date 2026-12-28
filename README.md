@@ -227,6 +227,22 @@ monal project list
 monal --project "" list             # the whole library, once
 ```
 
+## Notebook
+
+Each project has a notebook (Literature → Notebook): notes and drafts in
+Markdown, one plain `.md` file each in `notebook/` (in a project,
+`projects/<id>/notebook/`), written on the left and shown on the right.
+
+- `[@kipf2017semi]`, `[@kipf2017semi, p. 3]` or `[see @a; @b]` cite papers (pandoc's
+  syntax), shown as "(Kipf & Welling, 2017, p. 3)"; `$…$` and `$$…$$` are math (KaTeX).
+- **Insert a highlight** puts in a quote whose citation links back to the highlight;
+  **To notebook** on a highlight, **Notebook** on a figure in the reader and **Add to the
+  notebook** in Visualization's Save annotated do the same from where you are, the
+  pictures kept in `notebook/assets/` with a line saying where they came from.
+- Export: the `.md` as written, a `.bib` of the papers it cites, or LaTeX: a zip with
+  the `.tex` (via [pandoc](https://pandoc.org), when installed), `refs.bib` and its
+  pictures, ready for `pdflatex` and `bibtex`.
+
 ## Experiments
 
 Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)
