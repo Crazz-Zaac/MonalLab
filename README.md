@@ -312,7 +312,7 @@ whether its highlights are in a claim or the Synthesis table yet, and **Next in 
 review**, a few steps drawn from your own data (tagged highlights that could become
 claims, tags that could become table columns, suggested papers, missing details or
 PDFs). The menu is one column: the project switcher, then Literature, Review,
-Experiments and Visualization, with Trash and Settings at the foot.
+Experiments and Visualization, and Settings last (Trash and the theme are inside it).
 
 **Suggested** (a tab beside the list) holds the works several of your papers cite
 but you don't have yet (from cached reference lists; **Refresh from OpenAlex**

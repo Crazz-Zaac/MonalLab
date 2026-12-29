@@ -28,18 +28,24 @@ async function reader() {
 const cards = (h) => [...h.$$("#highlights .hl")];
 const clean = (t) => t.replace(/\s+/g, " ").trim();
 
-test("there is no top bar; Trash, Settings, the theme and Collapse sit at the foot of the space strip", async () => {
+test("there is no top bar; Settings ends the menu, after a rule, with Trash and the theme inside it", async () => {
   const h = load();
   await h.settle(5);
   assert.equal(h.$(".topbar"), null);
-  // Reindex moved into Settings (and stays in Ctrl K).
-  // …with Collapse last, below the theme, in the full menu and the rail alike.
-  assert.deepEqual([...h.$(".strip-foot").children].map((b) => b.id), ["nav-trash-link", "nav-settings-link", "theme", "nav-toggle"]);
-  assert.equal(h.$(".nav-foot"), null);
+  assert.equal(h.$(".strip-foot"), null, "no foot to scroll past");
+  assert.ok(h.$(".navmenu .nav-end #nav-settings-link"), "Settings is the menu's last link");
+  assert.ok(h.$("#view-settings #nav-trash-link"), "the trash opens from Settings");
+  assert.ok(h.$("#view-settings #st-theme"), "the theme is picked in Settings");
+  assert.equal(h.$("#theme"), null);
+  assert.ok(h.$(".nav-top #nav-toggle"), "Collapse sits beside the mark");
   h.run('setTheme("night")');
-  assert.equal(h.$("#theme .nt-label").textContent, "Night");
-  assert.equal(h.$("#theme .nt-glyph").textContent, "✦");
-  assert.equal(h.$("#theme").getAttribute("aria-label"), null, "the visible word is the name");
+  assert.equal(h.document.documentElement.getAttribute("data-theme"), "night");
+  h.ctx.location = h.win.location;
+  h.ctx.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ entries: [], days: 30 }) });
+  h.win.location.hash = "#/trash";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(h.$("#nav-settings-link").getAttribute("aria-current"), "true", "the trash is inside Settings");
 });
 
 test("messages are a toast: an error is marked, the next message clears the mark", async () => {
