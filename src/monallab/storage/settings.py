@@ -48,3 +48,20 @@ def set_trash_days(project: Any, days: int) -> int:
     data["trash_days"] = days
     path(project).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return days
+
+
+def default_project(project: Any) -> str:
+    """The project the CLI and a browser without a choice start in (#76): set
+    by ``monal project use``; "" is the whole library."""
+    v = load(project).get("project")
+    return v if isinstance(v, str) else ""
+
+
+def set_default_project(project: Any, project_id: str) -> str:
+    data = load(project)
+    if project_id:
+        data["project"] = project_id
+    else:
+        data.pop("project", None)
+    path(project).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    return project_id

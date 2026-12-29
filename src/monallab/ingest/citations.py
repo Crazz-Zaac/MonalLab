@@ -449,32 +449,37 @@ def _drop_running_headers(text: str) -> str:
     return "\n".join(kept)
 
 
-def parse_entries(refs_text: str) -> dict[str, Any]:
+def parse_entries(refs_text: str, prefer: str = "") -> dict[str, Any]:
     """Parse a references block into ``{"style": ..., "entries": [...]}``.
 
     ``style`` is "numeric", "author-year" or "none". Numeric styles are tried
     first because their markers are unambiguous; the unmarked split is the
-    fallback, and anything implausible comes back as "none".
+    fallback, and anything implausible comes back as "none". ``prefer`` (the
+    style the reader says the paper uses) is tried first instead; the others
+    still follow, so a wrong hint costs nothing.
     """
     refs_text = _drop_running_headers(_norm(refs_text))
     note = _PUBLISHER_NOTE.search(refs_text)
     if note:
         refs_text = refs_text[: note.start()]
     if refs_text.strip():
-        for style, entries in (
-            ("numeric", _split_on(_BRACKET_MARKER, refs_text)),
-            ("numeric", _split_on(_DOTTED_MARKER, refs_text)),
-            ("author-year", _springer_if_most(refs_text)),
-            ("author-year", _split_author_year(refs_text)),
-        ):
+        tries = [
+            ("numeric", lambda: _split_on(_BRACKET_MARKER, refs_text)),
+            ("numeric", lambda: _split_on(_DOTTED_MARKER, refs_text)),
+            ("author-year", lambda: _springer_if_most(refs_text)),
+            ("author-year", lambda: _split_author_year(refs_text)),
+        ]
+        tries.sort(key=lambda t: t[0] != prefer)  # stable: the hinted style's first
+        for style, split in tries:
+            entries = split()
             if _plausible(entries):
                 return {"style": style, "entries": [e.as_dict() for e in entries]}
     return {"style": "none", "entries": []}
 
 
-def parse_pdf(pdf_path: Path) -> dict[str, Any]:
+def parse_pdf(pdf_path: Path, prefer: str = "") -> dict[str, Any]:
     """references_text + parse_entries for a PDF on disk."""
-    return parse_entries(references_text(pdf_path))
+    return parse_entries(references_text(pdf_path), prefer)
 
 
 # --- 3. resolving an entry to metadata (cached) ------------------------------
@@ -511,9 +516,9 @@ def _write_cache(path: Path, payload: dict[str, Any]) -> None:
 BIB_PARSER_VERSION = 4
 
 
-def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
-    """Parsed bibliography for a paper, cached against the PDF's mtime and the
-    parser version."""
+def bibliography(project: Any, paper_id: str, pdf_path: Path, prefer: str = "") -> dict[str, Any]:
+    """Parsed bibliography for a paper, cached against the PDF's mtime, the
+    parser version and the style the reader said it uses (``prefer``)."""
     path = _cache_path(project, "bib", paper_id)
     try:
         stamp = pdf_path.stat().st_mtime_ns
@@ -521,11 +526,12 @@ def bibliography(project: Any, paper_id: str, pdf_path: Path) -> dict[str, Any]:
         return {"style": "none", "entries": []}
 
     cached = _read_cache(path)
-    if cached and cached.get("stamp") == stamp and cached.get("parser") == BIB_PARSER_VERSION:
+    if (cached and cached.get("stamp") == stamp and cached.get("parser") == BIB_PARSER_VERSION
+            and cached.get("prefer", "") == prefer):
         return {k: cached[k] for k in ("style", "entries")}
 
-    parsed = parse_pdf(pdf_path)
-    _write_cache(path, {"stamp": stamp, "parser": BIB_PARSER_VERSION, **parsed})
+    parsed = parse_pdf(pdf_path, prefer)
+    _write_cache(path, {"stamp": stamp, "parser": BIB_PARSER_VERSION, "prefer": prefer, **parsed})
     return parsed
 
 

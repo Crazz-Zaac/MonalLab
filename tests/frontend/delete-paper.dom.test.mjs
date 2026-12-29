@@ -188,3 +188,25 @@ test("a failed delete is reported and changes nothing", async () => {
   assert.match(h.$("#status").textContent, /delete failed/);
   assert.equal(h.$$("#status .status-undo").length, 0, "no Undo for a delete that didn't happen");
 });
+
+test("the Info tab says how the paper cites, and changing it reads its references again", async () => {
+  const { h } = await app();
+  const state = h.lex("state");
+  state.paper = { ...PAPER, cite_format: "author-year" };
+  state.paperId = PAPER.paper_id;
+  h.lex("renderPaperInfo")();
+  const dts = [...h.$$("#paper-info dt")].map((d) => d.textContent);
+  assert.ok(dts.includes("Cites as"));
+  const sel = h.$("#paper-info .cite-format");
+  assert.equal(sel.value, "author-year");
+  h.reply({ json: { paper_id: PAPER.paper_id } }); // the PATCH
+  h.reply({ json: { style: "numeric", entries: [{ key: "1", raw: "x" }], format: "numeric" } }); // read again
+  sel.value = "numeric";
+  sel.dispatchEvent(h.makeEvent("change"));
+  await h.settle(10);
+  const sent = h.calls.fetches.map((f) => `${f.method} ${f.url} ${f.body ? JSON.stringify(f.body) : ""}`);
+  assert.ok(sent.includes(`PATCH /api/papers/${PAPER.paper_id} {"cite_format":"numeric"}`), sent.join("\n"));
+  assert.ok(sent.some((s) => s.startsWith(`GET /api/papers/${PAPER.paper_id}/citations`)));
+  assert.equal(state.paper.cite_format, "numeric");
+  assert.equal(state.cites.style, "numeric");
+});

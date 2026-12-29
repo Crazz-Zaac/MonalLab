@@ -246,6 +246,12 @@ literature/
 # The experiment log and datasets (one JSON file each), written there too.
 /experiments/
 /datasets/
+# Your notes (#75): Markdown, their pictures and handwritten pages. "notebook/"
+# is the folder's old name, moved to "notes/" on first use.
+/notes/
+/notebook/
+# The projects (#76), each holding its own copies of all of the above.
+/projects/
 
 # Local Docker workspace mount
 /workspace/

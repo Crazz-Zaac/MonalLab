@@ -200,6 +200,8 @@ class PaperPatch(BaseModel):
     status: str | None = None
     # The whole list of removed figures (#182), "page|label" each.
     hidden_figures: list[str] | None = None
+    # How it cites: "numeric", "author-year", or "" to detect.
+    cite_format: str | None = None
 
 
 class CreditIn(BaseModel):
@@ -209,7 +211,7 @@ class CreditIn(BaseModel):
     figure: str = Field(min_length=3, max_length=90)  # "page|label"
     label: str = Field(min_length=1, max_length=80)
     page: int = Field(ge=1)
-    how: str = Field(pattern="^(png|copy)$")
+    how: str = Field(pattern="^(png|copy|notes)$")
     credit: str = Field(min_length=1, max_length=2000)
 
 
@@ -261,6 +263,8 @@ class AddPdfIn(BaseModel):
     doi: str = ""
     # An existing paper without a PDF to attach this one to, instead.
     attach_to: str = ""
+    # How it cites (its journal's style): "numeric", "author-year", or "" to detect.
+    cite_format: str = ""
 
 
 class CitationQuery(BaseModel):
@@ -437,6 +441,74 @@ def _index_imported(proj: Project, paper_ids: list[str]) -> None:
                 _sync_index_for(proj, paper, h)
 
 
+def _cite_format(value: str) -> str:
+    """How a paper cites: one of CITE_FORMATS, or "" to detect; 422 otherwise."""
+    from ..schemas.models import CITE_FORMATS
+
+    v = (value or "").strip().lower()
+    if v and v not in CITE_FORMATS:
+        raise HTTPException(status_code=422, detail="cite_format is one of "
+                            f"{', '.join(CITE_FORMATS)}, or empty to detect")
+    return v
+
+
+def _projects() -> Any:
+    from ..storage import projects
+
+    return projects
+
+
+class NoteIn(BaseModel):
+    """A new note (its title; ``kind`` "ink" for a handwritten one), or a
+    note's text, or a handwritten note's pages."""
+
+    title: str | None = None
+    text: str | None = None
+    kind: str | None = None
+    pages: list[Any] | None = None
+
+
+class ProjectIn(BaseModel):
+    """A new project, or a change to one: its name, papers to add or remove."""
+
+    name: str | None = None
+    add: list[str] | None = None
+    remove: list[str] | None = None
+
+
+class _ProjectScope:
+    """Sets the active project (core.project.ACTIVE) for each request, from the
+    ``monal_project`` cookie; without one, the server's default (MONAL_PROJECT,
+    ``monal serve --project``). An empty cookie is the whole library."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        from http.cookies import SimpleCookie
+
+        from ..core.project import ACTIVE
+
+        pid = None
+        for k, v in scope.get("headers") or []:
+            if k == b"cookie":
+                try:
+                    c = SimpleCookie(v.decode("latin-1"))
+                except Exception:  # noqa: BLE001 — a malformed cookie is no choice
+                    continue
+                if "monal_project" in c:
+                    pid = c["monal_project"].value
+        token = ACTIVE.set(pid) if pid is not None else None
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if token is not None:
+                ACTIVE.reset(token)
+
+
 def create_app(project: Project | None = None) -> FastAPI:
     """Build the FastAPI app. ``project`` defaults to the one found from CWD."""
     proj = project or Project.find()
@@ -455,6 +527,9 @@ def create_app(project: Project | None = None) -> FastAPI:
     # shrink several-fold); already-compressed PDFs/images gain little but stay
     # correct (the browser transparently decompresses).
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # Which project (#76) each request is about: the browser's choice, kept in a
+    # cookie so every request carries it (the app's, Visualization's, a download).
+    app.add_middleware(_ProjectScope)
 
     @app.middleware("http")
     async def cache_control(request, call_next):
@@ -471,9 +546,11 @@ def create_app(project: Project | None = None) -> FastAPI:
         return response
 
     @app.get("/api/papers")
-    def list_papers() -> list[dict[str, Any]]:
+    def list_papers(scope: str = "") -> list[dict[str, Any]]:
+        """The active project's papers; ``scope=all``: the whole library."""
         items = []
-        for sc, tier in proj.iter_sidecars():
+        each = proj.iter_sidecars if scope == "all" else proj.iter_scope
+        for sc, tier in each():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -491,7 +568,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         """
         paper_rows: list[dict[str, Any]] = []
         hl_rows: list[dict[str, Any]] = []
-        for sc, tier in proj.iter_sidecars():
+        for sc, tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -529,7 +606,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         Search stays on /api/search; this is the unfiltered list it narrows.
         """
         rows: list[dict[str, Any]] = []
-        for sc, tier in proj.iter_sidecars():
+        for sc, tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -582,7 +659,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         tier = body.tier or config.TIER_OPEN
         if tier not in (config.TIER_OPEN, config.TIER_PRIVATE):
             raise HTTPException(status_code=400, detail=f"unknown tier: {tier}")
-        return bibtex.import_records(proj, records, tier=tier)
+        out = bibtex.import_records(proj, records, tier=tier)
+        _projects().include(proj, out.get("keys") or [])
+        return out
 
     @app.get("/api/papers/{paper_id}/licence")
     def paper_licence(paper_id: str, cached_only: bool = False) -> dict[str, Any]:
@@ -764,6 +843,182 @@ def create_app(project: Project | None = None) -> FastAPI:
     _collection_routes("experiments")
     _collection_routes("datasets")
 
+    # --- Notes (#75) ---------------------------------------------------------------
+
+    def _nb() -> Any:
+        from ..storage import notes
+
+        return notes
+
+    @app.get("/api/notes")
+    def list_notes() -> dict[str, Any]:
+        """The active project's notes, newest first, and whether pandoc is there."""
+        nb = _nb()
+        return {"notes": nb.list_notes(proj), "pandoc": nb.pandoc_available(),
+                "folder": str(nb.folder(proj))}
+
+    @app.post("/api/notes")
+    def create_note(body: NoteIn) -> dict[str, Any]:
+        return _nb().create(proj, body.title or "", "ink" if body.kind == "ink" else "md")
+
+    @app.get("/api/notes/{name}")
+    def get_note(name: str) -> dict[str, Any]:
+        try:
+            return _nb().get(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+
+    @app.put("/api/notes/{name}")
+    def save_note(name: str, body: NoteIn) -> dict[str, Any]:
+        nb = _nb()
+        try:
+            return nb.save(proj, name, body.text, pages=body.pages, title=body.title)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=413, detail=str(e)) from e
+
+    @app.delete("/api/notes/{name}")
+    def delete_note(name: str) -> dict[str, Any]:
+        """To the trash, with Restore."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.delete_note(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+
+    @app.post("/api/note-assets")
+    async def add_note_asset(request: Request, hint: str = "") -> dict[str, Any]:
+        """A picture for a note (the request body: PNG, JPEG, WebP or SVG): a
+        figure from a paper, a plot from Visualization. Returns its path."""
+        nb = _nb()
+        if int(request.headers.get("content-length") or 0) > nb.MAX_ASSET:
+            raise HTTPException(status_code=413, detail="the picture is too large")
+        data = await request.body()
+        try:
+            return {"path": nb.add_asset(proj, data, request.headers.get("content-type", ""), hint)}
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.put("/api/note-assets/{file}")
+    async def put_sketch(file: str, request: Request) -> dict[str, Any]:
+        """A sketch drawn in a note (an SVG keeping its strokes), new or drawn on
+        again, or the PNG beside it that LaTeX takes."""
+        nb = _nb()
+        if int(request.headers.get("content-length") or 0) > nb.MAX_ASSET:
+            raise HTTPException(status_code=413, detail="the picture is too large")
+        try:
+            return {"path": nb.put_sketch(proj, file, await request.body(),
+                                          request.headers.get("content-type", ""))}
+        except KeyError as e:
+            raise HTTPException(status_code=404,
+                                detail="a sketch is named sketch….svg or .png") from e
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/note-assets/{file}")
+    def get_note_asset(file: str) -> FileResponse:
+        import mimetypes
+
+        try:
+            p = _nb().asset_path(proj, file)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such picture") from e
+        kind = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        # An SVG is shown as a picture, never run as a page.
+        return FileResponse(str(p), media_type=kind,
+                            headers={"Content-Security-Policy": "script-src 'none'; sandbox"})
+
+    @app.get("/api/notes/{name}/export")
+    def export_note(name: str, format: str = "md", style: str = "apa") -> Response:
+        """The note as Markdown (as written), the .bib of the papers it cites,
+        LaTeX (pandoc: a zip with the .tex, refs.bib and its pictures) or Word
+        (pandoc, citations in ``style``). PDF is made in the browser, as printed."""
+        from ..storage import bibtex
+
+        nb = _nb()
+        try:
+            note = nb.get(proj, name)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no note {name}") from e
+        lib = _paper_map(proj)
+        keys = [k for k in nb.cited_keys(note.get("text") or "") if k in lib]
+        bib = "\n".join(bibtex.to_bibtex(load_sidecar(lib[k][0])) for k in keys)
+        if note.get("kind") == "ink":
+            if format != "json":
+                raise HTTPException(status_code=400, detail="a handwritten note exports as json")
+            import json as _json
+
+            return Response(_json.dumps(note, ensure_ascii=False, indent=1),
+                            media_type="application/json", headers={
+                                "Content-Disposition": f'attachment; filename="{name}.ink.json"'})
+        if format == "md":
+            return Response(note["text"], media_type="text/markdown", headers={
+                "Content-Disposition": f'attachment; filename="{name}.md"'})
+        if format == "bib":
+            return Response(bib, media_type="application/x-bibtex", headers={
+                "Content-Disposition": f'attachment; filename="{name}.bib"'})
+        if format == "docx":
+            from ..core import citestyles
+
+            try:
+                csl = citestyles._style_path(proj, style)
+            except citestyles.StyleError:
+                csl = citestyles._style_path(proj, citestyles.DEFAULT_STYLE)
+            try:
+                data = nb.docx_bytes(proj, name, bib, csl)
+            except nb.NotebookError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+            return Response(data, media_type="application/vnd.openxmlformats-officedocument"
+                            ".wordprocessingml.document", headers={
+                                "Content-Disposition": f'attachment; filename="{name}.docx"'})
+        if format != "latex":
+            raise HTTPException(status_code=400, detail="format is md, bib, latex or docx")
+        try:
+            data = nb.latex_bundle(proj, name, bib)
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        return Response(data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{name}-latex.zip"'})
+
+    # --- projects (#76) -------------------------------------------------------------
+
+    @app.get("/api/projects")
+    def list_projects() -> dict[str, Any]:
+        """The projects, with how many papers each holds, and the active one."""
+        return _projects().summary(proj)
+
+    @app.post("/api/projects")
+    def create_project(body: ProjectIn) -> dict[str, Any]:
+        pm = _projects()
+        try:
+            return pm.create(proj, body.name, body.add or [])
+        except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.patch("/api/projects/{project_id}")
+    def update_project(project_id: str, body: ProjectIn) -> dict[str, Any]:
+        """Rename it, or add and remove papers (they stay in the library)."""
+        pm = _projects()
+        try:
+            return pm.update(proj, project_id, name=body.name, add=body.add, remove=body.remove)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+        except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str) -> dict[str, Any]:
+        """To the trash, with its table, claims, experiments and datasets; its
+        papers stay in the library."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.delete_project(proj, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+
     @app.get("/api/experiments/{item_id}/outputs")
     def experiment_outputs(item_id: str) -> dict[str, Any]:
         """The plots, images and videos in the experiment's outputs folder, for
@@ -825,6 +1080,7 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         try:
             out = zotero.import_items(proj, body.collections or None, tier=body.tier)
+            _projects().include(proj, out.get("papers") or [])
             background.add_task(_index_imported, proj, out.get("papers") or [])
             return out
         except zotero.ZoteroUnavailable as e:
@@ -940,9 +1196,11 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.patch("/api/papers/{paper_id}")
     def update_paper(paper_id: str, body: PaperPatch) -> dict[str, Any]:
-        """Edit paper-level fields: the reading status (#62) and the detected
-        figures taken off the list (#182)."""
+        """Edit paper-level fields: the reading status (#62), the detected
+        figures taken off the list (#182), and how it cites."""
         sc, tier, paper = _resolve(proj, paper_id)
+        if body.cite_format is not None:
+            paper.cite_format = _cite_format(body.cite_format)
         if body.status is not None:
             status = body.status.strip().lower()
             if status and status not in config.READING_STATUSES:
@@ -1148,11 +1406,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         """
         from ..ingest import citations
 
-        sc, _tier, _paper = _resolve(proj, paper_id)
+        sc, _tier, paper = _resolve(proj, paper_id)
         pdf = sc.with_suffix(".pdf")
         if not pdf.exists():
-            return {"style": "none", "entries": []}
-        return citations.bibliography(proj, paper_id, _readable_pdf(proj, paper_id, pdf))
+            return {"style": "none", "entries": [], "format": paper.cite_format}
+        bib = citations.bibliography(proj, paper_id, _readable_pdf(proj, paper_id, pdf),
+                                     prefer=paper.cite_format)
+        return {**bib, "format": paper.cite_format}
 
     @app.get("/api/papers/{paper_id}/outline")
     def get_outline(paper_id: str) -> dict[str, Any]:
@@ -1352,6 +1612,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             except pdffetch.FetchError as e:
                 pdf_note = f"no pdf ({e})"
         save_sidecar(paper, sc_dest)
+        _projects().include(proj, [pid])
         return {"paper_id": pid, "title": paper.title, "pdf": pdf_note,
                 "has_pdf": pdf_dest.exists()}
 
@@ -1415,6 +1676,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             upload.replace(pdf)
             paper.source_pdf = pdf.name
             save_sidecar(paper, sc)
+            _projects().include(proj, [paper.paper_id])
             return {"paper_id": paper.paper_id, "title": paper.title, "attached": True}
 
         title = " ".join(body.title.split())
@@ -1426,11 +1688,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         pid = openalex.citation_key(title, authors, body.year)
         known = _paper_map(proj).get(pid)
         if known is not None:
+            _projects().include(proj, [pid])  # in the library already: into this project
             return {"exists": pid, "has_pdf": known[0].with_suffix(".pdf").exists()}
         dest = proj.private if body.tier == config.TIER_PRIVATE else proj.open_access
         dest.mkdir(parents=True, exist_ok=True)
         paper = Paper(paper_id=pid, title=title, authors=authors, year=body.year,
-                      venue=body.venue.strip(), doi=body.doi.strip(), access_tier=body.tier)
+                      venue=body.venue.strip(), doi=body.doi.strip(), access_tier=body.tier,
+                      cite_format=_cite_format(body.cite_format))
         from ..ingest import arxiv
 
         aid, version = arxiv.extract_id(paper)
@@ -1440,6 +1704,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         upload.replace(pdf)
         paper.source_pdf = pdf.name
         save_sidecar(paper, dest / f"{pid}.json")
+        _projects().include(proj, [pid])
         return {"paper_id": pid, "title": title, "tier": body.tier}
 
     # --- citation styles (#156) ---------------------------------------------------
@@ -1763,7 +2028,7 @@ def create_app(project: Project | None = None) -> FastAPI:
         Backs the tag picker (suggestions) and the highlights filter.
         """
         counts: dict[str, int] = {}
-        for sc, _tier in proj.iter_sidecars():
+        for sc, _tier in proj.iter_scope():
             try:
                 paper = load_sidecar(sc)
             except Exception:
@@ -1806,6 +2071,10 @@ def create_app(project: Project | None = None) -> FastAPI:
         from ..llm.embeddings import EmbeddingError
         from ..storage.index import connect, search_keyword, search_semantic
 
+        # One index for the library; a project's search keeps its papers' hits,
+        # asking for more so it still gets k of them.
+        keep = proj.scope()
+        want = k if keep is None else max(k * 6, 60)
         db = connect(proj.index_db)
         try:
             indexed = db.execute("SELECT COUNT(*) FROM highlights").fetchone()[0]
@@ -1816,13 +2085,15 @@ def create_app(project: Project | None = None) -> FastAPI:
                     used, fallback = "keyword", "no-vectors"
                 elif mode != "keyword":
                     try:
-                        rows = search_semantic(db, q, k=k, tier=tier)
+                        rows = search_semantic(db, q, k=want, tier=tier)
                     except EmbeddingError as e:
                         used, fallback, note = "keyword", "ollama", str(e)
                 if used == "keyword":
-                    rows = search_keyword(db, q, k=k, tier=tier)
+                    rows = search_keyword(db, q, k=want, tier=tier)
         finally:
             db.close()
+        if keep is not None:
+            rows = [r for r in rows if r[0] in keep][:k]
         results = [
             {
                 "paper_id": r[0], "title": r[1], "text": r[2], "note": r[3],

@@ -41,6 +41,7 @@
   <script defer src="vendor/pdfjs/pdf.min.js"></script>
   <script defer src="vendor/katex/katex.min.js"></script>
   <script defer src="vendor/perfect-freehand/perfect-freehand.js"></script>
+  <script defer src="vendor/marked/marked.umd.js"></script>
 </head>
 <body>
   <div class="app">
@@ -56,6 +57,12 @@
         <img class="brand-logo brand-on-dark" src="assets/MonalLab-mark-outlined.svg" alt="" />
         <img class="brand-logo brand-on-light" src="assets/MonalLab-mark.svg" alt="" />
       </a>
+      <!-- The project in use (#76), always in sight: its initials on its colour
+           (the whole library: a stack of books). Opens the Projects panel. -->
+      <button type="button" id="proj-tile" class="proj-tile" aria-haspopup="dialog" aria-controls="proj-panel">
+        <span class="proj-mono" id="proj-mono" aria-hidden="true"></span>
+        <span class="proj-tile-label" id="proj-tile-label">Library</span>
+      </button>
       <div class="spaces" role="tablist" aria-label="Space" aria-orientation="vertical" id="spaces">
         <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"
                 aria-selected="true" aria-controls="space-literature" title="Literature: papers, highlights, the review">
@@ -73,7 +80,14 @@
       <div class="navmenu">
       <!-- The same link as the logo beside it: clickable, but not a second tab
            stop or a second "MonalLab home" for a screen reader. -->
-      <a class="brand" href="#/home" tabindex="-1" aria-hidden="true"><span>MonalLab</span></a>
+      <!-- The menu's heading: the project in use, large, with what it holds. -->
+      <div class="proj-switch">
+        <button type="button" id="proj-btn" class="proj-btn" aria-haspopup="dialog" aria-controls="proj-panel">
+          <span class="proj-k" id="proj-k">Project</span>
+          <span class="proj-name"><span id="proj-name">Whole library</span><span class="proj-caret" aria-hidden="true">▾</span></span>
+          <span class="proj-sub" id="proj-sub"></span>
+        </button>
+      </div>
       <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
       <div class="navsec" id="navsec-lit">Library</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
@@ -109,6 +123,10 @@
         <a class="navlink" href="#/claims" data-view="claims" title="Your review's claims, with the evidence that supports, challenges or extends each">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg>
           <span>Argument map</span><span class="navcount" id="nav-claims"></span>
+        </a>
+        <a class="navlink" href="#/notes" data-view="notes" title="Your notes: Markdown that cites your papers, highlights and figures, and handwritten pages">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6z"/><path d="M6 3v18M4 7h4M4 12h4M4 17h4M10 8h5M10 12h5"/></svg>
+          <span>Notes</span><span class="navcount" id="nav-notes"></span>
         </a>
       </nav>
 
@@ -177,6 +195,50 @@
       <!-- The app's own confirm and prompt (askDialog in app.js), in place of
            the browser's: in the app's look, with a title, the consequence,
            and buttons that say what they do. -->
+      <!-- Projects (#76): open one, start one, rename or delete the one in use. -->
+      <dialog id="proj-panel" class="app-dialog proj-panel" aria-labelledby="proj-panel-title">
+        <div class="proj-panel-head">
+          <h2 id="proj-panel-title">Projects</h2>
+          <button type="button" id="proj-panel-close" class="icon-btn" aria-label="Close">✕</button>
+        </div>
+        <p class="proj-panel-intro">One library, any number of projects: each has its own papers (shared,
+          never copied), notes, Synthesis table, Argument map and experiments.</p>
+        <div id="proj-cards" class="proj-cards"></div>
+      </dialog>
+
+      <!-- Insert into a note: a citation or a highlight, picked from the list. -->
+      <dialog id="nb-pick" class="app-dialog nb-pick" aria-labelledby="nb-pick-title">
+        <h2 id="nb-pick-title">Insert</h2>
+        <input type="search" id="nb-pick-q" placeholder="Filter" aria-label="Filter" autocomplete="off" />
+        <div id="nb-pick-list" class="nb-pick-list" role="listbox" aria-labelledby="nb-pick-title"></div>
+        <div class="app-dialog-acts"><button type="button" id="nb-pick-cancel">Cancel</button></div>
+      </dialog>
+
+      <!-- A sketch in a Markdown note: drawn here, saved as an SVG that keeps
+           its strokes (Redraw opens it again) with a PNG beside it for LaTeX. -->
+      <dialog id="nb-sketch" class="app-dialog nb-sketch" aria-labelledby="nb-sketch-title">
+        <h2 id="nb-sketch-title">Sketch</h2>
+        <div class="inkpad-bar" id="nb-sketch-tools" aria-label="Drawing tools"></div>
+        <div class="inkpad-host nb-sketch-pad" id="nb-sketch-pad"></div>
+        <div class="app-dialog-acts">
+          <button type="button" id="nb-sketch-cancel">Cancel</button>
+          <button type="button" id="nb-sketch-ok" class="primary">Insert sketch</button>
+        </div>
+      </dialog>
+
+      <!-- Papers from the library into the project in use (#76). -->
+      <dialog id="proj-add" class="app-dialog proj-add" aria-labelledby="proj-add-title">
+        <form method="dialog" id="proj-add-form">
+          <h2 id="proj-add-title">Add papers from the library</h2>
+          <p id="proj-add-msg">They stay in the library and in any other project: one copy, the same highlights.</p>
+          <input type="search" id="proj-add-q" placeholder="Filter by title, author or year" aria-label="Filter the papers" />
+          <div id="proj-add-list" class="proj-add-list" role="group" aria-label="Papers not in this project"></div>
+          <div class="app-dialog-acts">
+            <button type="button" id="proj-add-cancel">Cancel</button>
+            <button type="submit" id="proj-add-ok" class="primary" disabled>Add papers</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="app-dialog" class="app-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-msg">
         <form method="dialog" id="app-dialog-form">
           <h2 id="app-dialog-title"></h2>
@@ -249,6 +311,8 @@
             <!-- Sorting is by the column headers (again: reversed). -->
             <button type="button" id="papers-add" class="primary"
                     title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">＋ Add paper</button>
+            <button type="button" id="papers-fromlib" hidden
+                    title="Put papers you already have into this project (they stay in the library)">Add from library</button>
             <button type="button" id="papers-fetchpdfs" hidden
                     title="Download the PDFs your papers are missing, from arXiv or their open-access copy">Get missing PDFs</button>
             <button type="button" id="papers-checkarxiv"
@@ -466,6 +530,37 @@
         </div>
       </section>
 
+      <!-- Notes (#75): the notes of the project in use, Markdown written on
+           the left and shown on the right (KaTeX math, [@key] citations,
+           highlights and figures that link back to where they came from). -->
+      <section id="view-notes" class="view nb-view" aria-labelledby="nb-h" hidden>
+        <div class="nb-layout">
+          <nav class="nb-list" aria-labelledby="nb-h">
+            <div class="nb-list-head"><h1 id="nb-h">Notes</h1>
+              <span class="nb-new-wrap">
+                <button type="button" id="nb-new" class="primary" aria-haspopup="menu" aria-expanded="false"
+                        title="A typed (Markdown) or a handwritten note, in this project">New note</button>
+              </span></div>
+            <ul id="nb-notes" class="nb-notes"></ul>
+            <p id="nb-where" class="muted nb-where"></p>
+          </nav>
+          <div class="nb-main" id="nb-main">
+            <div class="nb-bar" id="nb-bar"></div>
+            <div class="nb-panes" id="nb-panes">
+              <textarea id="nb-text" class="nb-text" spellcheck="true" aria-label="The note, in Markdown"
+                        placeholder="Write in Markdown. [@key] cites a paper, $x^2$ is math; Insert puts in a highlight or a citation."></textarea>
+              <article id="nb-preview" class="nb-preview" aria-label="Preview" aria-live="off"></article>
+            </div>
+            <div class="nb-ink" id="nb-ink" hidden>
+              <div class="inkpad-bar" id="nb-ink-tools" aria-label="Writing tools"></div>
+              <div class="nb-ink-pages" id="nb-ink-pages"></div>
+              <input type="file" id="nb-ink-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
+            </div>
+            <p id="nb-empty" class="muted nb-empty" hidden></p>
+          </div>
+        </div>
+      </section>
+
       <!-- Claims (#102): the literature by idea. Each card is a claim with the
            evidence that supports, challenges or extends it, why findings
            differ and the gap left; the gaps lead to the research question. -->
@@ -548,6 +643,14 @@
             </dl>
           </section>
           <p class="muted st-about" id="st-about"></p>
+          <!-- One Save for the page: the citation style, figure exports, the
+               trash and the theme wait here until saved; Discard puts back
+               what was saved. Leaving with unsaved changes asks first. -->
+          <div class="st-savebar" id="st-savebar" role="group" aria-label="Save settings">
+            <span id="st-save-state" class="st-save-state" aria-live="polite">All changes saved</span>
+            <button type="button" id="st-discard">Discard</button>
+            <button type="button" id="st-save" class="primary">Save</button>
+          </div>
         </div>
       </section>
 

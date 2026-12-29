@@ -117,7 +117,7 @@ def build(project: Any) -> dict[str, Any]:
     data = load(project)
     columns = data["columns"]
     rows: list[dict[str, Any]] = []
-    for sidecar, tier in project.iter_sidecars():
+    for sidecar, tier in project.iter_scope():
         try:
             paper = load_sidecar(sidecar)
         except Exception:  # noqa: BLE001 — one bad sidecar must not break the table

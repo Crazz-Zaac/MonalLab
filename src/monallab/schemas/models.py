@@ -108,6 +108,10 @@ def _str_list(v: Any) -> list[str]:
     return [k for k in v if isinstance(k, str)] if isinstance(v, list) else []
 
 
+# How a paper cites its references (Paper.cite_format); "" means detect.
+CITE_FORMATS = ("numeric", "author-year")
+
+
 @dataclass
 class Paper:
     paper_id: str
@@ -134,6 +138,10 @@ class Paper:
     # Data read off figures by hand (#101): one entry per figure, see
     # core/digitize.py. Written only when there is some.
     digitized: list[dict[str, Any]] = field(default_factory=list)
+    # How the paper cites its references, as the reader knows it (its journal's
+    # style): "numeric" ([12]), "author-year" ((Smith, 2019)), or "" to detect.
+    # A hint for reading the reference list and the in-text citations.
+    cite_format: str = ""
     schema_version: int = SCHEMA_VERSION
     highlights: list[Highlight] = field(default_factory=list)
 
@@ -168,6 +176,7 @@ class Paper:
             **({"hidden_figures": self.hidden_figures} if self.hidden_figures else {}),
             **({"cite_links": self.cite_links} if self.cite_links else {}),
             **({"digitized": self.digitized} if self.digitized else {}),
+            **({"cite_format": self.cite_format} if self.cite_format else {}),
             "schema_version": self.schema_version,
             "highlights": [h.to_dict() for h in self.highlights],
         }
@@ -191,6 +200,7 @@ class Paper:
             if isinstance(d.get("cite_links"), list) else [],
             digitized=[e for e in d.get("digitized") or [] if isinstance(e, dict)]
             if isinstance(d.get("digitized"), list) else [],
+            cite_format=d.get("cite_format") if d.get("cite_format") in CITE_FORMATS else "",
             schema_version=d.get("schema_version", SCHEMA_VERSION),
             highlights=[Highlight.from_dict(h) for h in d.get("highlights", [])],
         )

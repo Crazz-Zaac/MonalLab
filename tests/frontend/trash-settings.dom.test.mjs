@@ -56,47 +56,98 @@ async function open(hash, { status = STATUS(), entries = ENTRIES, dry = 0 } = {}
 const click = async (h, node) => { node.click(); await h.settle(10); };
 const writes = (asked) => asked.filter((a) => !a.startsWith("GET"));
 
-test("Settings shows the retention and saves a new one", async () => {
+// Settings has one Save for the page (the trash's days among its settings); a
+// shorter time that deletes items now asks in the app's dialog first.
+const typeDays = (h, v) => { h.$("#st-days").value = v; h.$("#st-days").dispatchEvent(h.makeEvent("input")); };
+const dialogOpen = (h) => h.$("#app-dialog").hasAttribute("open");
+const answer = async (h, yes) => {
+  if (yes) h.$("#app-dialog-form").dispatchEvent(h.makeEvent("submit")); else h.$("#app-dialog-cancel").click();
+  await h.settle(10);
+};
+
+test("Settings shows the retention, and the page's Save saves a new one", async () => {
   const { h, asked } = await open("#/settings");
   assert.equal(h.$("#st-days").value, "30");
   assert.equal(h.$("#st-never").checked, false);
-  h.$("#st-days").value = "14";
-  const save = [...h.$$("#st-trash button")].find((b) => b.textContent === "Save");
-  await click(h, save);
+  assert.equal(h.$("#st-save").disabled, true, "nothing to save yet");
+  typeDays(h, "14");
+  assert.equal(h.$("#st-save").disabled, false);
+  assert.equal(h.$("#st-save-state").textContent, "Unsaved changes: trash");
+  assert.deepEqual(writes(asked), [], "nothing saved until Save");
+  await click(h, h.$("#st-save"));
   assert.deepEqual(writes(asked), [
     'PUT /api/trash/settings {"days":14,"dry_run":true}',
     'PUT /api/trash/settings {"days":14,"dry_run":false}',
   ]);
-  assert.equal(h.$$(".confirm-strip").length, 0, "nothing to delete, so nothing to ask");
+  assert.equal(dialogOpen(h), false, "nothing to delete, so nothing to ask");
+  assert.equal(h.$("#st-save-state").textContent, "All changes saved");
+  assert.equal(h.$("#status").textContent, "Settings saved.");
 });
 
 test("a shorter time that deletes items now asks first; Cancel saves nothing", async () => {
   const { h, asked } = await open("#/settings", { dry: 2 });
-  h.$("#st-days").value = "3";
-  const save = [...h.$$("#st-trash button")].find((b) => b.textContent === "Save");
-  await click(h, save);
-  assert.equal(clean(h.$(".confirm-strip span").textContent),
-    "2 items in the trash are older than 3 days and will be deleted for good now.");
-  assert.equal(h.document.activeElement.textContent, "Cancel");
-  await click(h, h.document.activeElement);
-  assert.equal(h.$$(".confirm-strip").length, 0);
+  typeDays(h, "3");
+  await click(h, h.$("#st-save"));
+  assert.equal(dialogOpen(h), true);
+  assert.equal(h.$("#app-dialog-title").textContent, "Delete 2 items from the trash now?");
+  assert.equal(h.$("#app-dialog-msg").textContent,
+    "They are older than 3 days, so saving deletes them for good. This can't be undone.");
+  assert.equal(h.$("#app-dialog-ok").textContent, "Delete them and save");
+  await answer(h, false);
   assert.deepEqual(writes(asked), ['PUT /api/trash/settings {"days":3,"dry_run":true}']);
-  await click(h, save);
-  await click(h, h.$(".confirm-strip .danger-solid"));
+  assert.equal(h.$("#st-save-state").textContent, "Unsaved changes: trash", "still waiting");
+  await click(h, h.$("#st-save"));
+  await answer(h, true);
   assert.equal(writes(asked).at(-1), 'PUT /api/trash/settings {"days":3,"dry_run":false}');
 });
 
 test("'Until I empty it' saves 0 and a number out of range is refused", async () => {
   const { h, asked } = await open("#/settings");
-  h.$("#st-days").value = "0";
-  const save = [...h.$$("#st-trash button")].find((b) => b.textContent === "Save");
-  await click(h, save);
+  typeDays(h, "0");
+  await click(h, h.$("#st-save"));
   assert.equal(writes(asked).length, 0, "0 days is not a choice: that is the checkbox");
+  assert.match(h.$("#status").textContent, /1 to 3650 days/);
   h.$("#st-never").checked = true;
   h.$("#st-never").dispatchEvent({ type: "change" });
   assert.equal(h.$("#st-days").disabled, true);
-  await click(h, save);
+  await click(h, h.$("#st-save"));
   assert.equal(writes(asked).at(-1), 'PUT /api/trash/settings {"days":0,"dry_run":false}');
+});
+
+test("Discard puts the saved settings back, the theme too", async () => {
+  const { h, asked } = await open("#/settings");
+  const theme = h.document.documentElement.getAttribute("data-theme");
+  typeDays(h, "7");
+  h.$('[data-theme-pick="night"]').click();
+  assert.equal(h.document.documentElement.getAttribute("data-theme"), "night", "shown at once");
+  assert.equal(h.$("#st-save-state").textContent, "Unsaved changes: trash and theme");
+  await click(h, h.$("#st-discard"));
+  assert.equal(h.document.documentElement.getAttribute("data-theme"), theme);
+  assert.equal(h.$("#st-days").value, "30");
+  assert.equal(h.$("#st-save").disabled, true);
+  assert.deepEqual(writes(asked), []);
+});
+
+test("leaving Settings with unsaved changes asks; Stay keeps them, Discard goes", async () => {
+  const { h, asked } = await open("#/settings");
+  typeDays(h, "7");
+  h.win.location.hash = "#/papers";
+  const going = h.run("route()");
+  await h.settle(5);
+  assert.equal(dialogOpen(h), true);
+  assert.equal(h.$("#app-dialog-title").textContent, "Leave without saving?");
+  await answer(h, false); // Stay
+  await going;
+  assert.equal(h.lex("currentView"), "settings");
+  assert.equal(h.$("#st-days").value, "7");
+  h.win.location.hash = "#/papers";
+  const again = h.run("route()");
+  await h.settle(5);
+  await answer(h, true); // Discard changes
+  await again;
+  await h.settle(10);
+  assert.equal(h.lex("currentView"), "papers");
+  assert.deepEqual(writes(asked), [], "nothing saved");
 });
 
 test("Empty trash in Settings asks, then deletes everything", async () => {
@@ -138,34 +189,17 @@ const focusName = (h) => {
   return a ? `${a.tagName.toLowerCase()} ${clean(a.textContent)}` : "none";
 };
 
-test("Cancel and Esc give focus back to the button that asked, and send nothing", async () => {
+test("after the dialog closes, focus is back on Save, and Cancel sends nothing", async () => {
   const { h, asked } = await open("#/settings", { dry: 2 });
-  h.$("#st-days").value = "3";
-  const save = [...h.$$("#st-trash button")].find((b) => b.textContent === "Save");
-  save.focus();
-  await click(h, save);
-  await click(h, h.document.activeElement); // Cancel
-  assert.equal(focusName(h), "button Save");
-  save.focus();
-  await click(h, save);
-  const strip = h.$(".confirm-strip");
-  strip.dispatchEvent(h.makeEvent("keydown", { key: "Escape", target: h.document.activeElement, bubbles: true }));
-  await h.settle(5);
-  assert.equal(h.$$(".confirm-strip").length, 0, "Esc closes it");
+  typeDays(h, "3");
+  h.$("#st-save").focus();
+  await click(h, h.$("#st-save"));
+  await answer(h, false);
   assert.equal(focusName(h), "button Save");
   assert.deepEqual(writes(asked).filter((w) => w.includes('"dry_run":false')), [], "nothing saved");
 });
 
 test("after deleting for good, focus lands on the section's heading when the button went too", async () => {
-  const set = await open("#/settings", { dry: 1 });
-  set.h.$("#st-days").value = "3";
-  const save = [...set.h.$$("#st-trash button")].find((b) => b.textContent === "Save");
-  save.focus();
-  await click(set.h, save);
-  await click(set.h, set.h.$(".confirm-strip .danger-solid"));
-  assert.equal(focusName(set.h), "h2 Trash", "the row was redrawn");
-  assert.equal(set.h.$("#st-trash-h").getAttribute("tabindex"), "-1");
-
   const tr = await open("#/trash");
   const del = tr.h.$$(".tr-row")[1].querySelector(".tr-act.danger");
   del.focus();

@@ -126,7 +126,7 @@ def library(project: Any, tier: str | None = None) -> str:
     from ..schemas import load_sidecar
 
     entries = []
-    for sidecar, found_tier in project.iter_sidecars():
+    for sidecar, found_tier in project.iter_scope():  # the active project's papers
         if tier and found_tier != tier:
             continue
         try:

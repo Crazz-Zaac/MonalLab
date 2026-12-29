@@ -200,6 +200,63 @@ Figures exported from the reader (PNG, or Copy with credit) carry their credit a
 paper's licence (from OpenAlex or arXiv) inside the PNG, and go on the project's
 credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures tab.
 
+## Projects
+
+One library can hold several projects: a thesis, a survey, a grant. A project
+holds some of the library's papers, by reference (each paper, its PDF and its
+highlights exist once, and any number of projects can list it), and has its own
+Synthesis table, Argument map, figure credits, experiment log and datasets. The
+paper list, highlights, search, topic map and `.bib` export follow the project
+in use; the whole library is always one click away.
+
+- In the app: the tile under the logo (the project's initials on its colour) and the
+  heading of the menu show the project in use and what it holds; either opens the
+  Projects panel: a card for the whole library and each project, New project, and
+  Rename or Delete for the one in use. **Add from library**
+  (Papers) puts papers you already have into it; a paper's ⋯ menu takes it out
+  again (it stays in the library). A paper added while a project is open joins it.
+- On disk: `projects/<id>/project.json` (its name and papers) beside its own
+  `matrix.json`, `claims.json`, `credits.json`, `experiments/` and `datasets/`.
+  The library folder is the default workspace: nothing moves when the first
+  project is made, and a deleted project goes to the trash.
+- From the command line:
+
+```bash
+monal project create "GNN survey" kipf2017semi velickovic2018graph
+monal project add gnn-survey xu2019powerful
+monal project use gnn-survey        # where the CLI (and a new browser) starts
+monal project list
+monal --project "" list             # the whole library, once
+```
+
+## Notes
+
+Each project has its notes (Literature → Notes): notes and drafts in
+Markdown, one plain `.md` file each in `notes/` (in a project,
+`projects/<id>/notes/`), written on the left and shown on the right.
+
+- `[@kipf2017semi]`, `[@kipf2017semi, p. 3]` or `[see @a; @b]` cite papers (pandoc's
+  syntax), shown as "(Kipf & Welling, 2017, p. 3)"; `$…$` and `$$…$$` are math (KaTeX).
+- **Insert a highlight** puts in a quote whose citation links back to the highlight;
+  **To notes** on a highlight or a figure in the reader and **Add to Notes** in
+  Visualization's Save annotated do the same from where you are, the pictures kept in
+  `notes/assets/` with a line saying where they came from.
+- **Export**: PDF (printed from the browser: Save as PDF, with a References list in
+  your citation style), Word `.docx` (via [pandoc](https://pandoc.org), when
+  installed: citations and references in your citation style), LaTeX (a zip with the
+  `.tex`, `refs.bib` and its pictures, ready for `pdflatex` and `bibtex`), the `.md` as
+  written, or a `.bib` of the papers it cites.
+- **Sketch…** draws a picture into a Markdown note (pen, highlighter, eraser, text).
+  It is kept as `notes/assets/sketch-….svg` with its strokes inside, so **Redraw** on it
+  in the preview opens it to draw on again; a PNG beside it goes into the LaTeX export.
+- **New note** asks which kind: a typed note (all of the above), or a **handwritten
+  note** of pages to write and draw on with a pen, mouse or
+  finger: pen (pressure from a stylus), highlighter, eraser, text boxes, and Select to
+  move, resize or delete. Highlights, figures and plots sent to it land on its page,
+  linked back to where they came from; pictures can be dropped on a page. Stored as
+  `notes/<name>.ink.json`, a plain JSON of strokes, text and pictures; exports to PDF
+  (its pages, A4) or JSON.
+
 ## Experiments
 
 Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)

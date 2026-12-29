@@ -14,6 +14,9 @@
     monal map [--refresh] [--no-embed]        topic clusters of the library (#104)
     monal search "query" [-k N] [--keyword] [--tier TIER]
     monal list                                list papers and highlight counts
+    monal project list | create NAME [PAPER...] | rename ID NAME
+                  | add ID PAPER... | remove ID PAPER... | use [ID] | delete ID --yes
+    monal --project ID <command>              act in one project (#76); also MONAL_PROJECT
 
 Heavy dependencies (pypdf, sqlite-vec, Ollama) are imported lazily inside the
 command handlers, so `monal --help` and metadata commands work without them.
@@ -486,7 +489,7 @@ def cmd_import_zotero(args) -> None:
 def cmd_list(args) -> None:
     proj = Project.find()
     rows = []
-    for sc, tier in proj.iter_sidecars():
+    for sc, tier in proj.iter_scope():  # the project's papers (#76)
         try:
             paper = load_sidecar(sc)
         except Exception as e:
@@ -673,9 +676,119 @@ def cmd_trash_empty(args) -> None:
           f"for good, {_size(out['bytes'])} freed")
 
 
+def _known_project(proj: Project, pid: str) -> dict:
+    from .storage import projects
+
+    item = projects.get(proj, pid)
+    if item is None:
+        names = ", ".join(p["id"] for p in projects.list_projects(proj)) or "none yet"
+        raise SystemExit(f"no project {pid} (projects: {names})")
+    return item
+
+
+def cmd_project_list(args) -> None:
+    from .storage import projects
+
+    proj = Project.find()
+    s = projects.summary(proj)
+    mark = lambda pid: "*" if s["active"] == pid else " "  # noqa: E731
+    print(f"{mark('')} {'(library)':<24} {s['library']['papers']:>4} papers  the whole library")
+    for p in s["projects"]:
+        print(f"{mark(p['id'])} {p['id']:<24} {p['papers']:>4} papers  {p['name']}")
+
+
+def cmd_project_create(args) -> None:
+    from .storage import projects
+
+    proj = Project.find()
+    known = {sc.stem for sc, _t in proj.iter_sidecars()}
+    missing = [p for p in args.papers if p not in known]
+    if missing:
+        raise SystemExit("not in the library: " + ", ".join(missing))
+    item = projects.create(proj, args.name, args.papers)
+    print(f"created project {item['id']} ({item['name']}) with {len(item['papers'])} papers")
+
+
+def cmd_project_rename(args) -> None:
+    from .storage import projects
+
+    proj = Project.find()
+    _known_project(proj, args.id)
+    print(f"renamed {args.id} to {projects.update(proj, args.id, name=args.name)['name']}")
+
+
+def cmd_project_papers(args) -> None:
+    from .storage import projects
+
+    proj = Project.find()
+    _known_project(proj, args.id)
+    if args.op == "add":
+        known = {sc.stem for sc, _t in proj.iter_sidecars()}
+        missing = [p for p in args.papers if p not in known]
+        if missing:
+            raise SystemExit("not in the library: " + ", ".join(missing))
+        item = projects.update(proj, args.id, add=args.papers)
+    else:
+        item = projects.update(proj, args.id, remove=args.papers)
+    print(f"{args.id}: {len(item['papers'])} papers")
+
+
+def cmd_project_use(args) -> None:
+    from .storage import settings
+
+    proj = Project.find()
+    if args.id:
+        _known_project(proj, args.id)
+    settings.set_default_project(proj, args.id or "")
+    print(f"now in {args.id}" if args.id else "now in the whole library")
+
+
+def cmd_project_delete(args) -> None:
+    from .core import trash
+    from .storage import settings
+
+    proj = Project.find()
+    _known_project(proj, args.id)
+    if not args.yes:
+        raise SystemExit("this moves the project's table, claims and experiments to the trash; "
+                         "run again with --yes (its papers stay in the library)")
+    m = trash.delete_project(proj, args.id)
+    if settings.default_project(proj) == args.id:
+        settings.set_default_project(proj, "")
+    print(f"moved project {args.id} to the trash ({m['entry']}); "
+          "`monal trash restore` brings it back")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="monal", description="MonalLab Phase 0 wedge")
+    p.add_argument("--project", default=None,
+                   help="act in this project (#76); default: `monal project use`, or the library")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("project", help="projects: workspaces in the library (#76)")
+    psub = s.add_subparsers(dest="pcmd", required=True)
+    psub.add_parser("list", help="the projects, * marks the one in use").set_defaults(
+        func=cmd_project_list)
+    t = psub.add_parser("create", help="a new project, optionally with papers")
+    t.add_argument("name")
+    t.add_argument("papers", nargs="*")
+    t.set_defaults(func=cmd_project_create)
+    t = psub.add_parser("rename", help="rename a project")
+    t.add_argument("id")
+    t.add_argument("name")
+    t.set_defaults(func=cmd_project_rename)
+    for op, what in (("add", "add papers to a project"), ("remove", "take papers off a project")):
+        t = psub.add_parser(op, help=what)
+        t.add_argument("id")
+        t.add_argument("papers", nargs="+")
+        t.set_defaults(func=cmd_project_papers, op=op)
+    t = psub.add_parser("use", help="the project to start in (none: the whole library)")
+    t.add_argument("id", nargs="?", default="")
+    t.set_defaults(func=cmd_project_use)
+    t = psub.add_parser("delete", help="move a project to the trash (its papers stay)")
+    t.add_argument("id")
+    t.add_argument("--yes", action="store_true")
+    t.set_defaults(func=cmd_project_delete)
 
     s = sub.add_parser("init", help="scaffold a project directory")
     s.add_argument("dir", nargs="?", default=".")
@@ -811,9 +924,29 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _choose_project(args) -> None:
+    """--project, else MONAL_PROJECT, else `monal project use`: the project every
+    command (and a browser without a choice of its own) acts in."""
+    import os
+
+    from .core.project import ACTIVE
+
+    pid = args.project if args.project is not None else os.environ.get("MONAL_PROJECT")
+    if pid is None:
+        try:
+            from .storage import settings
+
+            pid = settings.default_project(Project.find())
+        except Exception:  # noqa: BLE001 — no project folder yet: the library
+            pid = ""
+    ACTIVE.set(pid or "")
+    os.environ["MONAL_PROJECT"] = pid or ""  # for `serve --reload`'s worker
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        _choose_project(args)
         args.func(args)
     except Exception as e:  # keep the CLI friendly; surface the message, not a traceback
         print(f"error: {e}", file=sys.stderr)

@@ -3,6 +3,8 @@ no network in tests), and the PDF upload, from the file to the library."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from monallab.core.project import Project
@@ -243,3 +245,27 @@ def test_a_confirm_needs_a_title_and_a_live_upload(proj):
     assert c.post(f"/api/add/pdf/{token}", json={"title": "  "}).status_code == 400
     assert c.post("/api/add/pdf/0123456789abcdef", json={"title": "x y z"}).status_code == 404
     assert c.post("/api/add/pdf/not-a-token", json={"title": "x y z"}).status_code == 404
+
+
+def test_the_citation_format_given_on_upload_is_kept_and_can_be_changed(proj):
+    """The reader may know the journal's style: numbered or author–year. It is
+    kept on the paper, used to read its reference list, and changeable later."""
+    c = _client(proj)
+    token = c.post("/api/add/pdf", content=_paper_pdf()).json()["token"]
+    bad = c.post(f"/api/add/pdf/{token}",
+                 json={"title": "Essential guidelines", "cite_format": "apa"})
+    assert bad.status_code == 422
+    r = c.post(f"/api/add/pdf/{token}", json={"title": "Essential guidelines",
+                                                "authors": ["Lena M. Weber"], "year": 2019,
+                                                "venue": "Genome Biology",
+                                                "cite_format": "author-year"})
+    pid = r.json()["paper_id"]
+    assert load_sidecar(proj.open_access / f"{pid}.json").cite_format == "author-year"
+    assert c.get(f"/api/papers/{pid}/citations").json()["format"] == "author-year"
+
+    assert c.patch(f"/api/papers/{pid}", json={"cite_format": "numeric"}).status_code == 200
+    assert load_sidecar(proj.open_access / f"{pid}.json").cite_format == "numeric"
+    assert c.patch(f"/api/papers/{pid}", json={"cite_format": ""}).status_code == 200
+    saved = json.loads((proj.open_access / f"{pid}.json").read_text())
+    assert "cite_format" not in saved, "detect is the default: nothing written"
+    assert c.patch(f"/api/papers/{pid}", json={"cite_format": "ieee"}).status_code == 422

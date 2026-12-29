@@ -433,6 +433,8 @@ def delete_ex_item(project: Any, kind: str, item_id: str) -> dict[str, Any]:
     manifest = {
         "entry": entry, "kind": kind, "item_id": item_id, "title": title,
         "deleted_at": now.isoformat(), "files": [], "item": item, "used_by": used_by,
+        # The project it was in (#76), so Restore puts it back there.
+        "project": project.active,
     }
     # The manifest holds the record, so it is written before the record goes:
     # an interrupted delete loses nothing.
@@ -444,6 +446,11 @@ def delete_ex_item(project: Any, kind: str, item_id: str) -> dict[str, Any]:
 
 
 def _restore_ex_item(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    with project.using(m.get("project") or ""):
+        return _restore_ex_item_here(project, d, m)
+
+
+def _restore_ex_item_here(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
     from ..storage import experiments as ex
 
     kind, item = m["kind"], m.get("item") or {}
@@ -462,6 +469,74 @@ def _restore_ex_item(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]
     return {**m, "restored": [iid], "relinked": relinked}
 
 
+def delete_project(project: Any, project_id: str) -> dict[str, Any]:
+    """Move a project's folder (its table, claims, credits, experiments and
+    datasets) to the trash (#76). Its papers stay in the library."""
+    from ..storage import projects
+
+    item = projects.get(project, project_id)
+    if item is None:
+        raise KeyError(project_id)
+    now = datetime.now(timezone.utc)
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-project-{project_id}"
+    manifest = {"entry": entry, "kind": "project", "item_id": project_id, "title": item["name"],
+                "deleted_at": now.isoformat(), "files": [], "papers": len(item["papers"])}
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    projects.move_out(project, project_id, dest / "project")
+    return manifest
+
+
+def _restore_project(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    from ..core.project import PROJECTS_DIR
+
+    pid = m.get("item_id") or ""
+    dst = project.root / PROJECTS_DIR / pid
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", pid):
+        raise TrashError(f"not a project id: {pid}")
+    if dst.exists():
+        raise RestoreConflict(f"there is already a project {pid}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(d / "project"), str(dst))
+    shutil.rmtree(d)
+    return {**m, "restored": [pid]}
+
+
+def delete_note(project: Any, name: str) -> dict[str, Any]:
+    """Move a note to the trash (#75), from the active project."""
+    from ..storage import notes
+
+    note = notes.get(project, name)
+    now = datetime.now(timezone.utc)
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-note-{name}"
+    manifest = {"entry": entry, "kind": "note", "item_id": name, "title": note["title"],
+                "deleted_at": now.isoformat(), "files": [], "project": project.active}
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    notes.move_out(project, name, dest / "note")
+    return manifest
+
+
+def _restore_note(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    from ..storage import notes
+
+    name = m.get("item_id") or ""
+    with project.using(m.get("project") or ""):
+        try:
+            ink = (d / "note" / f"{name}{notes.INK_SUFFIX}").is_file()
+            dst = notes._ink_path(project, name) if ink else notes._path(project, name)
+        except KeyError as e:
+            raise TrashError(f"not a note name: {name}") from e
+        if notes._taken(project, name):
+            raise RestoreConflict(f"there is already a note {name}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(d / "note" / dst.name), str(dst))
+    shutil.rmtree(d)
+    return {**m, "restored": [name]}
+
+
 def restore(project: Any, entry: str) -> dict[str, Any]:
     """Move an entry's files back where they were, and drop the entry.
 
@@ -475,6 +550,10 @@ def restore(project: Any, entry: str) -> dict[str, Any]:
         return _restore_highlight(project, d, m)
     if m.get("kind") in EX_KINDS:
         return _restore_ex_item(project, d, m)
+    if m.get("kind") == "project":
+        return _restore_project(project, d, m)
+    if m.get("kind") == "note":
+        return _restore_note(project, d, m)
     literature = project.literature.resolve()
     pairs = []
     for f in m["files"]:

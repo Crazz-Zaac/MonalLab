@@ -50,7 +50,7 @@ test("a highlight card leads with its page; Open comes first and names the page"
   assert.equal(card.firstChild.textContent, "p. 7");
   assert.ok(card.style.getPropertyValue("--hl-c"));
   const actions = [...card.querySelector(".hlc-actions").children].map((b) => b.textContent);
-  assert.deepEqual(actions, ["Open", "Copy as quote", "Copy as citation", "Note ✎", "Delete"]);
+  assert.deepEqual(actions, ["Open", "Copy as quote", "Copy as citation", "To notes", "Note ✎", "Delete"]);
   assert.equal(card.querySelector("a.open").getAttribute("aria-label"), "Open at page 7");
   assert.equal(/p\.\s?7/.test(card.querySelector(".hlc-meta").textContent), false, "the page is not repeated");
 });

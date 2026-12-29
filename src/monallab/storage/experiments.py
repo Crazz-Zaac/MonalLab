@@ -190,7 +190,7 @@ def normalize_dataset(raw: Any, did: str) -> dict[str, Any]:
 # --- files --------------------------------------------------------------------------
 
 def _dir(project: Any, kind: str) -> Path:
-    return project.root / (EXPERIMENTS_DIR if kind == "experiment" else DATASETS_DIR)
+    return project.workspace / (EXPERIMENTS_DIR if kind == "experiment" else DATASETS_DIR)
 
 
 def _norm(kind: str, raw: Any, iid: str) -> dict[str, Any]:
