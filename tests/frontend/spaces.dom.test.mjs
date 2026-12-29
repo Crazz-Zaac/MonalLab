@@ -1,7 +1,7 @@
 /**
- * The menu's two spaces, Literature and Experiments, through the real
- * index.html: the switcher shows one space's pages, Visualization lives in
- * Experiments, and opening a Literature page shows Literature again.
+ * The menu through the real index.html: one column with every page in
+ * sections (Literature, Review, Experiments, Visualization), Papers as the
+ * home page, and Visualization opening beside it at the workspace asked for.
  */
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
@@ -16,63 +16,41 @@ async function app() {
 }
 const shut = (h, sel) => h.$(sel).hidden === true || (h.$(sel).hidden === undefined && h.$(sel).hasAttribute("hidden"));
 
-test("the menu opens on Literature; Experiments holds Runs (log, datasets), then Visualization", async () => {
+test("one menu: Literature, Review, Experiments and Visualization, all in sight", async () => {
   const h = await app();
-  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
+  assert.equal(h.$("#spaces"), null, "no space tabs to switch between");
   assert.equal(shut(h, "#space-literature"), false);
-  assert.equal(shut(h, "#space-experiments"), true);
-  assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
-    ["#/experiments", "#/datasets", "#/visualization/browse", "#/visualization/compare", "#/visualization/videos"]);
-  assert.equal([...h.$$("#space-literature .navlink[data-view]")].map((a) => a.dataset.view).join(" "),
-    "home papers highlights map matrix claims notes");
-});
-
-test("the switcher shows one space at a time, by click or arrow key", async () => {
-  const h = await app();
-  h.$("#space-exp").click();
-  assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
-  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "false");
   assert.equal(shut(h, "#space-experiments"), false);
-  assert.equal(shut(h, "#space-literature"), true);
-  assert.equal(h.$("#space-exp").tabIndex, 0);
-  assert.equal(h.$("#space-lit").tabIndex, -1);
-
-  h.$("#spaces").dispatchEvent({ type: "keydown", key: "ArrowLeft", bubbles: true, preventDefault() {} });
-  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
-});
-
-test("opening a Literature page shows the Literature menu again", async () => {
-  const h = await app();
-  h.$("#space-exp").click();
-  h.win.location.hash = "#/highlights";
-  await h.run("route()");
-  await h.settle(5);
-  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
-  assert.equal(shut(h, "#space-literature"), false);
-});
-
-test("the space strip sits on the menu's edge; Literature's pages are Library and Review", async () => {
-  const h = await app();
-  assert.ok(h.$(".spacebar #spaces"), "the space tabs live in the strip");
-  assert.equal(h.$("#spaces").getAttribute("aria-orientation"), "vertical");
-  assert.equal(h.$("#navsec-lit").textContent, "Main project", "the project in use names the first section");
+  assert.equal(h.$("#navsec-lit").textContent, "Literature");
   assert.equal(h.$("#navsec-review").textContent, "Review");
+  assert.equal(h.$("#navsec-runs").textContent, "Experiments");
   const pages = (sec) => [...h.$$(`nav[aria-labelledby="${sec}"] .navlink[data-view]`)]
     .map((a) => a.querySelector("span").textContent);
-  assert.deepEqual(pages("navsec-lit"), ["Home", "Papers", "Highlights"]);
+  assert.deepEqual(pages("navsec-lit"), ["Papers", "Highlights"], "Papers is the home page");
   assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map", "Notes"]);
-
-  h.$("#spaces").dispatchEvent({ type: "keydown", key: "ArrowDown", bubbles: true, preventDefault() {} });
-  assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
+  assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
+    ["#/experiments", "#/datasets", "#/visualization/browse", "#/visualization/compare", "#/visualization/videos"]);
+  assert.ok(h.$(".nav-top #proj-tile"), "the project switcher heads the menu");
+  assert.equal(h.$(".brand-mark").getAttribute("href"), "#/papers");
 });
 
-test("opening the experiment log or datasets shows the Experiments menu", async () => {
+test("Home and Papers are one page: #/home and anything unknown open Papers", async () => {
+  const h = await app();
+  for (const hash of ["#/home", "#/nowhere", "#/"]) {
+    h.win.location.hash = hash;
+    await h.run("route()");
+    await h.settle(5);
+    assert.equal(shut(h, "#view-papers"), false, hash);
+  }
+  assert.equal(h.$("#view-home"), null);
+});
+
+test("opening the experiment log or datasets marks its link", async () => {
   const h = await app();
   for (const [hash, view] of [["#/experiments", "experiments"], ["#/datasets/iris", "datasets"]]) {
     h.win.location.hash = hash;
     await h.run("route()");
     await h.settle(5);
-    assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
     assert.equal(shut(h, "#view-" + view), false);
     assert.equal(h.$(`.navlink[data-view="${view}"]`).getAttribute("aria-current"), "page");
   }
@@ -84,9 +62,7 @@ test("Visualization opens beside the menu, in the Experiments space, at the work
   await h.run("route()");
   await h.settle(5);
   assert.equal(shut(h, "#view-visualization"), false);
-  assert.equal(shut(h, "#view-home"), true);
-  assert.equal(h.$("#space-exp").getAttribute("aria-selected"), "true");
-  assert.equal(shut(h, "#space-experiments"), false);
+  assert.equal(shut(h, "#view-papers"), true);
   assert.equal(h.$("#vision-frame").getAttribute("src"), "vision/#compare");
   const current = [...h.$$("#space-experiments .navlink")].filter((a) => a.getAttribute("aria-current") === "page");
   assert.deepEqual(current.map((a) => a.getAttribute("href")), ["#/visualization/compare"]);
@@ -114,12 +90,11 @@ test("a workspace switched inside Visualization moves the menu with it; other pa
   await h.settle(5);
   assert.equal(shut(h, "#view-visualization"), true);
   assert.equal(h.$("#vision-frame").getAttribute("src"), "vision/#browse", "the frame is kept, not reloaded");
-  assert.equal(h.$("#space-lit").getAttribute("aria-selected"), "true");
 });
 
-test("the menu reads Runs and Visualization; the old #/vision/ addresses still lead there", async () => {
+test("the menu reads Experiments and Visualization; the old #/vision/ addresses still lead there", async () => {
   const h = await app();
-  assert.equal(h.$("#navsec-runs").textContent, "Runs");
+  assert.equal(h.$("#navsec-runs").textContent, "Experiments");
   assert.equal(h.$("#navsec-vis").textContent, "Visualization");
   assert.equal(h.$('a[data-vmode="browse"] span').textContent, "Browse");
   const went = [];

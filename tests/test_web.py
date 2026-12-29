@@ -120,7 +120,7 @@ def test_vision_page_served(tmp_path):
     # The library's left navigation reaches every view and Visualization's workspaces,
     # which open in the app beside the menu (a frame of /vision/)…
     library = client.get("/").text
-    for href in ('href="#/home"', 'href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
+    for href in ('href="#/papers"', 'href="#/highlights"', 'href="#/reader"',
                  'href="#/visualization/browse"', 'href="#/visualization/compare"',
                  'href="#/visualization/videos"',
                  'id="vision-frame"'):

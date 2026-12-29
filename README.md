@@ -302,10 +302,22 @@ Pick a paper, select text in the PDF, click **+ Highlight** → it lands in the
 sidecar and the semantic index picks it up on **Reindex**. The CLI (`monal add`,
 `monal search`) and the UI operate on identical files.
 
-**Papers** has two tabs: **Library**, your papers, and **Suggested**, the works
-several of your papers cite but you don't have yet (from cached reference lists;
-**Refresh from OpenAlex** fetches any that are missing). A paper's highlight count
-opens Highlights filtered to that paper.
+**Papers** is the home page. At the top, **your literature as a timeline**: a row
+per topic (from the topic map), a column per year, a circle per paper, hollow to
+read, half filled skimmed, solid read, its size how many highlights it has; dashed
+circles are suggested papers, in the row of the papers that cite them. Below it the
+list, with how far you've read each paper ("3 of 39") and a tick per highlight, and
+beside it the paper you picked (or read last): **Continue on page N**, its topic,
+whether its highlights are in a claim or the Synthesis table yet, and **Next in your
+review**, a few steps drawn from your own data (tagged highlights that could become
+claims, tags that could become table columns, suggested papers, missing details or
+PDFs). The menu is one column: the project switcher, then Literature, Review,
+Experiments and Visualization, with Trash and Settings at the foot.
+
+**Suggested** (a tab beside the list) holds the works several of your papers cite
+but you don't have yet (from cached reference lists; **Refresh from OpenAlex**
+fetches any that are missing). A paper's highlight count opens Highlights filtered
+to that paper. Import, export, Copy bibliography and Check arXiv are under **More**.
 
 To remove a paper, use **Delete PDF** or **Delete** on its row in Papers, or in
 the reader's Info tab. *Delete PDF* frees the disk and keeps every highlight: the

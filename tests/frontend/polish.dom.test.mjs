@@ -29,7 +29,7 @@ test("the project in use is in the strip and heads the menu (#76)", async () => 
   assert.equal(h.$(".navmenu .brand"), null, "no second home link");
   assert.equal(h.$("#proj-tile").getAttribute("aria-haspopup"), "dialog");
   assert.equal(h.$("#proj-tile-label").textContent, "Main project");
-  assert.equal(h.$("#navsec-lit").textContent, "Main project");
+  assert.equal(h.$("#navsec-lit").textContent, "Literature");
   assert.equal(h.$(".brand-mark").getAttribute("aria-label"), "MonalLab home");
 });
 

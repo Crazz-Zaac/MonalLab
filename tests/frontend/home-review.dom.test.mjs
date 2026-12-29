@@ -1,8 +1,7 @@
 /**
- * Home and the review pages in the redesign (patch 4), through the real
- * index.html: the library in a sentence with what needs doing only when
- * something does, citation-style bylines, and an Argument map that says how to
- * begin when it is empty.
+ * The review pages in the redesign (patch 4), through the real index.html:
+ * citation-style bylines, and an Argument map that says how to begin when it
+ * is empty. (Home is the Papers page now: papers-home.dom.test.mjs.)
  *
  * Assertions compare strings, numbers and booleans only, never elements.
  */
@@ -30,27 +29,10 @@ async function home(papers) {
   return h;
 }
 
-test("Home says what the library holds in a sentence, with links", async () => {
-  const h = await home([P("a", { n_highlights: 4 }), P("b", { n_highlights: 1 }), P("c", { n_highlights: 0 })]);
-  assert.equal(clean(h.$(".home-summary").textContent), "3 papers and 5 highlights in Main project, across 2 papers.");
-  assert.deepEqual([...h.$$(".home-summary a")].map((a) => a.href), ["#/papers", "#/highlights"]);
-  assert.equal(h.$(".stat"), null, "no number tiles");
-});
-
-test("what needs doing shows only when something does", async () => {
-  const h = await home([P("a", { n_highlights: 2 }), P("b", { has_pdf: false })]);
-  assert.deepEqual([...h.$$(".home-todo a")].map((a) => a.textContent), ["1 paper not started", "1 paper without a PDF"]);
-  const done = await home([P("a", { n_highlights: 2 })]);
-  assert.equal(done.$(".home-todo"), null);
-  const none = await home([]);
-  assert.equal(none.$(".home-summary").textContent, "Main project has no papers yet.");
-});
-
 test("bylines read like citations: Liu et al. (2019)", async () => {
   const h = await home([P("a", { n_highlights: 2 })]);
   assert.equal(h.run('byline({ authors: ["Qi Liu", "Douwe Kiela"], year: 2019 })'), "Liu et al. (2019)");
   assert.equal(h.run('byline({ authors: ["Thomas Kipf"] })'), "Kipf");
-  assert.equal(h.$("#home-papers .mini-meta").textContent, "Liu et al. (2019), 2 highlights");
 });
 
 test("an empty Argument map says what it is for and how to begin", async () => {

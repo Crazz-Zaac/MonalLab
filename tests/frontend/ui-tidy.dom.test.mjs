@@ -160,6 +160,7 @@ test("Copy citation copies a plain reference", async () => {
 
 test("Show details opens the panel beside the list, with its highlights and tags", async () => {
   const h = await app();
+  h.ctx.localStorage.setItem("monal-pd-closed", "1"); // closed last time: stays closed
   h.lex("renderPapers")();
   assert.equal(h.$("#paper-detail").hidden, true);
   h.reply({ json: { ...PAPERS[0], highlights: HLS } });

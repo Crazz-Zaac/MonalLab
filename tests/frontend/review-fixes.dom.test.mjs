@@ -156,7 +156,7 @@ test("the map's status colours are the status pills' tokens", async () => {
     ["#9ea3bb", "#7aa7f5", "#d6a466", "#5cc88a", "#8f98ff"]);
 });
 
-test("the paper detail panel reads like a reference, with facts in a sentence, not tiles", async () => {
+test("the paper detail panel reads like a reference, with where you are in it as a list", async () => {
   const h = await app();
   h.ctx.fetch = () => ok({ paper_id: "liu2019", highlights: [
     { id: "h1", page: 2, color: "green", text: "trees embed with low distortion", tags: ["result", "method"], created_at: "2026-12-20" }] });
@@ -164,7 +164,11 @@ test("the paper detail panel reads like a reference, with facts in a sentence, n
   h.lex("showPaperDetail")("liu2019");
   await h.settle(10);
   assert.equal(clean(h.$("#paper-detail .pd-authors").textContent), "Qi Liu, Douwe Kiela (2019). Neural Information Processing Systems");
-  assert.equal(h.$("#paper-detail .pd-facts").textContent, "2 highlights, 12 pages. Last opened 3 h ago.");
+  const dl = [...h.$$("#paper-detail .pd-dl dt")].map((dt) => dt.textContent);
+  assert.deepEqual(dl.slice(0, 1), ["Venue"]);
+  const reading = [...h.$$("#paper-detail .pd-dl dd")][dl.indexOf("Reading")].textContent;
+  assert.match(reading, /page 3 of 12; opened 3 h ago$/);
+  assert.equal(h.$("#paper-detail .pd-open").textContent, "Continue on page 3");
   assert.equal(h.$("#paper-detail .pd-stat"), null);
   assert.equal(h.$("#paper-detail .pd-hl small").textContent, "p. 2, result, method");
   assert.match(h.$("#paper-detail .pd-label a").textContent, /^See all 2$/);

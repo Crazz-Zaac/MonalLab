@@ -47,50 +47,33 @@
   <div class="app">
     <!-- App navigation: one place to move between the library's views. -->
     <aside class="nav" id="app-nav" aria-label="MonalLab">
-      <!-- The space strip, on the left edge: one icon per space, always in
-           view. Literature (reading, highlights, the review) and Experiments
-           (the experiment log, datasets and Visualization, #158). -->
-      <div class="spacebar">
-      <a class="brand-mark" href="#/home" aria-label="MonalLab home">
+      <!-- One column: the mark, the project in use (its switcher), then every
+           page in sections (Literature, Review, Experiments, Visualization),
+           and Trash, Settings, the theme and Collapse at the foot. -->
+      <div class="nav-top">
+      <a class="brand-mark" href="#/papers" aria-label="MonalLab home">
         <!-- The outlined mark on the dark themes, where the navy would sink into
              the panel; the plain one on the light theme. -->
         <img class="brand-logo brand-on-dark" src="assets/MonalLab-mark-outlined.svg" alt="" />
         <img class="brand-logo brand-on-light" src="assets/MonalLab-mark.svg" alt="" />
+        <span class="brand-name" aria-hidden="true">MonalLab</span>
       </a>
-      <!-- The project in use (#76), always in sight: its initials on its colour
-           (the whole library: a stack of books). Opens the Projects panel. -->
+      <!-- The project in use (#76): its initials on its colour and its name;
+           opens the Projects panel. -->
       <button type="button" id="proj-tile" class="proj-tile" aria-haspopup="dialog" aria-controls="proj-panel">
         <span class="proj-mono" id="proj-mono" aria-hidden="true"></span>
         <span class="proj-tile-label" id="proj-tile-label">Main project</span>
+        <svg class="proj-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
       </button>
-      <div class="spaces" role="tablist" aria-label="Space" aria-orientation="vertical" id="spaces">
-        <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"
-                aria-selected="true" aria-controls="space-literature" title="Literature: papers, highlights, the review">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h6"/></svg>
-          <span>Literature</span>
-        </button>
-        <button type="button" role="tab" class="space-tab" id="space-exp" data-space="experiments"
-                aria-selected="false" aria-controls="space-experiments" tabindex="-1" title="Experiments: the experiment log, datasets, and Visualization for a run's plots">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></svg>
-          <span>Experiments</span>
-        </button>
-      </div>
       </div>
 
       <div class="navmenu">
-      <!-- The same link as the logo beside it: clickable, but not a second tab
-           stop or a second "MonalLab home" for a screen reader. -->
-      <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
-      <!-- "Library", or the project in use (its colour and name): the tile in the
-           strip switches; here it costs no room of its own. -->
-      <div class="navsec" id="navsec-lit">Main project</div>
+      <div id="space-literature" class="space-panel">
+      <div class="navsec" id="navsec-lit">Literature</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
-        <a class="navlink" href="#/home" data-view="home">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
-          <span>Home</span>
-        </a>
+        <!-- Home and Papers are one page: your literature, its timeline and list. -->
         <a class="navlink" href="#/papers" data-view="papers">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
           <span>Papers</span><span class="navcount" id="nav-papers"></span>
         </a>
         <!-- Not a view of its own: a way back to the paper you were reading. Shown
@@ -139,8 +122,8 @@
            where a run's outputs (plots, figures, frames) are looked at,
            compared and annotated, from its output folder or files added for
            the session. -->
-      <div id="space-experiments" class="space-panel" role="tabpanel" aria-labelledby="space-exp" hidden>
-      <div class="navsec" id="navsec-runs">Runs</div>
+      <div id="space-experiments" class="space-panel">
+      <div class="navsec" id="navsec-runs">Experiments</div>
       <nav class="navlinks" aria-labelledby="navsec-runs">
         <a class="navlink" href="#/experiments" data-view="experiments" title="Your runs and studies: settings, results, the datasets they use and the papers and claims they build on">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/></svg>
@@ -282,120 +265,106 @@
         </form>
       </dialog>
 
-      <!-- ===== Home ===== -->
-      <section id="view-home" class="view page-view" aria-labelledby="home-h" hidden>
-        <div class="page-inner">
-          <h1 id="home-h">Home</h1>
-          <div class="stats" id="home-stats"></div>
-          <div class="home-grid">
-            <div class="home-col">
-              <section class="card">
-                <div class="card-head"><h2>Resume reading</h2><a href="#/papers">All papers</a></div>
-                <div id="home-continue" class="continue"></div>
-              </section>
-              <section class="card">
-                <div class="card-head"><h2>Recent highlights</h2><a href="#/highlights">All highlights</a></div>
-                <div id="home-highlights" class="hl-list compact"></div>
-              </section>
+      <!-- ===== Papers: the home page ===== -->
+      <!-- Your literature at a glance (a timeline of topics by year), the list
+           with where you are in each paper, and the one you picked beside it,
+           with what to do next in the review. -->
+      <section id="view-papers" class="view papers-home" aria-labelledby="papers-h" hidden>
+        <div class="ph-bar">
+          <label for="papers-q" class="visually-hidden">Filter papers</label>
+          <input id="papers-q" type="search" class="ph-search" placeholder="Filter papers by title, author, venue or year (Ctrl K: search everything)" autocomplete="off" />
+          <button type="button" id="ph-newnote" title="A typed or a handwritten note, in this project">New note</button>
+          <button type="button" id="papers-add" class="primary"
+                  title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">Add paper</button>
+          <span class="ph-more-wrap">
+            <button type="button" id="papers-more" class="ph-more" aria-haspopup="true" aria-expanded="false"
+                    aria-controls="papers-more-menu" title="Import, export and fetch">More</button>
+            <div class="ph-more-menu" id="papers-more-menu" role="group" aria-label="More for your papers" hidden>
+              <button type="button" id="papers-fromlib" hidden
+                      title="Bring papers (shared, with their highlights), the table, claims, notes or experiments from another project">Import from project…</button>
+              <button type="button" id="papers-zotero"
+                      title="Items, PDFs and your highlights and notes, from Zotero on this computer">Import from Zotero</button>
+              <label class="fbtn" title="Import a .bib or CSL-JSON export from Zotero or another manager">
+                Import .bib
+                <input type="file" id="papers-importbib" accept=".bib,.json,text/plain,application/json" />
+              </label>
+              <hr />
+              <button type="button" id="papers-copybib"
+                      title="Copy the papers shown as a reference list, in your citation style (Settings)">Copy bibliography</button>
+              <button type="button" id="papers-exportbib"
+                      title="Download every paper as a .bib file">Export .bib</button>
+              <hr />
+              <button type="button" id="papers-fetchpdfs" hidden
+                      title="Download the PDFs your papers are missing, from arXiv or their open-access copy">Get missing PDFs</button>
+              <button type="button" id="papers-checkarxiv"
+                      title="Ask arXiv whether any of your arXiv papers have a newer version">Check arXiv</button>
             </div>
-            <div class="home-col narrow">
-              <section class="card">
-                <div class="card-head"><h2>Recently active</h2></div>
-                <div id="home-papers" class="mini-papers"></div>
-              </section>
-              <section class="card">
-                <div class="card-head"><h2>Add to your library</h2></div>
-                <p class="muted small">Papers live as plain files under <code>literature/</code>. From a terminal:</p>
-                <ul class="cmds">
-                  <li><code>monal fetch "graph neural networks"</code> <span class="muted">find open-access papers on OpenAlex</span></li>
-                  <li><code>monal import-pdf paper.pdf</code> <span class="muted">bring in a PDF's existing highlights</span></li>
-                  <li><code>monal seed</code> <span class="muted">load sample papers</span></li>
-                </ul>
-                <p class="muted small">You can also add any cited paper from its citation card in the Reader.</p>
-              </section>
-            </div>
-          </div>
+          </span>
         </div>
-      </section>
-
-      <!-- ===== Papers ===== -->
-      <section id="view-papers" class="view page-view" aria-labelledby="papers-h" hidden>
-        <div class="page-inner">
-          <div class="page-head">
-            <h1 id="papers-h">Papers</h1>
-            <div class="ptabs" role="tablist" aria-labelledby="papers-h" id="papers-tabs">
+        <div class="ph-body">
+        <div class="ph-main">
+          <section class="ph-timeline" id="papers-timeline" aria-labelledby="papers-h">
+            <div class="ph-tl-head">
+              <h1 id="papers-h">Your literature</h1>
+              <ul class="ph-legend" aria-label="What the circles mean">
+                <li><span class="tl-key to-read" aria-hidden="true"></span>To read</li>
+                <li><span class="tl-key skimmed" aria-hidden="true"></span>Skimmed</li>
+                <li><span class="tl-key read" aria-hidden="true"></span>Read</li>
+                <li><span class="tl-key suggested" aria-hidden="true"></span>Suggested</li>
+              </ul>
+            </div>
+            <div class="ph-tl-chart" id="papers-tl-chart"></div>
+            <p class="ph-tl-note muted" id="papers-tl-note"></p>
+          </section>
+          <div class="ph-tabs">
+            <div class="chips ph-chips" role="group" aria-label="Reading status" id="papers-chips"></div>
+            <label class="inline-label ph-has">Show
+              <select id="papers-has"></select>
+            </label>
+            <span class="spacer"></span>
+            <span class="muted ph-count" id="papers-count"></span>
+            <div class="ptabs" role="tablist" aria-label="Papers" id="papers-tabs">
               <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
                       aria-selected="true" data-tab="library">In this project <span class="chip-n" id="ptab-library-n"></span></button>
               <button type="button" role="tab" id="ptab-suggested" aria-controls="ppanel-suggested"
                       aria-selected="false" tabindex="-1" data-tab="suggested">Suggested <span class="chip-n" id="ptab-suggested-n"></span></button>
             </div>
-            <span class="spacer"></span>
-            <!-- Each tab's own actions; only the active tab's are shown. -->
+          </div>
+          <div class="ppanel" role="tabpanel" id="ppanel-suggested" aria-labelledby="ptab-suggested" hidden>
             <div class="ptab-acts" data-tab="suggested" hidden>
+              <p class="muted mx-intro">
+                Papers your library cites but doesn't contain, ranked by how many of
+                your papers cite them. Built from cached reference lists, so it works
+                offline; Refresh fetches anything missing.
+              </p>
               <span class="muted" id="sg-count"></span>
               <button type="button" id="sg-refresh">Refresh from OpenAlex</button>
             </div>
-            <div class="ptab-acts" data-tab="library">
-            <span class="muted" id="papers-count"></span>
-            <!-- Sorting is by the column headers (again: reversed). -->
-            <button type="button" id="papers-add" class="primary"
-                    title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">＋ Add paper</button>
-            <button type="button" id="papers-fromlib" hidden
-                    title="Bring papers (shared, with their highlights), the table, claims, notes or experiments from another project">Import from project…</button>
-            <button type="button" id="papers-fetchpdfs" hidden
-                    title="Download the PDFs your papers are missing, from arXiv or their open-access copy">Get missing PDFs</button>
-            <button type="button" id="papers-checkarxiv"
-                    title="Ask arXiv whether any of your arXiv papers have a newer version">Check arXiv</button>
-            <button type="button" id="papers-copybib"
-                    title="Copy the papers shown as a reference list, in your citation style (Settings)">Copy bibliography</button>
-            <button type="button" id="papers-exportbib"
-                    title="Download every paper as a .bib file">Export .bib</button>
-            <button type="button" id="papers-zotero"
-                    title="Items, PDFs and your highlights and notes, from Zotero on this computer">Import from Zotero</button>
-            <label class="fbtn" title="Import a .bib or CSL-JSON export from Zotero or another manager">
-              Import .bib
-              <input type="file" id="papers-importbib" accept=".bib,.json,text/plain,application/json" />
-            </label>
-            </div>
-          </div>
-          <div class="ppanel" role="tabpanel" id="ppanel-suggested" aria-labelledby="ptab-suggested" hidden>
-            <p class="muted mx-intro">
-              Papers your library cites but doesn't contain, ranked by how many of
-              your papers cite them. Built from cached reference lists, so it works
-              offline; Refresh fetches anything missing.
-            </p>
             <div id="sg-list" class="hl-list"></div>
           </div>
           <div class="ppanel" role="tabpanel" id="ppanel-library" aria-labelledby="ptab-library">
-          <div class="filters">
-            <label for="papers-q" class="visually-hidden">Filter papers</label>
-            <input id="papers-q" type="search" class="filter-input" placeholder="Filter by title, author, venue…" autocomplete="off" />
-            <div class="chips" role="group" aria-label="Reading status" id="papers-chips"></div>
-            <label class="inline-label">Filter
-              <select id="papers-has"></select>
-            </label>
-          </div>
+          <div class="ptab-acts" data-tab="library"></div>
           <div class="papers-layout">
           <div class="table-wrap">
             <table class="ptable">
               <thead>
                 <tr>
                   <th scope="col" data-sort="title"><button type="button" class="th-sort">Title</button></th>
-                  <th scope="col" data-sort="year" class="col-year"><button type="button" class="th-sort">Year</button></th>
                   <th scope="col" data-sort="status"><button type="button" class="th-sort">Status</button></th>
+                  <th scope="col" data-sort="opened" title="How far you've read; sorted by when you last opened it"><button type="button" class="th-sort">Page</button></th>
                   <th scope="col" data-sort="highlights"><button type="button" class="th-sort">Highlights</button></th>
-                  <th scope="col" data-sort="opened"><button type="button" class="th-sort">Last opened</button></th>
                   <th scope="col"><span class="visually-hidden">Actions</span></th>
                 </tr>
               </thead>
               <tbody id="papers-rows"></tbody>
             </table>
           </div>
-          <!-- Details of the row you clicked, beside the list (Zotero-style), so
-               triaging papers doesn't mean opening each one. -->
-          <aside class="pdetail" id="paper-detail" aria-label="Paper details" hidden></aside>
           </div>
           </div>
+        </div>
+        <!-- The paper you picked (or the one you read last), with where you
+             are in it, and what to do next in the review. -->
+        <aside class="pdetail" id="paper-detail" aria-label="Paper details" hidden></aside>
         </div>
       </section>
 
