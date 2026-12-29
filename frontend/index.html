@@ -49,8 +49,9 @@
     <aside class="nav" id="app-nav" aria-label="MonalLab">
       <!-- One column: the mark, the project in use (its switcher), then every
            page in sections (Literature, Review, Experiments, Visualization),
-           and Trash, Settings, the theme and Collapse at the foot. -->
+           and Settings last (Trash and the theme are inside it). -->
       <div class="nav-top">
+      <div class="nav-brandrow">
       <a class="brand-mark" href="#/papers" aria-label="MonalLab home">
         <!-- The outlined mark on the dark themes, where the navy would sink into
              the panel; the plain one on the light theme. -->
@@ -58,6 +59,11 @@
         <img class="brand-logo brand-on-light" src="assets/MonalLab-mark.svg" alt="" />
         <span class="brand-name" aria-hidden="true">MonalLab</span>
       </a>
+      <!-- Collapse (#82) to the icon rail; its visible text is its name, the
+           glyph on screen and the words for assistive tech. -->
+      <button id="nav-toggle" class="nav-collapse" type="button" aria-controls="app-nav"
+              aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span><span class="nt-label">Collapse</span></button>
+      </div>
       <!-- The project in use (#76): its initials on its colour and its name;
            opens the Projects panel. -->
       <button type="button" id="proj-tile" class="proj-tile" aria-haspopup="dialog" aria-controls="proj-panel">
@@ -150,25 +156,15 @@
         </a>
       </nav>
       </div>
+      <!-- Settings, last, after a rule: Trash and the theme are inside it. -->
+      <nav class="navlinks nav-end" aria-label="Settings">
+        <a id="nav-settings-link" class="navlink" href="#/settings" data-view="settings"
+           title="Settings: services, search index, library, trash, theme, shortcuts">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span>Settings</span>
+        </a>
+      </nav>
 
-      </div>
-      <!-- The strip's foot: Trash, Settings and the theme, the same in every
-           space, and last Collapse (#82) to the icon rail. Collapse's visible
-           text is its accessible name; app.js swaps it between "Collapse" and
-           "Expand menu". -->
-      <div class="strip-foot">
-        <a id="nav-trash-link" class="strip-btn" href="#/trash" data-view="trash"
-           title="Deleted papers, PDFs and highlights"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span><span class="nt-label">Trash</span></a>
-        <!-- Settings: Ollama, the search index (and Reindex), the library on disk,
-             theme and shortcuts. Marked (data-degraded) when search is degraded. -->
-        <a id="nav-settings-link" class="strip-btn" href="#/settings" data-view="settings"
-           title="Settings: services, search index, library, shortcuts"><span class="nt-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span><span class="nt-label">Settings</span></a>
-        <!-- No aria-label: the visible text ("Dark") is the accessible name, and
-             setTheme() keeps it current (WCAG 2.5.3); in the icon rail the word
-             leaves the screen but stays the name. -->
-        <button id="theme" class="strip-btn" type="button" title="Switch theme (light / dark / night)"><span class="nt-glyph" aria-hidden="true">☾</span><span class="nt-label">Dark</span></button>
-        <button id="nav-toggle" class="strip-btn" type="button" aria-controls="app-nav"
-                aria-expanded="true" title="Collapse the menu to icons (L)"><span class="nt-glyph" aria-hidden="true">«</span><span class="nt-label">Collapse</span></button>
       </div>
     </aside>
 
@@ -614,7 +610,9 @@
             <div id="st-cite" class="st-rows"></div>
           </section>
           <section class="st-sec" aria-labelledby="st-trash-h">
-            <h2 id="st-trash-h">Trash</h2>
+            <div class="st-sec-head"><h2 id="st-trash-h">Trash</h2>
+              <a id="nav-trash-link" class="st-trash-open" href="#/trash" data-view="trash"
+                 title="Deleted papers, PDFs and highlights">Open the trash</a></div>
             <div id="st-trash" class="st-rows"></div>
           </section>
           <section class="st-sec" aria-labelledby="st-look-h">

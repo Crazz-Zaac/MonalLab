@@ -701,6 +701,8 @@ function showView(view) {
     if (a.dataset.view === view && (!a.dataset.vmode || a.dataset.vmode === visionView.mode)) a.setAttribute("aria-current", "page");
     // An open paper is inside Papers: "true" marks the section, not the page.
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
+    // The trash lives inside Settings now.
+    else if (view === "trash" && a.id === "nav-settings-link") a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   });
   if (view !== "notes") document.querySelectorAll(".nav-note[aria-current]").forEach((a) => a.removeAttribute("aria-current"));
@@ -13663,16 +13665,9 @@ function currentTheme() {
 // persist false: shown only (Settings' picker, until Save).
 function setTheme(theme, persist = true) {
   document.documentElement.setAttribute("data-theme", theme);
-  const btn = $("#theme");
-  if (btn) {
-    const [glyph, word] = THEME_LABEL[theme].split(" ");
-    btn.querySelector(".nt-glyph").textContent = glyph;
-    btn.querySelector(".nt-label").textContent = word;
-    btn.title = `Theme: ${theme} — click to switch`;
-  }
   if (persist) {
     try { localStorage.setItem("monal-theme", theme); } catch (e) { /* storage blocked */ }
-    // The strip's theme button saves at once: Settings' draft follows it.
+    // Saved at once (Settings' Save, a shortcut): Settings' draft follows it.
     if (stDraft.now) { stDraft.saved.theme = stDraft.now.theme = theme; syncStBar(); }
   }
   syncThemePicker();
@@ -13801,7 +13796,7 @@ function cycleTheme() {
 // ---- Wire up ---------------------------------------------------------------
 
 setTheme(currentTheme()); // sync the button label with the already-applied theme
-$("#theme").addEventListener("click", cycleTheme);
+
 
 // Citation cards: delegated, because markers are created per page render.
 // focusin as well as mouseover, so the cards are reachable by keyboard.

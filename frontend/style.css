@@ -2318,3 +2318,30 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 /* Narrower windows: the fits and the key hint go to icons first. */
 @media (max-width: 1500px) { .tb-label, .tb-kbd { display: none; } }
 @media (max-width: 1200px) { .tb-action { padding: 0 9px; } }
+
+/* Collapse beside the mark; Settings last, after a rule. */
+.nav-brandrow { display: flex; align-items: center; gap: 6px; }
+.nav-brandrow .brand-mark { flex: 1; min-width: 0; }
+.nav-collapse {
+  flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: var(--fs-l); line-height: 1;
+}
+.nav-collapse:hover { background: var(--panel-2); color: var(--text); }
+.nav-collapse .nt-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.nav-end { margin: 10px 4px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.nav .nav-end { margin-left: 0; margin-right: 0; }
+#nav-settings-link[data-degraded]::after { font-weight: 500; }
+:root[data-nav="rail"] .nav-brandrow { flex-direction: column; gap: 4px; }
+:root[data-nav="rail"] .nav-brandrow .brand-mark { flex: none; }
+.st-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.st-sec-head h2 { margin-bottom: 0; }
+.st-trash-open { font-size: var(--fs-m); font-weight: 500; }
+/* A tighter menu, so Settings is in sight on a laptop screen. */
+.nav .navlink { padding: 6px 10px; }
+.nav .nav-sub { padding-top: 4px; padding-bottom: 4px; }
+.nav .space-panel > .navsec:first-child { padding-top: 8px; }
+.nav .space-panel > .navsec:not(:first-child),
+.nav #space-experiments > .navsec:first-child { margin-top: 8px; padding-top: 10px; padding-bottom: 4px; }
+.nav .nav-end { margin-top: 8px; padding-top: 8px; }
+.nav .nav-top { gap: 10px; padding-top: 12px; }
+:root[data-nav="rail"] .nav .navlink { padding: 7px 0; }
