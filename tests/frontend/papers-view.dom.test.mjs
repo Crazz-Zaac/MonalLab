@@ -68,7 +68,7 @@ test("status and the second filter combine, and both come from the address", asy
   const h = await app();
   route(h, "show=to-read&has=nopdf");
   assert.deepEqual(titles(h), ["Beta"]);
-  assert.equal(h.$("#papers-count").textContent, "1 of 3");
+  assert.equal(h.$("#papers-count").textContent, "1 of 3 · last opened first");
 
   route(h, "show=nopdf"); // Home's tile, and older bookmarks
   assert.deepEqual(titles(h), ["Beta", "Gamma"]);

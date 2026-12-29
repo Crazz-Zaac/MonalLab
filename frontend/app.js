@@ -682,7 +682,9 @@ function parseRoute() {
   if (parts[0] === "notes" || parts[0] === "notebook") return { view: "notes", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   // Home and Papers are one page now: #/home (and anything unknown) lands there.
-  if (!VIEWS.includes(parts[0])) return { view: "papers", tab: "library", params };
+  if (!VIEWS.includes(parts[0])) {
+    return { view: "papers", tab: "library", params, unknown: parts[0] && parts[0] !== "home" ? path : null };
+  }
   return { view: parts[0], params };
 }
 
@@ -695,7 +697,10 @@ function showView(view) {
   const wasHidden = currentView !== "reader";
   currentView = view;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
-  if (view === "reader" && wasHidden && state.pages.length) $("#pages").scrollTop = readerScrollTop;
+  if (view === "reader" && wasHidden && state.pages.length) {
+    if (state.pendingPage) gotoPage(state.pendingPage, true);
+    else $("#pages").scrollTop = readerScrollTop;
+  }
   document.querySelectorAll(".navlink[data-view], #nav-trash-link, #nav-settings-link").forEach((a) => {
     // Visualization's three links share a view: only the open workspace is current.
     if (a.dataset.view === view && (!a.dataset.vmode || a.dataset.vmode === visionView.mode)) a.setAttribute("aria-current", "page");
@@ -757,6 +762,7 @@ async function route() {
   }
   if (r.view === "visualization") visionView.mode = VISION_MODES.includes(r.id) ? r.id : "browse";
   showView(r.view);
+  if (r.unknown) setStatus(`There's no page at #/${r.unknown}; here are your papers.`);
   if (r.view === "visualization") return openVision(r.params);
   if (r.view === "highlights") {
     hlsView.q = r.params.get("q") || "";
@@ -3804,7 +3810,7 @@ const PAPER_HAS = [
 
 // The direction each sort runs in before it is flipped, for aria-sort.
 const PAPER_SORT_DIR = { opened: "descending", title: "ascending", year: "descending",
-  highlights: "descending", status: "ascending" };
+  highlights: "descending", status: "ascending", progress: "descending" };
 
 const pickOption = (options, id) => options.find((o) => o[0] === id) || options[0];
 
@@ -3891,6 +3897,11 @@ function setPapersTab(tab, { focus = false } = {}) {
 }
 
 function renderPapersTabs() {
+  const lib_ = papersView.tab === "library";
+  for (const sel of ["#papers-chips", ".ph-has", "#papers-count"]) {
+    const n = document.querySelector(sel);
+    if (n) { if (lib_) n.removeAttribute("hidden"); else n.setAttribute("hidden", ""); }
+  }
   for (const tab of PAPER_TABS) {
     const on = papersView.tab === tab;
     const b = $(`#ptab-${tab}`);
@@ -3952,6 +3963,11 @@ function renderPapers() {
     title: (a, b) => (a.title || a.paper_id).localeCompare(b.title || b.paper_id),
     year: (a, b) => (b.year || 0) - (a.year || 0),
     highlights: (a, b) => (b.n_highlights || 0) - (a.n_highlights || 0),
+    // How far through: the share of pages reached; unopened last.
+    progress: (a, b) => {
+      const f = (p) => { const m = mem[p.paper_id]; return m && m.page ? (m.pages ? m.page / m.pages : 0.001) : -1; };
+      return f(b) - f(a) || opened(b) - opened(a);
+    },
     // Triage order, with unset last so it reads as a queue.
     status: (a, b) => {
       const rank = (p) => (p.status ? STATUSES.indexOf(p.status) : STATUSES.length);
@@ -3961,7 +3977,17 @@ function renderPapers() {
   rows = rows.slice().sort(cmp);
   if (papersView.flip) rows.reverse();
   papersView.rows = rows; // what Copy bibliography formats (#156)
-  $("#papers-count").textContent = `${rows.length} of ${lib.papers.length}`;
+  // The default order has no column: say it, with a way back to it.
+  const countBox = $("#papers-count");
+  countBox.textContent = `${rows.length} of ${lib.papers.length}`;
+  if (papersView.sort === "opened") countBox.append(" · last opened first");
+  else {
+    const back = el("button", "ph-sort-reset", "Last opened first");
+    back.type = "button";
+    back.title = "Sort by when you last opened each paper";
+    back.addEventListener("click", () => { papersView.sort = "opened"; papersView.flip = false; renderPapers(); });
+    countBox.append(" · ", back);
+  }
 
   const body = $("#papers-rows");
   body.innerHTML = "";
@@ -4120,17 +4146,17 @@ function renderTimeline() {
   const groups = new Map();
   const put = (key, item) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(item); };
   for (const p of papers) put(`${rowOf(p.paper_id)}|${Number.isFinite(p.year) ? p.year : "nd"}`, { p });
+  let sgShown = 0;
+  const sgAll = ((map && map.suggested) || []).length;
   for (const sgt of (map && map.suggested) || []) {
     if (!Number.isFinite(sgt.year) || sgt.year < y0 || sgt.year > y1) continue;
     const via = (sgt.via || []).find((pid) => clusterOf.has(pid));
     if (via == null) continue;
     put(`${rowOf(via)}|${sgt.year}`, { sgt });
+    sgShown += 1;
   }
   const rOf = (p) => Math.min(17, 7 + Math.sqrt(p.n_highlights || 0) * 2.6);
-  // Names: the picked paper, and the two with most highlights in each row.
-  const named = new Set([papersView.detail]);
-  clusters.forEach((_, i) => papers.filter((p) => rowOf(p.paper_id) === i)
-    .sort((a, b) => (b.n_highlights || 0) - (a.n_highlights || 0)).slice(0, 2).forEach((p) => named.add(p.paper_id)));
+  const dots = []; // every circle drawn, for placing the names after
   const surname = (p) => nbSurname((p.authors || [])[0] || p.title || p.paper_id).slice(0, 14);
   for (const [key, items] of groups) {
     const [row, yr] = key.split("|");
@@ -4145,6 +4171,7 @@ function renderTimeline() {
         const t = inkPadSvgEl("title", {}, c);
         t.textContent = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${plural(it.sgt.cited_by_library || 1, "of your papers", "of your papers")}`;
         c.addEventListener("click", () => setPapersTab("suggested"));
+        dots.push({ cx, cy, r: 6 });
         return;
       }
       const p = it.p;
@@ -4158,10 +4185,7 @@ function renderTimeline() {
       if (st === "skimmed") inkPadSvgEl("path", { d: `M${cx - r} ${cy}a${r} ${r} 0 0 0 ${2 * r} 0z`, class: "tl-half" }, g);
       const tt = inkPadSvgEl("title", {}, g);
       tt.textContent = `${p.title || p.paper_id} (${byline(p)})`;
-      if (named.has(p.paper_id) && items.length <= 3) {
-        const lab = inkPadSvgEl("text", { x: cx + r + (papersView.detail === p.paper_id ? 9 : 5), y: cy + 4, class: "tl-name" + (papersView.detail === p.paper_id ? " picked" : "") }, g);
-        lab.textContent = surname(p);
-      }
+      dots.push({ cx, cy, r: papersView.detail === p.paper_id ? r + 4 : r, p, g });
       const pick = () => {
         showPaperDetail(p.paper_id);
         const tr = $("#papers-rows").querySelector(`tr[data-pid="${CSS.escape ? CSS.escape(p.paper_id) : p.paper_id}"]`);
@@ -4171,9 +4195,30 @@ function renderTimeline() {
       g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
     });
   }
+  // Names wherever they fit: the picked paper first, then by highlights; to
+  // the right of the circle, else to its left, never over a circle or a name.
+  const taken = dots.map((d) => [d.cx - d.r, d.cy - d.r, d.cx + d.r, d.cy + d.r]);
+  const hit = (b) => taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
+  const order = dots.filter((d) => d.p).sort((a, b) => (b.p.paper_id === papersView.detail) - (a.p.paper_id === papersView.detail)
+    || (b.p.n_highlights || 0) - (a.p.n_highlights || 0));
+  for (const d of order) {
+    const text = surname(d.p);
+    const w = text.length * 7.2 + 4;
+    for (const [x, anchor] of [[d.cx + d.r + 5, "start"], [d.cx - d.r - 5, "end"]]) {
+      const b = anchor === "start" ? [x, d.cy - 8, x + w, d.cy + 8] : [x - w, d.cy - 8, x, d.cy + 8];
+      if (b[0] < TL_LEFT + 2 || b[2] > TL_W - 2 || hit(b)) continue;
+      taken.push(b);
+      const lab = inkPadSvgEl("text", { x, y: d.cy + 4, "text-anchor": anchor,
+        class: "tl-name" + (papersView.detail === d.p.paper_id ? " picked" : "") }, d.g);
+      lab.textContent = text;
+      break;
+    }
+  }
   const note = $("#papers-tl-note");
-  note.textContent = tlView.failed ? "Topics come from the topic map, which couldn't be made just now."
-    : map && map.mode === "tfidf" ? "Topics are grouped by shared words (Ollama is off); Topic map has more." : "";
+  const sgNote = sgAll > sgShown ? ` ${sgShown} of ${plural(sgAll, "suggested paper")} shown: the rest have no year, or one outside these.` : "";
+  note.textContent = (tlView.failed ? "Topics come from the topic map, which couldn't be made just now."
+    : map && map.mode === "tfidf" ? "Topics are grouped by shared words (Ollama is off); Topic map has more." : "") + sgNote;
+  note.textContent = note.textContent.trim();
 }
 
 
@@ -5467,7 +5512,14 @@ async function loadPdf(baseUrl, jumpPage, repaired) {
     }
     updateZoomLabel();
     setStatus("");
-    if (jumpPage) gotoPage(jumpPage);
+    state.pendingPage = null;
+    if (jumpPage) {
+      // The page the link names stays the target while the reader settles (the
+      // menu folding to icons re-fits the pages), until you scroll yourself.
+      state.pendingPage = jumpPage;
+      gotoPage(jumpPage, true);
+      setTimeout(() => { if (state.pendingPage === jumpPage) state.pendingPage = null; }, 2500);
+    }
   } catch (e) {
     $("#toolbar").hidden = true;
     if (e && e.name === "MissingPDFException") {
@@ -5691,10 +5743,10 @@ function setCurrentPage(num) {
   if (document.activeElement !== input) input.value = num;
 }
 
-function gotoPage(num) {
+function gotoPage(num, instant = false) {
   num = Math.max(1, Math.min(state.pages.length, num | 0));
   const p = state.pages[num - 1];
-  if (p) p.div.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (p) p.div.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "start" });
 }
 
 // ---- Zoom ------------------------------------------------------------------
@@ -5719,8 +5771,10 @@ function applyScale(newScale, keepFit) {
   // Anchor to the page at the reading line *now* (not the possibly-stale
   // counter), and remember how far it has scrolled past the top, so the same
   // spot stays put when the pages resize — otherwise the view jumps to page 1.
-  const anchor = pageAtReadingLine() || state.pages[state.currentPage - 1];
-  const prevTop = anchor ? anchor.div.getBoundingClientRect().top - refTop : 0;
+  // A page a link asked for wins over wherever the scroll happens to be.
+  const pending = state.pendingPage && state.pages[state.pendingPage - 1];
+  const anchor = pending || pageAtReadingLine() || state.pages[state.currentPage - 1];
+  const prevTop = anchor && !pending ? anchor.div.getBoundingClientRect().top - refTop : 0;
 
   state.scale = clampScale(newScale);
   if (!keepFit) state.fitMode = null;
@@ -9067,9 +9121,16 @@ function drawMap() {
   ctx.textBaseline = "middle";
   if (byCluster) {
     ctx.textAlign = "center";
+    // In the text colour, keyed by a dot in the cluster's: pale colours as
+    // text don't read on white.
     for (const { c, lx, ly } of scene.clusters) {
-      ctx.fillStyle = clusterColor(c.id);
+      const tw = ctx.measureText(c.label).width;
+      ctx.fillStyle = theme.text;
       ctx.fillText(c.label, lx, ly - 7);
+      ctx.fillStyle = clusterColor(c.id);
+      ctx.beginPath();
+      ctx.arc(lx - tw / 2 - 8, ly - 7, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   // Paper names, in the text colour, muted.
@@ -13235,6 +13296,12 @@ async function checkServices() {
   try {
     const st = await api("/api/status");
     if (st && st.ollama && st.index) markDegraded(searchLimited(st));
+    // Search by meaning needs Ollama: without it, start on keyword search.
+    if (st && st.ollama && st.ollama.state !== "running" && !hlsView.modeChosen && hlsView.mode === "semantic") {
+      hlsView.mode = "keyword";
+      const r = document.querySelector('input[name=hmode][value="keyword"]');
+      if (r) r.checked = true;
+    }
     if (st && typeof st.trash_days === "number") syncTrashTip(st.trash_days);
   } catch (e) { /* the Settings page says what's wrong when opened */ }
 }
@@ -13670,6 +13737,8 @@ function setTheme(theme, persist = true) {
     // Saved at once (Settings' Save, a shortcut): Settings' draft follows it.
     if (stDraft.now) { stDraft.saved.theme = stDraft.now.theme = theme; syncStBar(); }
   }
+  // The topic map is a canvas: it reads the theme's colours when drawn.
+  if (currentView === "map" && typeof drawMap === "function") { try { drawMap(); } catch (e) { /* not drawn yet */ } }
   syncThemePicker();
 }
 
@@ -13972,6 +14041,7 @@ $("#hls-q").addEventListener("input", (e) => {
 });
 document.querySelectorAll("input[name=hmode]").forEach((r) => r.addEventListener("change", (e) => {
   hlsView.mode = e.target.value;
+  hlsView.modeChosen = true;
   renderHighlightsView();
 }));
 document.querySelectorAll("#hls-group button").forEach((b) => b.addEventListener("click", () => {
@@ -14688,6 +14758,10 @@ document.querySelector(".tabs").addEventListener("keydown", (e) => {
 });
 
 $("#pg-prev").addEventListener("click", () => gotoPage(state.currentPage - 1));
+// Scrolling yourself ends a link's hold on the page.
+for (const ev of ["wheel", "pointerdown", "keydown", "touchstart"]) {
+  $("#pages").addEventListener(ev, () => { state.pendingPage = null; }, { passive: true });
+}
 $("#pg-next").addEventListener("click", () => gotoPage(state.currentPage + 1));
 $("#pg-num").addEventListener("change", (e) => gotoPage(Number(e.target.value)));
 $("#zoom-in").addEventListener("click", () => zoomBy(1.2));
@@ -14718,6 +14792,13 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && inkMenuOpen()) { toggleInkMenu(false); $("#ink-btn").focus(); return; }
   if (e.key === "Escape" && ink.tool) { const m = ink.mode; setInkTool(null); inkFab(m).focus(); return; }
   if (e.key === "Escape" && closeInkPop()) return; // a mark's menu
+  if (e.key === "Escape" && !$("#papers-more-menu").hasAttribute("hidden")) {
+    $("#papers-more-menu").setAttribute("hidden", "");
+    $("#papers-more").setAttribute("aria-expanded", "false");
+    $("#papers-more").focus();
+    return;
+  }
+  if (e.key === "Escape" && nbMenuOpen) { closeNbMenu(true); return; }
   if (e.key === "Escape" && rowMenu) { closeRowMenu(true); return; }
   if (e.key === "Escape" && currentView === "papers" && papersView.detail) { closePaperDetail(); return; }
   // Escape closes the citation card wherever focus is.

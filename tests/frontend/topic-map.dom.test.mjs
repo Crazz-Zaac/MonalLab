@@ -68,6 +68,7 @@ function fillsOf(h) {
   let style = null;
   let alpha = 1;
   for (const d of h.$("#map-canvas").draws) {
+    if (d.op === "fillText") break; // the labels' colour keys aren't dots
     if (d.op === "fillStyle") style = d.value;
     if (d.op === "globalAlpha") alpha = d.value;
     if (d.op === "fill" && alpha >= 0.3) out.push(style);
@@ -91,9 +92,9 @@ test("the map fetches /api/map, counts what it shows, and lists clusters as link
   assert.deepEqual([...h.$$(".map-gap")].map((b) => b.textContent), ["+ GraphSAGE"]);
 
   // A disc per cluster, a ring for the suggestion and a dot per paper; then
-  // the two cluster labels and each paper's name.
+  // the two cluster labels (each keyed by a dot of its colour) and each paper's name.
   const draws = h.$("#map-canvas").draws;
-  assert.equal(draws.filter((d) => d.op === "arc").length, 2 + 1 + 3);
+  assert.equal(draws.filter((d) => d.op === "arc").length, 2 + 1 + 3 + 2);
   assert.deepEqual(draws.filter((d) => d.op === "fillText").map((d) => d.text),
     ["graph, node, message", "speech, audio, phoneme", "GCN", "WaveNet", "GAT"]);
 });
