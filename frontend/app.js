@@ -328,6 +328,13 @@ function claimCard(c, i) {
     return b;
   };
   head.append(move(-1, "Move up", "↑"), move(1, "Move down", "↓"));
+  if (projView.projects.length > 1) {
+    const cp = el("button", "cl-copy", "copy to…");
+    cp.type = "button";
+    cp.title = "Copy this claim, with its evidence links, to another project";
+    cp.addEventListener("click", () => copyToProject({ claims: [c.id] }, `The claim “${(c.text || "").slice(0, 60)}”`));
+    head.append(cp);
+  }
   const del = el("button", "del", "delete");
   del.type = "button";
   del.title = "Delete this claim (its evidence stays in the library)";
@@ -812,23 +819,20 @@ function renderCurrentView() {
 // reference: one copy, the same highlights) and its own table, claims, credits,
 // experiments and datasets. The choice is a cookie, so every request carries
 // it (Visualization's and downloads too); switching reloads the app in it.
-const projView = { active: "", projects: [], library: 0, loaded: false };
-
-const projName = () => {
-  const p = projView.projects.find((x) => x.id === projView.active);
-  return p ? p.name : "Whole library";
-};
+const projView = { active: "", projects: [], total: 0, loaded: false };
+const projCur = () => projView.projects.find((x) => x.id === projView.active) || { id: "", name: "Main project", main: true, papers: 0, notes: 0 };
+const projName = () => projCur().name;
+// The main project's id is "" (the library folder); URLs call it _main.
+const projUrlId = (id) => (id ? encodeURIComponent(id) : "_main");
 
 async function loadProjects() {
   try {
     const r = await api("/api/projects");
     projView.active = r.active || "";
     projView.projects = r.projects || [];
-    projView.library = (r.library && r.library.papers) || 0;
-    projView.libNotes = (r.library && r.library.notes) || 0;
-    projView.libUpdated = (r.library && r.library.updated_at) || "";
+    projView.total = r.papers_total || 0;
     projView.loaded = true;
-  } catch (e) { /* one library, as before */ }
+  } catch (e) { /* one project, as before */ }
   syncProjectUi();
 }
 
@@ -837,7 +841,7 @@ async function loadProjects() {
 const PROJ_COLOURS = ["blue", "green", "orange", "pink", "yellow"];
 function projColour(id) {
   let h = 0;
-  for (const c of String(id || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  for (const c of String(id || "_main")) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return `var(--swatch-${PROJ_COLOURS[h % PROJ_COLOURS.length]})`;
 }
 function projInitials(name) {
@@ -845,102 +849,98 @@ function projInitials(name) {
   const s = w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "?").slice(0, 2);
   return s.toUpperCase();
 }
-const LIB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5h3v14zM9 19V4h3v15zM14.5 19.3 13 6l3-.4 1.5 13.3z"/><path d="M3 20h18"/></svg>';
 
+// Every project alike: its initials on its colour, the main one too.
 function projMono(box, id, name) {
-  box.textContent = "";
-  if (id) {
-    box.setAttribute("style", `--pc: ${projColour(id)}`);
-    box.textContent = projInitials(name);
-  } else {
-    box.removeAttribute("style");
-    box.innerHTML = LIB_ICON; // our own markup
-  }
+  box.setAttribute("style", `--pc: ${projColour(id)}`);
+  box.textContent = projInitials(name);
 }
 
-// Keep the heading's counts in step as papers and notes come and go.
+// Keep the counts in step as papers and notes come and go.
 function projCount(key, n) {
   const cur = projView.projects.find((x) => x.id === projView.active);
   if (cur) cur[key] = n;
-  else if (key === "papers") projView.library = n;
-  else projView.libNotes = n;
   if (projView.loaded) syncProjectUi();
 }
-
 const projCounts = (p) => [plural(p.papers || 0, "paper"), plural(p.notes || 0, "note")].join(" · ");
+const projOthers = () => projView.projects.filter((x) => x.id !== projView.active);
 
 function syncProjectUi() {
-  const cur = projView.projects.find((x) => x.id === projView.active);
-  const name = projName();
-  const counts = projCounts(cur || { papers: projView.library, notes: projView.libNotes });
-  const switchTip = projView.projects.length ? "Open another project, or start one" : "Start a project";
-  const tip = `${cur ? "Project" : "The whole library"}: ${name} (${counts}). ${switchTip}`;
-  try { projMono($("#proj-mono"), cur ? cur.id : "", name); } catch (e) { /* a DOM without HTML parsing (tests) */ }
-  $("#proj-tile-label").textContent = cur ? name : "Library";
+  const cur = projCur();
+  const name = cur.name;
+  const counts = projCounts(cur);
+  const switchTip = projView.projects.length > 1 ? "Open another project, or start one" : "Start another project";
+  const tip = `Project: ${name} (${counts}). ${switchTip}`;
+  projMono($("#proj-mono"), cur.id, name);
+  $("#proj-tile-label").textContent = name;
   $("#proj-tile").title = tip;
-  // The menu's first heading names where you are: the library, or the project.
+  $("#proj-tile").setAttribute("aria-label", `Project: ${name}. Projects`);
+  // The menu's first heading names the project, on its colour.
   const sec = $("#navsec-lit");
-  sec.textContent = cur ? name : "Library";
+  sec.textContent = name;
   sec.title = counts;
-  if (cur) { sec.classList.add("proj-scope"); sec.setAttribute("style", `--pc: ${projColour(cur.id)}`); }
-  else { sec.classList.remove("proj-scope"); sec.removeAttribute("style"); }
-  $("#proj-tile").setAttribute("aria-label", `${cur ? "Project" : "Library"}: ${name}. Projects`);
-  if (projView.active) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
+  sec.classList.add("proj-scope");
+  sec.setAttribute("style", `--pc: ${projColour(cur.id)}`);
+  if (projOthers().length) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
 }
 
 function switchProject(id) {
-  // Empty is the whole library (not the server's default): an explicit choice.
   document.cookie = `monal_project=${encodeURIComponent(id || "")}; path=/; max-age=31536000; SameSite=Strict`;
   location.hash = "#/home";
   location.reload();
 }
 
-// The Projects panel: the whole library and each project, as cards.
+// The Projects panel: every project as a card, alike, the main one first.
 function renderProjectPanel() {
-  const card = (box, id, name, counts, when, hint = "") => {
-    const cur = id === projView.active;
-    const c = el("div", "proj-card" + (id ? "" : " proj-card-lib"));
+  const box = $("#proj-cards");
+  box.textContent = "";
+  for (const p of projView.projects) {
+    const cur = p.id === projView.active;
+    const c = el("div", "proj-card");
     if (cur) c.setAttribute("aria-current", "true");
     const open = el("button", "proj-card-open");
     open.type = "button";
     const mono = el("span", "proj-mono");
     mono.setAttribute("aria-hidden", "true");
-    try { projMono(mono, id, name); } catch (e) { /* tests */ }
-    open.append(mono, el("span", "proj-card-name", name),
-      el("span", "proj-card-meta", counts + (when ? ` · edited ${relTime(when)}` : "")));
-    if (hint) open.append(el("span", "proj-card-hint", hint));
-    open.title = cur ? "The one in use" : `Open ${name}`;
-    open.addEventListener("click", () => { closeProjectPanel(); if (!cur) switchProject(id); });
+    projMono(mono, p.id, p.name);
+    open.append(mono, el("span", "proj-card-name", p.name),
+      el("span", "proj-card-meta", projCounts(p) + (p.updated_at ? ` · edited ${relTime(p.updated_at)}` : "")));
+    open.title = cur ? "The one in use" : `Open ${p.name}`;
+    open.addEventListener("click", () => { closeProjectPanel(); if (!cur) switchProject(p.id); });
     c.append(open);
-    if (cur) c.append(el("span", "proj-card-now", "In use"));
-    // Every project can be renamed or deleted, in use or not; the library can't.
-    if (id) {
-      const more = el("button", "proj-card-more", "⋯");
-      more.type = "button";
-      more.setAttribute("aria-label", `More for ${name}`);
-      more.setAttribute("aria-haspopup", "menu");
-      more.setAttribute("aria-expanded", "false");
-      more.addEventListener("click", () => {
-        if (nbMenuOpen && nbMenuOpen.button === more) { closeNbMenu(); return; }
-        openNbMenu(more, [
-          { label: "Rename…", fn: () => renameProject(id) },
-          { label: "Delete…", hint: "To the trash; its papers stay in the library", fn: () => deleteProject(id), danger: true },
-        ]);
-      });
-      c.append(more);
+    const tags = el("div", "proj-card-tags");
+    if (cur) tags.append(el("span", "proj-card-now", "In use"));
+    if (p.main) {
+      const t = el("span", "proj-card-main", "Main");
+      t.title = "Papers in no other project are kept here, so it can't be deleted";
+      tags.append(t);
     }
+    if (tags.childNodes.length) c.append(tags);
+    const more = el("button", "proj-card-more", "⋯");
+    more.type = "button";
+    more.setAttribute("aria-label", `More for ${p.name}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.addEventListener("click", () => {
+      if (nbMenuOpen && nbMenuOpen.button === more) { closeNbMenu(); return; }
+      openNbMenu(more, [
+        { label: "Rename…", fn: () => renameProject(p.id) },
+        { label: "Import from another project…", hint: cur ? "Into this project" : "Opens it first",
+          fn: () => { if (cur) { closeProjectPanel(); openProjectAdd(); } else switchProject(p.id); },
+          disabled: projView.projects.length < 2 },
+        { sep: true },
+        p.main
+          ? { label: "Delete…", hint: "The main project keeps every paper no other project holds", disabled: true, fn: () => {} }
+          : { label: "Delete…", hint: "To the trash; papers in no other project go to the main one",
+            fn: () => deleteProject(p.id), danger: true },
+      ]);
+    });
+    c.append(more);
     box.append(c);
-  };
-  const libBox = $("#proj-lib");
-  libBox.textContent = "";
-  card(libBox, "", "Whole library", projCounts({ papers: projView.library, notes: projView.libNotes }), projView.libUpdated,
-    "Every paper you've added. Projects take theirs from here.");
-  const box = $("#proj-cards");
-  box.textContent = "";
-  for (const p of projView.projects) card(box, p.id, p.name, projCounts(p), p.updated_at);
+  }
   const add = el("button", "proj-card proj-card-new", "＋ New project");
   add.type = "button";
-  add.addEventListener("click", () => { closeProjectPanel(); newProject(); });
+  add.addEventListener("click", () => { closeProjectPanel(); openNewProject(); });
   box.append(add);
 }
 
@@ -948,7 +948,7 @@ function openProjectPanel() {
   renderProjectPanel();
   const d = $("#proj-panel");
   if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
-  const first = $("#proj-panel").querySelector('[aria-current="true"] .proj-card-open') || $("#proj-panel").querySelector(".proj-card-open");
+  const first = $("#proj-cards").querySelector('[aria-current="true"] .proj-card-open') || $("#proj-cards").querySelector(".proj-card-open");
   if (first) first.focus();
 }
 
@@ -958,19 +958,100 @@ function closeProjectPanel() {
   d.removeAttribute("open");
 }
 
-async function newProject() {
-  const name = await appPrompt({ title: "New project",
-    message: "Its own papers (from this library, or new ones), table, claims and experiments.",
-    label: "Name", value: "", ok: "Create project" });
-  if (name == null) return;
+const showDlg = (d) => { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); };
+const hideDlg = (d) => { if (d.open) { try { d.close(); } catch (e) { /* closed */ } } d.removeAttribute("open"); };
+
+// ---- what can go from one project to another ----
+const PROJ_KINDS = [
+  ["papers", "Papers and highlights", "shared: one copy, the same highlights"],
+  ["matrix", "Synthesis table", "its columns, and cells of the papers brought"],
+  ["claims", "Argument map", "a copy of its claims"],
+  ["notes", "Notes", "copies, with their pictures"],
+  ["experiments", "Experiments and datasets", "copies; outputs folders are linked"],
+];
+
+// Ticks for the kinds of thing to bring, each with how many there are.
+function renderKinds(box, contents, checked) {
+  box.textContent = "";
+  const n = contents ? { papers: contents.papers.length, matrix: contents.columns, claims: contents.claims,
+    notes: contents.notes.length, experiments: contents.experiments.length } : {};
+  for (const [k, label, hint] of PROJ_KINDS) {
+    const lab = el("label", "proj-kind");
+    const c = el("input");
+    c.type = "checkbox";
+    c.value = k;
+    const count = n[k] || 0;
+    c.disabled = !contents || !count;
+    c.checked = !c.disabled && checked(k);
+    const unit = { papers: "paper", matrix: "column", claims: "claim", notes: "note", experiments: "experiment" }[k];
+    const text = el("span", "proj-kind-label", label);
+    text.append(el("span", "proj-kind-hint", contents ? `${count ? plural(count, unit) : "none"}; ${hint}` : hint));
+    lab.append(c, text);
+    box.append(lab);
+  }
+}
+const kindsPicked = (box) => new Set([...box.querySelectorAll("input")].filter((c) => c.checked).map((c) => c.value));
+
+function fillProjectSelect(sel, list, none) {
+  sel.textContent = "";
+  if (none) { const o = el("option", null, none); o.value = "\u0000"; sel.append(o); }
+  for (const p of list) {
+    const o = el("option", null, `${p.name} (${projCounts(p)})`);
+    o.value = p.id;
+    sel.append(o);
+  }
+}
+
+const projContents = (id) => api(`/api/projects/${projUrlId(id)}/contents`);
+
+// ---- New project ----
+const projNew = { contents: null };
+
+async function openNewProject() {
+  if (!projView.loaded) await loadProjects();
+  $("#proj-new-name").value = "";
+  fillProjectSelect($("#proj-new-src"), projView.projects, "Nothing: an empty project");
+  projNew.contents = null;
+  renderKinds($("#proj-new-kinds"), null, () => false);
+  $("#proj-new-kinds").setAttribute("hidden", "");
+  showDlg($("#proj-new"));
+  $("#proj-new-name").focus();
+}
+
+async function projNewSource() {
+  const v = $("#proj-new-src").value;
+  if (v === "\u0000") { projNew.contents = null; $("#proj-new-kinds").setAttribute("hidden", ""); return; }
+  try { projNew.contents = await projContents(v); } catch (e) { projNew.contents = null; }
+  // Papers and the table by default; the rest when asked for.
+  renderKinds($("#proj-new-kinds"), projNew.contents, (k) => k === "papers" || k === "matrix");
+  $("#proj-new-kinds").removeAttribute("hidden");
+}
+
+async function createProjectFromForm() {
+  const name = $("#proj-new-name").value.trim();
+  if (!name) { $("#proj-new-name").focus(); return; }
+  const src = $("#proj-new-src").value;
+  const body = { name };
+  if (src !== "\u0000" && projNew.contents) {
+    const k = kindsPicked($("#proj-new-kinds"));
+    if (k.size) {
+      body.source = src || "_main";
+      body.bring = { papers: k.has("papers") ? "all" : null, matrix: k.has("matrix"), claims: k.has("claims"),
+        notes: k.has("notes") ? "all" : null, experiments: k.has("experiments") ? "all" : null };
+    }
+  }
   try {
     const p = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }) });
+      body: JSON.stringify(body) });
+    hideDlg($("#proj-new"));
     switchProject(p.id);
   } catch (e) {
     setStatus("Couldn't create the project: " + e.message, "error");
   }
 }
+
+// Kept for callers (and tests) that make one straight away.
+async function newProject() { return openNewProject(); }
 
 async function renameProject(id = projView.active) {
   const it = projView.projects.find((x) => x.id === id);
@@ -978,7 +1059,7 @@ async function renameProject(id = projView.active) {
   const name = await appPrompt({ title: "Rename the project", label: "Name", value: it.name, ok: "Rename" });
   if (name == null) return;
   try {
-    const p = await api(`/api/projects/${encodeURIComponent(id)}`, {
+    const p = await api(`/api/projects/${projUrlId(id)}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
     it.name = p.name;
     syncProjectUi();
@@ -991,10 +1072,10 @@ async function renameProject(id = projView.active) {
 
 async function deleteProject(id = projView.active) {
   const it = projView.projects.find((x) => x.id === id);
-  if (!it) return;
+  if (!it || it.main) return;
   if (!await appConfirm({ title: `Delete the project “${it.name}”?`,
     message: "Its notes, Synthesis table, Argument map, credits, experiments and datasets go to the trash, "
-      + "where Restore brings them back. Its papers stay in the library.",
+      + "where Restore brings them back. Its papers stay: those in no other project go to the main project.",
     ok: "Delete project", danger: true })) return;
   try {
     await api(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1007,9 +1088,9 @@ async function deleteProject(id = projView.active) {
   }
 }
 
-// Papers in, out: they stay in the library either way.
+// Papers in, out of the project in use.
 async function changeProjectPapers(add, remove) {
-  return api(`/api/projects/${encodeURIComponent(projView.active)}`, {
+  return api(`/api/projects/${projUrlId(projView.active)}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ add, remove }) });
 }
 
@@ -1017,44 +1098,55 @@ async function removeFromProject(p) {
   try {
     await changeProjectPapers([], [p.paper_id]);
     await refreshLibrary();
-    setStatus(`“${p.title || p.paper_id}” is out of ${projName()}; it is still in the library.`);
+    setStatus(`“${p.title || p.paper_id}” is out of ${projName()}.`);
   } catch (e) {
     setStatus("Couldn't take it out of the project: " + e.message, "error");
   }
 }
 
-const projAdd = { all: [], picked: new Set() };
+// ---- Import from another project ----
+const projAdd = { all: [], picked: new Set(), contents: null };
 
 async function openProjectAdd() {
-  const dlg = $("#proj-add");
-  try {
-    const all = await api("/api/papers?scope=all");
-    projAdd.all = all.filter((p) => !lib.byId.has(p.paper_id));
-  } catch (e) {
-    setStatus("Couldn't list the library: " + e.message, "error");
-    return;
-  }
+  if (!projView.loaded) await loadProjects();
+  const others = projOthers();
+  if (!others.length) { setStatus("There's no other project to import from yet."); return; }
+  fillProjectSelect($("#proj-add-src"), others, null);
+  $("#proj-add-title").textContent = `Import into ${projName()}`;
+  await projAddSource();
+  showDlg($("#proj-add"));
+  $("#proj-add-src").focus();
+}
+
+async function projAddSource() {
+  try { projAdd.contents = await projContents($("#proj-add-src").value); }
+  catch (e) { setStatus("Couldn't list that project: " + e.message, "error"); projAdd.contents = null; }
+  const c = projAdd.contents || { papers: [], notes: [], experiments: [], columns: 0, claims: 0 };
+  projAdd.all = c.papers.filter((p) => !lib.byId.has(p.paper_id));
   projAdd.picked = new Set();
+  renderKinds($("#proj-add-kinds"), { ...c, papers: projAdd.all }, () => false);
+  for (const box of $("#proj-add-kinds").querySelectorAll("input")) box.addEventListener("change", renderProjectAdd);
   $("#proj-add-q").value = "";
-  $("#proj-add-title").textContent = `Add papers to ${projName()}`;
   renderProjectAdd();
-  if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
-  $("#proj-add-q").focus();
 }
 
 function renderProjectAdd() {
+  const kinds = kindsPicked($("#proj-add-kinds"));
   const q = $("#proj-add-q").value.trim().toLowerCase();
   const box = $("#proj-add-list");
   box.textContent = "";
+  // Papers: all of them once ticked above, or some, picked here.
+  const showPapers = projAdd.all.length > 0;
+  if (showPapers) $("#proj-add-q").removeAttribute("hidden"); else $("#proj-add-q").setAttribute("hidden", "");
   const shown = projAdd.all.filter((p) => !q || [p.title, (p.authors || []).join(" "), p.year].join(" ").toLowerCase().includes(q));
-  if (!projAdd.all.length) box.append(el("p", "muted", "Every paper in the library is in this project already."));
-  else if (!shown.length) box.append(el("p", "muted", "No papers match."));
-  for (const p of shown) {
+  if (showPapers && !shown.length) box.append(el("p", "muted", "No papers match."));
+  for (const p of showPapers ? shown : []) {
     const lab = el("label");
     const c = el("input");
     c.type = "checkbox";
     c.value = p.paper_id;
-    c.checked = projAdd.picked.has(p.paper_id);
+    c.checked = kinds.has("papers") || projAdd.picked.has(p.paper_id);
+    c.disabled = kinds.has("papers");
     c.addEventListener("change", () => {
       if (c.checked) projAdd.picked.add(p.paper_id); else projAdd.picked.delete(p.paper_id);
       syncProjectAddOk();
@@ -1067,18 +1159,76 @@ function renderProjectAdd() {
   syncProjectAddOk();
 }
 
+function projAddBody() {
+  const k = kindsPicked($("#proj-add-kinds"));
+  const papers = k.has("papers") ? projAdd.all.map((p) => p.paper_id) : [...projAdd.picked];
+  return { source: $("#proj-add-src").value || "_main", papers, matrix: k.has("matrix"), claims: k.has("claims"),
+    notes: k.has("notes") ? "all" : null, experiments: k.has("experiments") ? "all" : null };
+}
+
 function syncProjectAddOk() {
-  const n = projAdd.picked.size;
-  $("#proj-add-ok").disabled = !n;
-  $("#proj-add-ok").textContent = n ? `Add ${plural(n, "paper")}` : "Add papers";
+  const b = projAddBody();
+  const n = b.papers.length;
+  const any = n || b.matrix || b.claims || b.notes || b.experiments;
+  $("#proj-add-ok").disabled = !any;
+  $("#proj-add-ok").textContent = !any ? "Import" : n && !(b.matrix || b.claims || b.notes || b.experiments)
+    ? `Import ${plural(n, "paper")}` : "Import";
 }
 
-function closeProjectAdd() {
-  const dlg = $("#proj-add");
-  if (dlg.open) { try { dlg.close(); } catch (e) { /* closed */ } }
-  dlg.removeAttribute("open");
+function closeProjectAdd() { hideDlg($("#proj-add")); }
+
+// What came across, in words.
+function broughtLine(d) {
+  const parts = [["papers", "paper"], ["columns", "column"], ["claims", "claim"], ["notes", "note"],
+    ["experiments", "experiment"], ["datasets", "dataset"]]
+    .filter(([k]) => d[k]).map(([k, u]) => plural(d[k], u));
+  return parts.length ? parts.join(", ") : "nothing new";
 }
 
+// ---- Copy one thing to another project ----
+function chooseProject(what) {
+  const others = projOthers();
+  return new Promise((resolve) => {
+    const d = $("#proj-pick");
+    const list = $("#proj-pick-list");
+    list.textContent = "";
+    $("#proj-pick-msg").textContent = others.length
+      ? `${what} goes into the project you pick; it stays here too.`
+      : "There's no other project yet: make one in the Projects panel (the tile at the top left).";
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; hideDlg(d); resolve(v); };
+    for (const p of others) {
+      const b = el("button", "proj-pick-item");
+      b.type = "button";
+      b.setAttribute("role", "option");
+      const mono = el("span", "proj-mono");
+      mono.setAttribute("aria-hidden", "true");
+      projMono(mono, p.id, p.name);
+      b.append(mono, el("span", "proj-card-name", p.name), el("span", "proj-card-meta", projCounts(p)));
+      b.addEventListener("click", () => finish(p));
+      list.append(b);
+    }
+    $("#proj-pick-cancel").onclick = () => finish(null);
+    d.onclose = () => finish(null);
+    showDlg(d);
+    const first = list.querySelector("button") || $("#proj-pick-cancel");
+    first.focus();
+  });
+}
+
+// what: { papers | notes | experiments | claims: [ids] }; label: "“Title”".
+async function copyToProject(what, label) {
+  const dest = await chooseProject(label);
+  if (!dest) return;
+  try {
+    const out = await api(`/api/projects/${projUrlId(dest.id)}/import`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: projUrlId(projView.active), ...what }) });
+    setStatus(`${label} copied to ${dest.name}: ${broughtLine(out)}.`);
+    loadProjects();
+  } catch (e) {
+    setStatus(`Couldn't copy it to ${dest.name}: ${e.message}`, "error");
+  }
+}
 
 $("#proj-tile").addEventListener("click", openProjectPanel);
 $("#proj-panel-close").addEventListener("click", closeProjectPanel);
@@ -1086,22 +1236,29 @@ $("#proj-panel").addEventListener("keydown", (e) => e.stopPropagation());
 $("#proj-panel").addEventListener("click", (e) => { if (e.target === $("#proj-panel")) closeProjectPanel(); });
 $("#papers-fromlib").addEventListener("click", openProjectAdd);
 $("#proj-add-q").addEventListener("input", renderProjectAdd);
+$("#proj-add-src").addEventListener("change", projAddSource);
 $("#proj-add-cancel").addEventListener("click", closeProjectAdd);
 $("#proj-add").addEventListener("keydown", (e) => e.stopPropagation());
 $("#proj-add-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const ids = [...projAdd.picked];
-  if (!ids.length) return;
+  const body = projAddBody();
   try {
-    await changeProjectPapers(ids, []);
+    const out = await api(`/api/projects/${projUrlId(projView.active)}/import`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     closeProjectAdd();
     await refreshLibrary();
     await loadProjects();
-    setStatus(`${plural(ids.length, "paper")} added to ${projName()}.`);
+    renderCurrentView();
+    setStatus(`Into ${projName()}: ${broughtLine(out)}.`);
   } catch (err) {
-    setStatus("Couldn't add them: " + err.message, "error");
+    setStatus("Couldn't import them: " + err.message, "error");
   }
 });
+$("#proj-new-src").addEventListener("change", projNewSource);
+$("#proj-new-cancel").addEventListener("click", () => hideDlg($("#proj-new")));
+$("#proj-new").addEventListener("keydown", (e) => e.stopPropagation());
+$("#proj-new-form").addEventListener("submit", (e) => { e.preventDefault(); createProjectFromForm(); });
+$("#proj-pick").addEventListener("keydown", (e) => e.stopPropagation());
 
 // ---- Notes (#75) --------------------------------------------------------------
 // Markdown notes of the project in use, one file each (notes/*.md): written
@@ -1270,6 +1427,8 @@ function renderNoteBar() {
     { label: "Copy the folder's path", hint: nb.folder || "Plain files, one per note", fn: () => {
       if (navigator.clipboard && nb.folder) navigator.clipboard.writeText(nb.folder).then(() => setStatus("Path copied."), () => {});
     }, disabled: !nb.folder },
+    { label: "Copy to project…", hint: "A copy, with its pictures, in another project",
+      fn: () => copyToProject({ notes: [nb.name] }, `“${n ? n.title : nb.name}”`), disabled: projView.projects.length < 2 },
     { sep: true },
     { label: "Delete note", hint: "To the trash, where Restore brings it back", fn: deleteNote, danger: true },
   ]);
@@ -3653,8 +3812,11 @@ async function renderHome() {
   };
   const withHl = papers.filter((p) => p.n_highlights).length;
   const summary = el("p", "home-summary");
-  const where = projView.active ? projName() : "your library";
-  if (!papers.length) summary.append(projView.active ? `${projName()} has no papers yet: Papers → Add from library.` : "Your library is empty.");
+  const where = projName();
+  if (!papers.length) {
+    summary.append(projOthers().length ? `${projName()} has no papers yet: add one, or Papers → Import from project.`
+      : `${projName()} has no papers yet.`);
+  }
   else {
     summary.append(link(plural(papers.length, "paper"), "#/papers"), " and ",
       link(plural(total, "highlight"), "#/highlights"), ` in ${where}`);
@@ -3905,8 +4067,8 @@ function renderPapers() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", lib.papers.length ? "No papers match."
-      : projView.active ? `No papers in ${projName()} yet: Add from library, or Add paper for a new one.`
-        : "No papers yet. Run `monal fetch \"your topic\"` or `monal seed`.");
+      : projOthers().length ? `No papers in ${projName()} yet: Add paper, or Import from project.`
+        : "No papers yet. Add paper, or run `monal fetch \"your topic\"` or `monal seed`.");
     td.colSpan = 6;
     tr.append(td);
     body.append(tr);
@@ -4722,6 +4884,9 @@ function openRowMenu(button, p) {
     item("Find the PDF (Google Scholar)", () => {
       window.open("https://scholar.google.com/scholar?q=" + encodeURIComponent(p.title || p.paper_id), "_blank", "noopener");
     });
+  }
+  if (projView.projects.length > 1) {
+    item("Copy to project…", () => copyToProject({ papers: [p.paper_id] }, `“${p.title || p.paper_id}”`));
   }
   if (projView.active) item(`Remove from ${projName()}`, () => removeFromProject(p));
   const removes = removeButtons(p);
@@ -11603,7 +11768,18 @@ async function renderExEditor(body, kind, id) {
   const top = el("div", "ex-top");
   const delTop = exDeleteButton(kind, () => [item], kind === "experiment" ? "Delete experiment" : "Delete dataset",
     () => { location.hash = "#/" + coll; }, "ex-del-top");
-  top.append(back, state_, delTop);
+  top.append(back, state_);
+  if (kind === "experiment" && projView.projects.length > 1) {
+    const cp = el("button", "ex-copy", "Copy to project…");
+    cp.type = "button";
+    cp.title = "A copy of this experiment, with the datasets it uses, in another project";
+    cp.addEventListener("click", async () => {
+      if (exView.saveTimer) await exSaveNow();
+      copyToProject({ experiments: [item.id] }, `“${item.title || item.id}”`);
+    });
+    top.append(cp);
+  }
+  top.append(delTop);
   body.append(top);
   const form = el("div", "ex-form");
 

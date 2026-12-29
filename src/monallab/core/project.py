@@ -31,7 +31,7 @@ from .. import config
 
 PROJECTS_DIR = "projects"
 PROJECT_FILE = "project.json"
-# The active project's id; "" is the default workspace (the whole library).
+# The active project's id; "" is the main project (the library folder).
 # The CLI takes MONAL_PROJECT; the web app sets it per request.
 ACTIVE: ContextVar[str] = ContextVar("monal_project", default=os.environ.get("MONAL_PROJECT", ""))
 
@@ -90,12 +90,11 @@ class Project:
             ACTIVE.reset(token)
 
     def scope(self) -> set[str] | None:
-        """The paper ids the active project holds; None for the whole library."""
-        if not self.active:
-            return None
+        """The paper ids the active project holds (the main one too: its list,
+        and every paper no other project holds)."""
         from ..storage import projects
 
-        return set(projects.papers(self, self.active))
+        return projects.scope_of(self, self.active)
 
     def iter_scope(self) -> Iterator[tuple[Path, str]]:
         """iter_sidecars, narrowed to the active project's papers: what its

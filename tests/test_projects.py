@@ -53,14 +53,15 @@ def test_a_project_holds_some_papers_and_the_library_all_of_them(proj):
     assert c.get("/api/papers/he2016resnet").status_code == 200
 
     summary = c.get("/api/projects").json()
-    assert summary["active"] == "gnn-survey" and summary["library"]["papers"] == 3
-    (one,) = summary["projects"]
+    assert summary["active"] == "gnn-survey"
+    main, one = summary["projects"]
+    assert main["main"] is True and main["id"] == "" and main["papers"] == 3
     assert {k: one[k] for k in ("id", "name", "created_at", "papers", "notes")} == {
         "id": "gnn-survey", "name": "GNN survey", "created_at": made["created_at"],
         "papers": 1, "notes": 0}
     assert one["updated_at"]  # project.json at least
     c.post("/api/notes", json={"title": "Plan"})
-    assert c.get("/api/projects").json()["projects"][0]["notes"] == 1
+    assert c.get("/api/projects").json()["projects"][1]["notes"] == 1
 
     # Adding and removing papers changes the list, not the library.
     c.patch("/api/projects/gnn-survey", json={"add": ["he2016resnet"], "remove": ["kipf2017semi"]})
@@ -130,7 +131,7 @@ def test_deleting_a_project_goes_to_the_trash_and_comes_back(proj):
     assert m["kind"] == "project" and m["title"] == "Grant"
     assert not (proj.root / "projects" / "grant").exists()
     assert (proj.open_access / "he2016resnet.json").exists(), "its papers stay"
-    assert c.get("/api/projects").json()["projects"] == []
+    assert [p["id"] for p in c.get("/api/projects").json()["projects"]] == [""]
     assert c.post(f"/api/trash/{m['entry']}/restore").status_code == 200
     _in(c, "grant")
     assert [e["title"] for e in c.get("/api/experiments").json()["experiments"]] == ["Pilot"]
@@ -181,7 +182,7 @@ def test_the_cli_makes_lists_uses_and_deletes_projects(proj, monkeypatch, capsys
         monkeypatch.delenv("MONAL_PROJECT", raising=False)
         assert cli.main(["project", "list"]) == 0
         out = capsys.readouterr().out.splitlines()
-        assert out[0].startswith("  (library)") and "3 papers" in out[0]
+        assert out[0].startswith("  (main)") and "3 papers" in out[0]
         assert out[1].startswith("* thesis-work") and "2 papers" in out[1]
         assert out[1].endswith("Thesis")
         # In use, `list` shows its papers; --project "" the whole library.
@@ -202,3 +203,70 @@ def test_the_cli_makes_lists_uses_and_deletes_projects(proj, monkeypatch, capsys
         assert projects.list_projects(proj) == []
     finally:
         ACTIVE.reset(token)
+
+
+def test_the_main_project_is_a_project_with_a_name_and_its_own_papers(proj):
+    c = TestClient(create_app(proj))
+    # Made on first use with every paper there is, named, renamable, not deletable.
+    main = c.get("/api/projects").json()["projects"][0]
+    assert (main["id"], main["name"], main["papers"], main["main"]) == ("", "Main project", 3, True)
+    assert c.patch("/api/projects/_main", json={"name": "PhD"}).json()["name"] == "PhD"
+    assert json.loads((proj.root / "project.json").read_text())["name"] == "PhD"
+    assert c.delete("/api/projects/_main").status_code == 400
+    # A paper added in another project is in that one only: a new project starts empty.
+    c.post("/api/projects", json={"name": "Survey"})
+    _in(c, "survey")
+    assert c.get("/api/papers").json() == []
+    bib = "@article{x, title={Graph attention networks}, author={Velickovic, Petar}, year={2018}}"
+    (key,) = c.post("/api/import/bib", json={"text": bib}).json()["keys"]
+    _in(c, "")
+    assert key not in {p["paper_id"] for p in c.get("/api/papers").json()}
+    # Shared into the survey, a main paper stays in main too.
+    c.patch("/api/projects/survey", json={"add": ["kipf2017semi"]})
+    assert "kipf2017semi" in {p["paper_id"] for p in c.get("/api/papers").json()}
+    # A paper in no other project can't leave main (it would be out of sight).
+    assert c.patch("/api/projects/_main", json={"remove": ["he2016resnet"]}).status_code == 422
+    assert c.patch("/api/projects/_main", json={"remove": ["kipf2017semi"]}).status_code == 200
+    assert "kipf2017semi" not in {p["paper_id"] for p in c.get("/api/papers").json()}
+    # A deleted project's papers come to main, so nothing is lost.
+    c.delete("/api/projects/survey")
+    assert {key, "kipf2017semi"} <= {p["paper_id"] for p in c.get("/api/papers").json()}
+
+
+def test_a_new_project_brings_papers_table_claims_notes_and_experiments(proj):
+    c = TestClient(create_app(proj))
+    c.put("/api/matrix/columns", json={"columns": [{"name": "Dataset"}, {"name": "Metric"}]})
+    c.put("/api/matrix/cells/kipf2017semi/dataset", json={"value": "Cora"})
+    c.put("/api/claims", json={"question": "Do graphs help?", "claims": [
+        {"id": "c-1", "text": "Graphs help",
+         "links": [{"paper_id": "kipf2017semi", "relation": "supports"}]}]})
+    c.post("/api/notes", json={"title": "Plan"})
+    c.post("/api/notes", json={"title": "Board", "kind": "ink"})
+    c.post("/api/datasets", json={"name": "Cora"})
+    c.post("/api/experiments", json={"title": "GCN run", "datasets": ["cora"]})
+    contents = c.get("/api/projects/_main/contents").json()
+    assert len(contents["papers"]) == 3 and contents["columns"] == 2 and contents["claims"] == 1
+    assert {n["name"] for n in contents["notes"]} == {"plan", "board"}
+    made = c.post("/api/projects", json={"name": "Thesis", "source": "_main", "bring": {
+        "papers": ["kipf2017semi"], "matrix": True, "claims": True, "notes": ["plan"],
+        "experiments": "all"}}).json()
+    assert made["brought"] == {"papers": 1, "columns": 2, "cells": 1, "claims": 1, "notes": 1,
+                               "experiments": 1, "datasets": 1}
+    _in(c, "thesis")
+    assert [p["paper_id"] for p in c.get("/api/papers").json()] == ["kipf2017semi"]
+    mx = c.get("/api/matrix").json()
+    assert [col["name"] for col in mx["columns"]] == ["Dataset", "Metric"]
+    assert c.get("/api/claims").json()["question"] == "Do graphs help?"
+    assert [n["name"] for n in c.get("/api/notes").json()["notes"]] == ["plan"]
+    assert [e["title"] for e in c.get("/api/experiments").json()["experiments"]] == ["GCN run"]
+    # Copies change apart; the paper is shared.
+    c.put("/api/claims", json={"question": "Changed", "claims": []})
+    _in(c, "")
+    assert c.get("/api/claims").json()["question"] == "Do graphs help?"
+    assert "kipf2017semi" in {p["paper_id"] for p in c.get("/api/papers").json()}
+    # Later, more from main: the other note; the same twice makes a second copy.
+    out = c.post("/api/projects/thesis/import", json={"source": "_main", "notes": ["board"]}).json()
+    assert out["notes"] == 1
+    same = c.post("/api/projects/thesis/import", json={"source": "thesis", "notes": "all"})
+    assert same.status_code == 422
+    assert c.post("/api/projects/nope/import", json={"source": "_main"}).status_code == 404

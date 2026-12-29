@@ -202,23 +202,32 @@ credits list, `credits.json`, exportable as Markdown or LaTeX from the Figures t
 
 ## Projects
 
-One library can hold several projects: a thesis, a survey, a grant. A project
-holds some of the library's papers, by reference (each paper, its PDF and its
-highlights exist once, and any number of projects can list it), and has its own
-Synthesis table, Argument map, figure credits, experiment log and datasets. The
-paper list, highlights, search, topic map and `.bib` export follow the project
-in use; the whole library is always one click away.
+Work is organised in projects: a thesis, a survey, a grant. Each has its own papers,
+highlights view, Synthesis table, Argument map, notes, figure credits, experiment log
+and datasets; the paper list, search, topic map and `.bib` export follow the project
+in use. A new project starts empty. Papers are held by reference: each paper, its PDF
+and its highlights exist once, so a paper in two projects is the same paper in both.
+
+The library folder is the **main project**, a project like the others (renamable, in
+the same panel) with one difference: a paper that is in no other project is in the
+main one, so nothing is ever out of sight (a paper fetched on the command line, the
+papers of a deleted project). It can't be deleted.
 
 - In the app: the tile under the logo (the project's initials on its colour) shows the
   project in use, and the menu's first heading carries its name; the tile opens the
-  Projects panel: the whole library, then a card for each project with ⋯ to rename or
-  delete it, and New project. **Add from library**
-  (Papers) puts papers you already have into it; a paper's ⋯ menu takes it out
-  again (it stays in the library). A paper added while a project is open joins it.
+  Projects panel, a card per project with ⋯ to rename, import into or delete it, and
+  New project.
+- **Bringing things across.** New project can start with things from another project:
+  its papers (shared) and Synthesis table by default, its Argument map, notes and
+  experiments (with their datasets) when ticked. Later, **Import from project…**
+  (Papers) brings some papers, or everything of a kind, and **Copy to project…** sends
+  one paper (its ⋯), note (⋯ in its head), claim (its "copy to…") or experiment. Papers
+  are shared; the rest are copies that then change apart. A paper's ⋯ also takes it
+  out of a project.
 - On disk: `projects/<id>/project.json` (its name and papers) beside its own
-  `matrix.json`, `claims.json`, `credits.json`, `experiments/` and `datasets/`.
-  The library folder is the default workspace: nothing moves when the first
-  project is made, and a deleted project goes to the trash.
+  `matrix.json`, `claims.json`, `credits.json`, `notes/`, `experiments/` and
+  `datasets/`; the main project's `project.json` is at the top of the library folder.
+  A deleted project goes to the trash.
 - From the command line:
 
 ```bash
@@ -226,7 +235,7 @@ monal project create "GNN survey" kipf2017semi velickovic2018graph
 monal project add gnn-survey xu2019powerful
 monal project use gnn-survey        # where the CLI (and a new browser) starts
 monal project list
-monal --project "" list             # the whole library, once
+monal --project "" list             # the main project, once
 ```
 
 ## Notes

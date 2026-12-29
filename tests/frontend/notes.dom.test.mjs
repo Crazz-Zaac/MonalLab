@@ -181,7 +181,7 @@ test("the head: the title, then Insert, Export and ⋯; Export offers PDF, Word,
   assert.deepEqual(open("nb-insert"), ["Citation…", "Highlight…", "Sketch…"]);
   assert.deepEqual(open("nb-export"), ["PDF", "Word (.docx)", "LaTeX (.zip)", "Markdown (.md)", "BibTeX (.bib)"].map((x) => (/Word|LaTeX/.test(x) ? x + " (off)" : x)));
   assert.match([...h.$$("#nb-bar .nb-menu .nb-menu-hint")][1].textContent, /Needs pandoc/);
-  assert.deepEqual(open("nb-more"), ["Copy the folder's path", "Delete note"]);
+  assert.deepEqual(open("nb-more"), ["Copy the folder's path", "Copy to project… (off)", "Delete note"]);
   assert.equal([...h.$$("#nb-bar .nb-menu .nb-menu-hint")][0].textContent, "/lib/notes");
   assert.equal(h.$$("#nb-bar .nb-menu").length, 1, "one menu at a time");
 });
