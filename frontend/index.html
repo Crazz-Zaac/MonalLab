@@ -80,15 +80,9 @@
       <div class="navmenu">
       <!-- The same link as the logo beside it: clickable, but not a second tab
            stop or a second "MonalLab home" for a screen reader. -->
-      <!-- The menu's heading: the project in use, large, with what it holds. -->
-      <div class="proj-switch">
-        <button type="button" id="proj-btn" class="proj-btn" aria-haspopup="dialog" aria-controls="proj-panel">
-          <span class="proj-k" id="proj-k">Project</span>
-          <span class="proj-name"><span id="proj-name">Whole library</span><span class="proj-caret" aria-hidden="true">▾</span></span>
-          <span class="proj-sub" id="proj-sub"></span>
-        </button>
-      </div>
       <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
+      <!-- "Library", or the project in use (its colour and name): the tile in the
+           strip switches; here it costs no room of its own. -->
       <div class="navsec" id="navsec-lit">Library</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
         <a class="navlink" href="#/home" data-view="home">
@@ -128,6 +122,15 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6z"/><path d="M6 3v18M4 7h4M4 12h4M4 17h4M10 8h5M10 12h5"/></svg>
           <span>Notes</span><span class="navcount" id="nav-notes"></span>
         </a>
+        <!-- The notes themselves, under Notes, and a new one: no list column. -->
+        <div class="nav-notes" id="nav-notes-list"></div>
+        <span class="nb-new-wrap">
+          <button type="button" id="nb-new" class="navlink nav-sub nav-new-note" aria-haspopup="menu" aria-expanded="false"
+                  title="A typed (Markdown) or a handwritten note, in this project">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="nav-sub-label">New note</span>
+          </button>
+        </span>
       </nav>
 
       </div>
@@ -201,8 +204,9 @@
           <h2 id="proj-panel-title">Projects</h2>
           <button type="button" id="proj-panel-close" class="icon-btn" aria-label="Close">✕</button>
         </div>
-        <p class="proj-panel-intro">One library, any number of projects: each has its own papers (shared,
-          never copied), notes, Synthesis table, Argument map and experiments.</p>
+        <div id="proj-lib" class="proj-lib"></div>
+        <h3 class="proj-panel-sec">Projects</h3>
+        <p class="proj-panel-intro muted">Papers from the library, shared, never copied; its own notes, table, map and experiments.</p>
         <div id="proj-cards" class="proj-cards"></div>
       </dialog>
 
@@ -535,16 +539,8 @@
            highlights and figures that link back to where they came from). -->
       <section id="view-notes" class="view nb-view" aria-labelledby="nb-h" hidden>
         <div class="nb-layout">
-          <nav class="nb-list" aria-labelledby="nb-h">
-            <div class="nb-list-head"><h1 id="nb-h">Notes</h1>
-              <span class="nb-new-wrap">
-                <button type="button" id="nb-new" class="primary" aria-haspopup="menu" aria-expanded="false"
-                        title="A typed (Markdown) or a handwritten note, in this project">New note</button>
-              </span></div>
-            <ul id="nb-notes" class="nb-notes"></ul>
-            <p id="nb-where" class="muted nb-where"></p>
-          </nav>
           <div class="nb-main" id="nb-main">
+            <h1 id="nb-h" class="visually-hidden">Notes</h1>
             <div class="nb-bar" id="nb-bar"></div>
             <div class="nb-panes" id="nb-panes">
               <textarea id="nb-text" class="nb-text" spellcheck="true" aria-label="The note, in Markdown"
@@ -556,7 +552,20 @@
               <div class="nb-ink-pages" id="nb-ink-pages"></div>
               <input type="file" id="nb-ink-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
             </div>
-            <p id="nb-empty" class="muted nb-empty" hidden></p>
+            <div id="nb-empty" class="nb-empty" hidden>
+              <h2 class="nb-empty-h">Start a note</h2>
+              <p class="muted" id="nb-empty-msg"></p>
+              <div class="nb-empty-acts">
+                <button type="button" id="nb-empty-md" class="nb-empty-kind">
+                  <span class="nb-empty-kind-h">Typed note</span>
+                  <span class="nb-empty-kind-p">Markdown with citations, math, quotes and sketches. To Word, PDF or LaTeX.</span>
+                </button>
+                <button type="button" id="nb-empty-ink" class="nb-empty-kind">
+                  <span class="nb-empty-kind-h">Handwritten note</span>
+                  <span class="nb-empty-kind-p">Pages to write and draw on with a pen, mouse or finger. To PDF.</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

@@ -75,7 +75,8 @@ test("a handwritten note opens as pages; the pen draws a stroke that is saved; U
   await go(h, "#/notes/board");
   assert.equal(h.$("#nb-ink").hasAttribute("hidden"), false);
   assert.equal(h.$("#nb-panes").hasAttribute("hidden"), true);
-  assert.match(h.$("#nb-notes a").textContent, /handwritten, 1 page/);
+  assert.match(h.$("#nav-notes-list a").title, /handwritten, 1 page/);
+  assert.equal(h.$("#nav-notes-list a").classList.contains("ink"), true);
   assert.equal(h.$("#nb-bar .nb-kind").textContent, "Handwritten");
   h.$("#nb-bar .nb-insert").click();
   assert.deepEqual([...h.$$("#nb-bar .nb-menu-label")].map((b) => b.textContent), ["Highlight…", "Picture…", "Page"]);
@@ -164,6 +165,8 @@ test("New note asks which: typed or handwritten", async () => {
   await go(h, "#/notes");
   h.$("#nb-new").click();
   assert.deepEqual([...h.$$(".nb-new-wrap .nb-menu-label")].map((b) => b.textContent), ["Typed note", "Handwritten note"]);
+  assert.equal(h.$("#nb-empty").hasAttribute("hidden"), false, "no notes: the two kinds to start from");
+  assert.equal(h.$("#nb-empty-ink").textContent.startsWith("Handwritten note"), true);
 });
 
 test("a full page: what comes next starts a new page after it", async () => {
