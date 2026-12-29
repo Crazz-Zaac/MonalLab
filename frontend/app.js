@@ -5331,10 +5331,10 @@ function showUndo(msg, entry, paperId) {
 }
 
 const PANEL_TABS = [
-  ["#tab-hl", "#tabpanel-hl"],
   ["#tab-outline", "#tabpanel-outline"],
   ["#tab-figs", "#tabpanel-figs"],
   ["#tab-cites", "#tabpanel-cites"],
+  ["#tab-hl", "#tabpanel-hl"],
   ["#tab-info", "#tabpanel-info"],
 ];
 
