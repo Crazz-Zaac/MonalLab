@@ -973,7 +973,7 @@ h2 { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin: 16px
 }
 
 /* --- Equations as LaTeX (#64) --- */
-#eq-mode[aria-pressed="true"] { background: var(--sel-dim); border-color: var(--sel-dim); color: var(--text); font-weight: 600; }
+
 /* Detected equations, outlined while equation mode waits for a pick. */
 .eq-suggest {
   position: absolute; padding: 0; cursor: pointer; border-radius: 3px;
@@ -2285,3 +2285,36 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 .pd-step:hover .pd-step-t { color: var(--sel-text); }
 .pd-step-t { display: block; font-weight: 600; font-size: var(--fs-m); }
 .pd-step-p { display: block; color: var(--muted); font-size: var(--fs-s); margin-top: 2px; }
+
+/* ==== The reader's bar: groups for page and zoom, real buttons for actions ==== */
+.toolbar { gap: 8px; }
+.tb-group {
+  display: inline-flex; align-items: center; gap: 0; height: 34px; padding: 0 2px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--bg);
+}
+.toolbar .tb-group button {
+  min-width: 30px; min-height: 30px; height: 30px; padding: 0 7px; border: 0; border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: var(--fs-s);
+}
+.toolbar .tb-group button svg, .tb-action svg {
+  width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+}
+.toolbar .tb-group .pageind { padding: 0 2px; }
+.toolbar .tb-group #pg-num { width: 36px; height: 24px; box-sizing: border-box; background: var(--panel); }
+.tb-div { width: 1px; height: 18px; margin: 0 3px; background: var(--line); }
+.toolbar #zoom-pct { min-width: 50px; color: var(--text); }
+/* Equation and Export: bordered, labelled, the reader's two actions. */
+.toolbar .tb-action {
+  height: 34px; min-height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text);
+  font-size: var(--fs-m); font-weight: 500;
+}
+.toolbar .tb-action:hover { border-color: var(--sel-dim); background: var(--panel-2); color: var(--text); }
+.tb-sigma { font-family: var(--font-read); font-size: var(--fs-l); line-height: 1; color: var(--sel-text); }
+.tb-kbd { font-size: var(--fs-2xs); padding: 1px 5px; margin-left: 2px; }
+.toolbar #eq-mode[aria-pressed="true"] { background: var(--sel); border-color: var(--sel); color: var(--on-sel); font-weight: 600; }
+.toolbar #eq-mode[aria-pressed="true"] .tb-sigma, .toolbar #eq-mode[aria-pressed="true"] .tb-kbd { color: var(--on-sel); border-color: currentColor; }
+.tb-export svg { color: var(--sel-text); }
+/* Narrower windows: the fits and the key hint go to icons first. */
+@media (max-width: 1500px) { .tb-label, .tb-kbd { display: none; } }
+@media (max-width: 1200px) { .tb-action { padding: 0 9px; } }
