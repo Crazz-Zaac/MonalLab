@@ -44,6 +44,7 @@
   <script defer src="vendor/marked/marked.umd.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
     <!-- App navigation: one place to move between the library's views. -->
     <aside class="nav" id="app-nav" aria-label="MonalLab">
@@ -170,7 +171,7 @@
       </div>
     </aside>
 
-    <div class="main">
+    <div class="main" id="main-content" tabindex="-1">
       <!-- No top bar: the page gets the height. Theme, Trash and Settings
            live at the foot of the space strip; messages arrive as a toast (#status). No global
            search box either: "/" opens the Highlights search, Ctrl K opens
@@ -349,7 +350,7 @@
                 <tr>
                   <th scope="col" data-sort="title"><button type="button" class="th-sort">Title</button></th>
                   <th scope="col" data-sort="status"><button type="button" class="th-sort">Status</button></th>
-                  <th scope="col" data-sort="opened" title="How far you've read; sorted by when you last opened it"><button type="button" class="th-sort">Page</button></th>
+                  <th scope="col" data-sort="progress" title="How far you've read: sorts by the share of pages reached"><button type="button" class="th-sort">Page</button></th>
                   <th scope="col" data-sort="highlights"><button type="button" class="th-sort">Highlights</button></th>
                   <th scope="col"><span class="visually-hidden">Actions</span></th>
                 </tr>
@@ -677,7 +678,7 @@
           <div id="viewer-head" class="viewer-head">
             <nav class="crumbs" aria-label="Breadcrumb">
               <a href="#/papers">Papers</a><span aria-hidden="true">›</span>
-              <span id="paper-title">Select a paper</span>
+              <h1 id="paper-title" class="crumb-title">Select a paper</h1>
               <span id="cur-section" class="cur-section" hidden></span>
             </nav>
             <span class="spacer"></span>
@@ -702,9 +703,9 @@
               </div>
               <!-- What to do with it: proper buttons. -->
               <button id="eq-mode" class="tb-action" type="button" aria-pressed="false"
-                      title="Equation as LaTeX: pick a detected equation or drag a box (E)"><span class="tb-sigma" aria-hidden="true">∑</span> Equation <kbd class="tb-kbd" aria-hidden="true">E</kbd></button>
+                      title="Equation as LaTeX: pick a detected equation or drag a box (E)"><span class="tb-sigma" aria-hidden="true">∑</span> <span class="tb-text">Equation</span> <kbd class="tb-kbd" aria-hidden="true">E</kbd></button>
               <button id="export-pdf" class="tb-action tb-export" type="button"
-                      title="A copy of the PDF with your highlights and marks, to share or open in another reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> Export PDF</button>
+                      title="A copy of the PDF with your highlights and marks, to share or open in another reader"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg> <span class="tb-text">Export PDF</span></button>
             </div>
           </div>
           <div id="pages" class="pages" tabindex="0"></div>

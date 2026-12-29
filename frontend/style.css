@@ -2351,3 +2351,33 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 :root[data-nav="rail"] .nav .brand-full { display: none; }
 :root[data-nav="rail"][data-theme="light"] .nav .brand-logo.brand-on-light,
 :root[data-nav="rail"]:not([data-theme="light"]) .nav .brand-logo.brand-on-dark { display: block; }
+
+/* ==== Review fixes (Dec 2026) ==== */
+/* The reader's bar on a narrower column: Equation and Export to icons (their
+   words stay their names), and the paper's title never squeezed to nothing. */
+.viewer { container-type: inline-size; container-name: viewer; }
+.viewer-head .crumbs { min-width: 0; flex: 1 1 160px; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.viewer-head .toolbar { flex: none; }
+h1.crumb-title { margin: 0; font-family: inherit; font-size: var(--fs-l); font-weight: 600; letter-spacing: 0; line-height: 1.3;
+  min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container viewer (max-width: 1060px) {
+  .tb-action .tb-text, .tb-action .tb-kbd { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .toolbar .tb-action { padding: 0 9px; }
+  .tb-label { display: none; }
+}
+@container viewer (max-width: 860px) {
+  .toolbar .tb-group #zoom-fit, .toolbar .tb-group #zoom-fitpage, .toolbar .tb-div { display: none; }
+}
+/* Skip to content: in view only when focused. */
+.skip-link { position: absolute; left: 8px; top: -60px; z-index: 100; padding: 8px 14px; border-radius: 8px;
+  background: var(--sel); color: var(--on-sel); font-weight: 600; text-decoration: none; }
+.skip-link:focus { top: 8px; }
+.main:focus { outline: none; }
+/* Targets of at least 24 px. */
+.th-sort { min-height: 24px; }
+.hl-tag { min-height: 24px; display: inline-flex; align-items: center; }
+input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; }
+label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-height: 24px; }
+/* The selected filter's count reads on its tint (it was the muted grey). */
+.chip[aria-pressed="true"] .chip-n { color: var(--text); }
+.ph-sort-reset { padding: 0 2px; border: 0; background: none; color: var(--sel-text); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
