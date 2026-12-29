@@ -692,9 +692,9 @@ def cmd_project_list(args) -> None:
     proj = Project.find()
     s = projects.summary(proj)
     mark = lambda pid: "*" if s["active"] == pid else " "  # noqa: E731
-    print(f"{mark('')} {'(library)':<24} {s['library']['papers']:>4} papers  the whole library")
     for p in s["projects"]:
-        print(f"{mark(p['id'])} {p['id']:<24} {p['papers']:>4} papers  {p['name']}")
+        pid = "(main)" if p["main"] else p["id"]
+        print(f"{mark(p['id'])} {pid:<24} {p['papers']:>4} papers  {p['name']}")
 
 
 def cmd_project_create(args) -> None:

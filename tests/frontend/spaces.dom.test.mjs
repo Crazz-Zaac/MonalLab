@@ -55,7 +55,7 @@ test("the space strip sits on the menu's edge; Literature's pages are Library an
   const h = await app();
   assert.ok(h.$(".spacebar #spaces"), "the space tabs live in the strip");
   assert.equal(h.$("#spaces").getAttribute("aria-orientation"), "vertical");
-  assert.equal(h.$("#navsec-lit").textContent, "Library");
+  assert.equal(h.$("#navsec-lit").textContent, "Main project", "the project in use names the first section");
   assert.equal(h.$("#navsec-review").textContent, "Review");
   const pages = (sec) => [...h.$$(`nav[aria-labelledby="${sec}"] .navlink[data-view]`)]
     .map((a) => a.querySelector("span").textContent);

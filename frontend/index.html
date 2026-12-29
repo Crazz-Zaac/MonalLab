@@ -61,7 +61,7 @@
            (the whole library: a stack of books). Opens the Projects panel. -->
       <button type="button" id="proj-tile" class="proj-tile" aria-haspopup="dialog" aria-controls="proj-panel">
         <span class="proj-mono" id="proj-mono" aria-hidden="true"></span>
-        <span class="proj-tile-label" id="proj-tile-label">Library</span>
+        <span class="proj-tile-label" id="proj-tile-label">Main project</span>
       </button>
       <div class="spaces" role="tablist" aria-label="Space" aria-orientation="vertical" id="spaces">
         <button type="button" role="tab" class="space-tab" id="space-lit" data-space="literature"
@@ -83,7 +83,7 @@
       <div id="space-literature" class="space-panel" role="tabpanel" aria-labelledby="space-lit">
       <!-- "Library", or the project in use (its colour and name): the tile in the
            strip switches; here it costs no room of its own. -->
-      <div class="navsec" id="navsec-lit">Library</div>
+      <div class="navsec" id="navsec-lit">Main project</div>
       <nav class="navlinks" aria-labelledby="navsec-lit">
         <a class="navlink" href="#/home" data-view="home">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -204,9 +204,8 @@
           <h2 id="proj-panel-title">Projects</h2>
           <button type="button" id="proj-panel-close" class="icon-btn" aria-label="Close">✕</button>
         </div>
-        <div id="proj-lib" class="proj-lib"></div>
-        <h3 class="proj-panel-sec">Projects</h3>
-        <p class="proj-panel-intro muted">Papers from the library, shared, never copied; its own notes, table, map and experiments.</p>
+        <p class="proj-panel-intro muted">Each project has its own papers, notes, table, map and experiments.
+          Bring things across when you create one, or with Import from project.</p>
         <div id="proj-cards" class="proj-cards"></div>
       </dialog>
 
@@ -230,18 +229,44 @@
         </div>
       </dialog>
 
-      <!-- Papers from the library into the project in use (#76). -->
+      <!-- Things from another project into the one in use: papers (shared),
+           the table, claims, notes and experiments (copies). -->
       <dialog id="proj-add" class="app-dialog proj-add" aria-labelledby="proj-add-title">
         <form method="dialog" id="proj-add-form">
-          <h2 id="proj-add-title">Add papers from the library</h2>
-          <p id="proj-add-msg">They stay in the library and in any other project: one copy, the same highlights.</p>
+          <h2 id="proj-add-title">Import from another project</h2>
+          <label class="proj-src-field">From
+            <select id="proj-add-src" aria-label="The project to import from"></select></label>
+          <div id="proj-add-kinds" class="proj-kinds" role="group" aria-label="What to bring"></div>
           <input type="search" id="proj-add-q" placeholder="Filter by title, author or year" aria-label="Filter the papers" />
-          <div id="proj-add-list" class="proj-add-list" role="group" aria-label="Papers not in this project"></div>
+          <div id="proj-add-list" class="proj-add-list" role="group" aria-label="Papers to bring"></div>
+          <p class="proj-add-msg muted" id="proj-add-msg">Papers are shared: one copy, the same highlights. The rest are copied and then change apart.</p>
           <div class="app-dialog-acts">
             <button type="button" id="proj-add-cancel">Cancel</button>
-            <button type="submit" id="proj-add-ok" class="primary" disabled>Add papers</button>
+            <button type="submit" id="proj-add-ok" class="primary" disabled>Import</button>
           </div>
         </form>
+      </dialog>
+      <!-- A new project: its name, and what to start it with. -->
+      <dialog id="proj-new" class="app-dialog proj-new" aria-labelledby="proj-new-title">
+        <form method="dialog" id="proj-new-form">
+          <h2 id="proj-new-title">New project</h2>
+          <label class="app-dialog-field">Name
+            <input type="text" id="proj-new-name" autocomplete="off" required /></label>
+          <label class="proj-src-field">Start with
+            <select id="proj-new-src" aria-label="Start with"></select></label>
+          <div id="proj-new-kinds" class="proj-kinds" role="group" aria-label="What to bring"></div>
+          <div class="app-dialog-acts">
+            <button type="button" id="proj-new-cancel">Cancel</button>
+            <button type="submit" id="proj-new-ok" class="primary">Create project</button>
+          </div>
+        </form>
+      </dialog>
+      <!-- Which project something is copied to. -->
+      <dialog id="proj-pick" class="app-dialog proj-pick" aria-labelledby="proj-pick-title">
+        <h2 id="proj-pick-title">Copy to project</h2>
+        <p class="muted" id="proj-pick-msg"></p>
+        <div id="proj-pick-list" class="proj-pick-list" role="listbox" aria-labelledby="proj-pick-title"></div>
+        <div class="app-dialog-acts"><button type="button" id="proj-pick-cancel">Cancel</button></div>
       </dialog>
       <dialog id="app-dialog" class="app-dialog" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-msg">
         <form method="dialog" id="app-dialog-form">
@@ -300,7 +325,7 @@
             <h1 id="papers-h">Papers</h1>
             <div class="ptabs" role="tablist" aria-labelledby="papers-h" id="papers-tabs">
               <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
-                      aria-selected="true" data-tab="library">Library <span class="chip-n" id="ptab-library-n"></span></button>
+                      aria-selected="true" data-tab="library">In this project <span class="chip-n" id="ptab-library-n"></span></button>
               <button type="button" role="tab" id="ptab-suggested" aria-controls="ppanel-suggested"
                       aria-selected="false" tabindex="-1" data-tab="suggested">Suggested <span class="chip-n" id="ptab-suggested-n"></span></button>
             </div>
@@ -316,7 +341,7 @@
             <button type="button" id="papers-add" class="primary"
                     title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">＋ Add paper</button>
             <button type="button" id="papers-fromlib" hidden
-                    title="Put papers you already have into this project (they stay in the library)">Add from library</button>
+                    title="Bring papers (shared, with their highlights), the table, claims, notes or experiments from another project">Import from project…</button>
             <button type="button" id="papers-fetchpdfs" hidden
                     title="Download the PDFs your papers are missing, from arXiv or their open-access copy">Get missing PDFs</button>
             <button type="button" id="papers-checkarxiv"

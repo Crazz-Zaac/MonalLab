@@ -32,7 +32,7 @@ async function home(papers) {
 
 test("Home says what the library holds in a sentence, with links", async () => {
   const h = await home([P("a", { n_highlights: 4 }), P("b", { n_highlights: 1 }), P("c", { n_highlights: 0 })]);
-  assert.equal(clean(h.$(".home-summary").textContent), "3 papers and 5 highlights in your library, across 2 papers.");
+  assert.equal(clean(h.$(".home-summary").textContent), "3 papers and 5 highlights in Main project, across 2 papers.");
   assert.deepEqual([...h.$$(".home-summary a")].map((a) => a.href), ["#/papers", "#/highlights"]);
   assert.equal(h.$(".stat"), null, "no number tiles");
 });
@@ -43,7 +43,7 @@ test("what needs doing shows only when something does", async () => {
   const done = await home([P("a", { n_highlights: 2 })]);
   assert.equal(done.$(".home-todo"), null);
   const none = await home([]);
-  assert.equal(none.$(".home-summary").textContent, "Your library is empty.");
+  assert.equal(none.$(".home-summary").textContent, "Main project has no papers yet.");
 });
 
 test("bylines read like citations: Liu et al. (2019)", async () => {

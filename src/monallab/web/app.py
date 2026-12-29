@@ -469,11 +469,27 @@ class NoteIn(BaseModel):
 
 
 class ProjectIn(BaseModel):
-    """A new project, or a change to one: its name, papers to add or remove."""
+    """A new project, or a change to one: its name, papers to add or remove.
+    A new one can bring things from another project (``source``, ``bring``:
+    as for /import)."""
 
     name: str | None = None
     add: list[str] | None = None
     remove: list[str] | None = None
+    source: str | None = None
+    bring: dict[str, Any] | None = None
+
+
+class ImportIn(BaseModel):
+    """What to bring from project ``source``: ``papers``, ``notes``,
+    ``experiments`` ("all" or ids), ``matrix`` and ``claims`` (true, or ids)."""
+
+    source: str
+    papers: Any = None
+    matrix: Any = None
+    claims: Any = None
+    notes: Any = None
+    experiments: Any = None
 
 
 class _ProjectScope:
@@ -989,11 +1005,41 @@ def create_app(project: Project | None = None) -> FastAPI:
         """The projects, with how many papers each holds, and the active one."""
         return _projects().summary(proj)
 
+    def _pid(project_id: str) -> str:
+        pm = _projects()
+        return pm.MAIN if project_id in (pm.MAIN_ALIAS, "") else project_id
+
     @app.post("/api/projects")
     def create_project(body: ProjectIn) -> dict[str, Any]:
         pm = _projects()
         try:
-            return pm.create(proj, body.name, body.add or [])
+            made = pm.create(proj, body.name, body.add or [])
+            if body.source is not None and body.bring:
+                made["brought"] = pm.copy_into(proj, _pid(body.source), made["id"], body.bring)
+            return made
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {body.source}") from e
+        except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/projects/{project_id}/contents")
+    def project_contents(project_id: str) -> dict[str, Any]:
+        """What a project holds that another can bring in."""
+        try:
+            return _projects().contents(proj, _pid(project_id))
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+
+    @app.post("/api/projects/{project_id}/import")
+    def import_into_project(project_id: str, body: ImportIn) -> dict[str, Any]:
+        """Bring papers (shared), the table, claims, notes and experiments
+        (copies) from another project."""
+        pm = _projects()
+        what = body.model_dump(exclude={"source"})
+        try:
+            return pm.copy_into(proj, _pid(body.source), _pid(project_id), what)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {e.args[0]}") from e
         except pm.ProjectError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
@@ -1002,7 +1048,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         """Rename it, or add and remove papers (they stay in the library)."""
         pm = _projects()
         try:
-            return pm.update(proj, project_id, name=body.name, add=body.add, remove=body.remove)
+            return pm.update(proj, _pid(project_id), name=body.name, add=body.add,
+                             remove=body.remove)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
         except pm.ProjectError as e:
@@ -1014,6 +1061,9 @@ def create_app(project: Project | None = None) -> FastAPI:
         papers stay in the library."""
         from ..core import trash as trash_mod
 
+        if _pid(project_id) == _projects().MAIN:
+            raise HTTPException(status_code=400, detail="the main project can't be deleted: it "
+                                "keeps every paper no other project holds")
         try:
             return trash_mod.delete_project(proj, project_id)
         except KeyError as e:
@@ -1676,7 +1726,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             upload.replace(pdf)
             paper.source_pdf = pdf.name
             save_sidecar(paper, sc)
-            _projects().include(proj, [paper.paper_id])
+            _projects().include(proj, [paper.paper_id], fresh=False)
             return {"paper_id": paper.paper_id, "title": paper.title, "attached": True}
 
         title = " ".join(body.title.split())
@@ -1688,7 +1738,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         pid = openalex.citation_key(title, authors, body.year)
         known = _paper_map(proj).get(pid)
         if known is not None:
-            _projects().include(proj, [pid])  # in the library already: into this project
+            # In the library already: into this project, and still where it was.
+            _projects().include(proj, [pid], fresh=False)
             return {"exists": pid, "has_pdf": known[0].with_suffix(".pdf").exists()}
         dest = proj.private if body.tier == config.TIER_PRIVATE else proj.open_access
         dest.mkdir(parents=True, exist_ok=True)

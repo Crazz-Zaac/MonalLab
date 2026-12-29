@@ -82,7 +82,7 @@ test("Papers opens on Library, with both tabs' counts and only Library's toolbar
   assert.equal(h.$("#ppanel-library").hidden, false);
   assert.equal(h.$("#ppanel-suggested").hidden, true);
   assert.deepEqual(toolbar(h), ["library"]);
-  assert.equal(text(h, "#ptab-library"), "Library 2");
+  assert.equal(text(h, "#ptab-library"), "In this project 2");
   // The Suggested count is fetched (cache-only) without opening the tab.
   assert.equal(text(h, "#ptab-suggested"), "Suggested 2");
   assert.equal(asked.filter((u) => u.startsWith("/api/suggested")).length, 1);
