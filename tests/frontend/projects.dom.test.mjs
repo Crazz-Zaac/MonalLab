@@ -60,14 +60,14 @@ const cards = (h) => [...h.$$("#proj-cards .proj-card")].map((c) =>
   `${c.getAttribute("aria-current") === "true" ? "*" : "-"} ${c.textContent}`);
 const menu = (h) => [...h.$$(".nb-menu .nb-menu-item")].map((b) => `${b.querySelector(".nb-menu-label").textContent}${b.disabled ? " (off)" : ""}`);
 
-test("the strip shows the project's initials; the menu's first heading names it", async () => {
+test("the switcher at the top of the menu shows the project's initials and name", async () => {
   const { h } = await app();
   assert.equal(h.$("#proj-mono").textContent, "GS");
   assert.match(h.$("#proj-mono").getAttribute("style"), /--pc: var\(--swatch-/);
   assert.equal(h.$("#proj-tile-label").textContent, "GNN survey");
   assert.equal(h.$("#proj-tile").getAttribute("aria-label"), "Project: GNN survey. Projects");
-  assert.equal(h.$("#navsec-lit").textContent, "GNN survey");
-  assert.equal(h.$("#navsec-lit").title, "1 paper · 3 notes");
+  assert.equal(h.$("#navsec-lit").textContent, "Literature", "the switcher names the project; the menu its sections");
+  assert.match(h.$("#proj-tile").title, /\(1 paper · 3 notes\)/);
   assert.equal(h.$("#papers-fromlib").hasAttribute("hidden"), false, "other projects to import from");
 });
 
@@ -75,7 +75,6 @@ test("the main project looks like the others: initials, its name, a card in the 
   const { h } = await app({ active: "" });
   assert.equal(h.$("#proj-mono").textContent, "MP");
   assert.equal(h.$("#proj-tile-label").textContent, "Main project");
-  assert.equal(h.$("#navsec-lit").textContent, "Main project");
   h.$("#proj-tile").click();
   assert.deepEqual(cards(h), [
     "* MPMain project3 papers · 1 noteIn useMain⋯",
@@ -103,12 +102,12 @@ test("every project is renamed from its ⋯; the main one can't be deleted, the 
   assert.ok(sent.includes('PATCH /api/projects/_main {"name":"PhD"}'));
 });
 
-test("opening another project keeps it in a cookie and reloads, on Home", async () => {
+test("opening another project keeps it in a cookie and reloads, on Papers", async () => {
   const { h, reloads } = await app();
   h.$("#proj-tile").click();
   [...h.$$("#proj-cards .proj-card-open")].find((b) => b.textContent.includes("Thesis")).click();
   assert.match(h.document.cookie || "", /monal_project=thesis/);
-  assert.equal(h.win.location.hash, "#/home");
+  assert.equal(h.win.location.hash, "#/papers");
   assert.equal(reloads(), 1);
   assert.equal(h.$("#proj-panel").hasAttribute("open"), false);
 });

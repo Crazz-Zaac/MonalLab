@@ -654,7 +654,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "notes", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
+const VIEWS = ["papers", "highlights", "map", "matrix", "claims", "notes", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
 // Views of the Experiments space (#158); the rest are Literature.
 const EXP_VIEWS = new Set(["experiments", "datasets", "visualization"]);
 let currentView = null;
@@ -681,26 +681,15 @@ function parseRoute() {
   if (parts[0] === "vision") return { view: "vision", id: parts[1] || null, params };
   if (parts[0] === "notes" || parts[0] === "notebook") return { view: "notes", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
-  return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
+  // Home and Papers are one page now: #/home (and anything unknown) lands there.
+  if (!VIEWS.includes(parts[0])) return { view: "papers", tab: "library", params };
+  return { view: parts[0], params };
 }
 
-// ---- Spaces: Literature | Experiments --------------------------------------------
-// The menu shows one space's pages: opening a view shows its space.
-// Experiments holds the experiment log, datasets and Visualization.
-const SPACES = [["literature", "#space-lit", "#space-literature"], ["experiments", "#space-exp", "#space-experiments"]];
-
-function setSpace(space) {
-  for (const [name, tab, panel] of SPACES) {
-    const on = name === space;
-    $(tab).setAttribute("aria-selected", String(on));
-    $(tab).tabIndex = on ? 0 : -1;
-    $(panel).hidden = !on;
-  }
-}
-const currentSpace = () => (SPACES.find(([, tab]) => $(tab).getAttribute("aria-selected") === "true") || SPACES[0])[0];
-
+// ---- The menu: every page in one column -------------------------------------------
+// Literature, Review, Experiments and Visualization are sections of one menu
+// now, not spaces to switch between.
 function showView(view) {
-  setSpace(EXP_VIEWS.has(view) ? "experiments" : "literature");
   narrowState.navOpen = false; // a page chosen from the menu laid over it folds it
   if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
   const wasHidden = currentView !== "reader";
@@ -801,8 +790,7 @@ async function route() {
 }
 
 function renderCurrentView() {
-  if (currentView === "home") renderHome();
-  else if (currentView === "papers") renderPapers();
+  if (currentView === "papers") renderPapers();
   else if (currentView === "highlights") renderHighlightsView();
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
@@ -875,18 +863,12 @@ function syncProjectUi() {
   $("#proj-tile-label").textContent = name;
   $("#proj-tile").title = tip;
   $("#proj-tile").setAttribute("aria-label", `Project: ${name}. Projects`);
-  // The menu's first heading names the project, on its colour.
-  const sec = $("#navsec-lit");
-  sec.textContent = name;
-  sec.title = counts;
-  sec.classList.add("proj-scope");
-  sec.setAttribute("style", `--pc: ${projColour(cur.id)}`);
   if (projOthers().length) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
 }
 
 function switchProject(id) {
   document.cookie = `monal_project=${encodeURIComponent(id || "")}; path=/; max-age=31536000; SameSite=Strict`;
-  location.hash = "#/home";
+  location.hash = "#/papers";
   location.reload();
 }
 
@@ -3793,89 +3775,6 @@ function renderMatrixChart() {
   if (out && out.note) panel.append(el("p", "mx-chart-note", out.note));
 }
 
-// ---- Home ---------------------------------------------------------------------
-
-async function renderHome() {
-  const papers = lib.papers;
-  const mem = readingMemory();
-  const total = papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
-  const notStarted = papers.filter((p) => !p.n_highlights && !mem[p.paper_id]).length;
-  const missing = papers.filter((p) => !p.has_pdf).length;
-
-  // The library in a sentence, and what needs doing, only when something does.
-  const stats = $("#home-stats");
-  stats.innerHTML = "";
-  const link = (text, href) => {
-    const a = el("a", null, text);
-    a.href = href;
-    return a;
-  };
-  const withHl = papers.filter((p) => p.n_highlights).length;
-  const summary = el("p", "home-summary");
-  const where = projName();
-  if (!papers.length) {
-    summary.append(projOthers().length ? `${projName()} has no papers yet: add one, or Papers → Import from project.`
-      : `${projName()} has no papers yet.`);
-  }
-  else {
-    summary.append(link(plural(papers.length, "paper"), "#/papers"), " and ",
-      link(plural(total, "highlight"), "#/highlights"), ` in ${where}`);
-    summary.append(total ? `, across ${plural(withHl, "paper")}.` : ".");
-  }
-  stats.append(summary);
-  const todo = el("p", "home-todo");
-  if (notStarted) todo.append(link(`${plural(notStarted, "paper")} not started`, "#/papers?show=nohl"));
-  if (missing) todo.append(link(`${plural(missing, "paper")} without a PDF`, "#/papers?show=nopdf"));
-  if (todo.childNodes.length) stats.append(todo);
-
-  // Resume reading: where you stopped, most recent first.
-  const cont = $("#home-continue");
-  cont.innerHTML = "";
-  const recent = Object.entries(mem)
-    .filter(([id]) => lib.byId.has(id))
-    .sort((a, b) => b[1].t - a[1].t)
-    .slice(0, 5); // "up to 5 Resume reading papers" (#62)
-  if (!recent.length) {
-    cont.append(el("p", "muted", papers.length
-      ? "Open a paper and it shows up here, with the page you reached."
-      : "No papers yet — see “Add to your library”."));
-  }
-  for (const [id, r] of recent) {
-    const p = lib.byId.get(id);
-    const a = el("a", "cont");
-    a.href = `#/paper/${encodeURIComponent(id)}${r.page > 1 ? "?page=" + r.page : ""}`;
-    a.append(el("span", "cont-title", p.title || id), el("span", "cont-meta", byline(p)));
-    const bar = el("span", "bar");
-    const fill = el("span", "bar-fill");
-    fill.style.width = r.pages ? Math.max(3, Math.round((100 * r.page) / r.pages)) + "%" : "3%";
-    bar.append(fill);
-    a.append(bar, el("span", "cont-foot",
-      `${r.pages ? `Page ${r.page} of ${r.pages}` : `Page ${r.page}`}, ${timeAgo(r.t).toLowerCase()}`));
-    cont.append(a);
-  }
-
-  const hbox = $("#home-highlights");
-  const pbox = $("#home-papers");
-  try {
-    const [hls, rec] = await Promise.all([ensureHighlights(), api("/api/recent?papers=6&highlights=0")]);
-    if (currentView !== "home") return;
-    hbox.innerHTML = "";
-    if (!hls.length) hbox.append(el("p", "muted", "Select text in a paper and click “+ Highlight”."));
-    for (const h of hls.slice(0, 6)) hbox.append(highlightCard(h, { compact: true }));
-    pbox.innerHTML = "";
-    for (const p of rec.papers || []) {
-      const a = el("a", "mini" + (p.has_pdf ? "" : " nopdf"));
-      a.href = `#/paper/${encodeURIComponent(p.paper_id)}`;
-      a.append(el("span", "mini-title", p.title || p.paper_id),
-        el("span", "mini-meta", `${byline(p)}, ${plural(p.n_highlights, "highlight")}${p.has_pdf ? "" : ", no PDF"}`));
-      pbox.append(a);
-    }
-  } catch (e) {
-    hbox.innerHTML = "";
-    hbox.append(el("p", "muted", "Could not load highlights: " + e.message));
-  }
-}
-
 // ---- Papers ---------------------------------------------------------------------
 
 // `show` is a reading status, `has` a second, independent filter; `flip`
@@ -4069,10 +3968,17 @@ function renderPapers() {
     const td = el("td", "empty", lib.papers.length ? "No papers match."
       : projOthers().length ? `No papers in ${projName()} yet: Add paper, or Import from project.`
         : "No papers yet. Add paper, or run `monal fetch \"your topic\"` or `monal seed`.");
-    td.colSpan = 6;
+    td.colSpan = 5;
     tr.append(td);
     body.append(tr);
+    renderTimeline();
+    renderPaperDetail();
     return;
+  }
+  // The pane shows a paper unless you closed it: the one picked, else the one read last.
+  if (!papersView.detail && !pdClosed()) {
+    const last = Object.entries(mem).filter(([id]) => lib.byId.has(id)).sort((a, b) => b[1].t - a[1].t)[0];
+    papersView.detail = last ? last[0] : rows[0].paper_id;
   }
   for (const p of rows) {
     const tr = el("tr", (p.has_pdf ? "" : "nopdf") + (papersView.detail === p.paper_id ? " selected" : ""));
@@ -4097,20 +4003,266 @@ function renderPapers() {
     const badge = arxivBadge(p.paper_id);
     if (badge) sub.append(" ", badge);
     t.append(sub);
-    const hl = el("td", "num");
+    const hl = el("td", "hl-cell");
     if (p.n_highlights) {
-      const ha = el("a", null, String(p.n_highlights));
+      const ha = el("a", "hl-n", String(p.n_highlights));
       ha.href = "#/highlights?paper=" + encodeURIComponent(p.paper_id);
       ha.setAttribute("aria-label", `${p.n_highlights} highlights in ${p.title || p.paper_id}`);
-      hl.append(ha);
-    } else hl.append(el("span", "muted", "0"));
+      hl.append(ha, hlTicks(p.n_highlights));
+    } else hl.append(el("span", "muted hl-n", "0"));
     const st = el("td", "status-cell");
     st.append(statusSelect(p, () => renderPapers()));
-    tr.append(t, el("td", "col-year num muted", p.year ? String(p.year) : "—"), st, hl,
-      el("td", "muted nowrap", timeAgo(opened(p))), rowMenuCell(p));
+    tr.append(t, st, pageCell(mem[p.paper_id]), hl, rowMenuCell(p));
     body.append(tr);
   }
+  renderTimeline();
   renderPaperDetail();
+}
+
+// "3 of 39" and a bar: how far you've read, from where the reader left you.
+function pageCell(m) {
+  const td = el("td", "page-cell");
+  if (!m || !m.page) { td.append(el("span", "muted", "—")); td.title = "Not opened yet"; return td; }
+  td.append(el("span", "page-n", m.pages ? `${m.page} of ${m.pages}` : `p. ${m.page}`));
+  const bar = el("span", "page-bar");
+  const fill = el("span", "page-fill");
+  fill.setAttribute("style", `width: ${m.pages ? Math.max(4, Math.round((100 * m.page) / m.pages)) : 4}%`);
+  bar.append(fill);
+  td.append(bar);
+  td.title = `Last opened ${timeAgo(m.t).toLowerCase()}`;
+  return td;
+}
+
+// One tick per highlight, up to 12, so a column of them reads as a bar chart.
+function hlTicks(n) {
+  const box = el("span", "hl-ticks");
+  box.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < Math.min(n, 12); i++) box.append(el("span", "hl-tick"));
+  if (n > 12) box.append(el("span", "hl-more", "+"));
+  return box;
+}
+
+// ---- the timeline: topics by year -----------------------------------------------
+// Each paper a circle in its topic's row (from the topic map) and its year's
+// column: hollow to read, half to skimmed, solid read; its size how many
+// highlights it has. Suggested papers dashed, in the row of the papers citing
+// them. Names only where they fit: the paper picked and the biggest in a row.
+const tlView = { map: null, loading: false, failed: false, key: "" };
+const TL_LEFT = 170, TL_ROW = 84, TL_TOP = 12;
+
+async function loadTimelineMap() {
+  const key = lib.papers.map((p) => p.paper_id).join(",");
+  if (tlView.loading || (tlView.key === key && (tlView.map || tlView.failed))) return;
+  tlView.loading = true;
+  tlView.key = key;
+  try { tlView.map = await api("/api/map"); tlView.failed = false; }
+  catch (e) { tlView.map = null; tlView.failed = true; }
+  tlView.loading = false;
+  if (currentView === "papers") renderTimeline();
+}
+
+const tlTopic = (label) => {
+  const s = String(label || "").split(/,\s*/).slice(0, 2).join(", ");
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Other";
+};
+
+function renderTimeline() {
+  const box = $("#papers-tl-chart");
+  if (!box) return;
+  const sec = $("#papers-timeline");
+  const papers = lib.papers;
+  if (!papers.length || papersView.tab !== "library") { sec.setAttribute("hidden", ""); return; }
+  sec.removeAttribute("hidden");
+  loadTimelineMap();
+  const map = tlView.map;
+  // Rows: the topic map's clusters, biggest first; without a map, one row.
+  const clusterOf = new Map((map && map.papers || []).map((x) => [x.paper_id, x.cluster]));
+  const clusters = map && map.clusters && map.clusters.length
+    ? map.clusters.slice().sort((a, b) => b.size - a.size) : [{ id: -1, label: "Your papers" }];
+  const rowOf = (pid) => {
+    const c = clusterOf.get(pid);
+    const i = clusters.findIndex((x) => x.id === c);
+    return i < 0 ? 0 : i;
+  };
+  const years = papers.map((p) => p.year).filter((y) => Number.isFinite(y));
+  const undated = papers.some((p) => !Number.isFinite(p.year));
+  const y0 = years.length ? Math.min(...years) : new Date().getFullYear();
+  const y1 = years.length ? Math.max(...years) : y0;
+  const cols = [];
+  for (let y = y0; y <= y1; y++) cols.push(y);
+  if (undated) cols.push("n.d.");
+  $("#papers-h").textContent = years.length ? (y0 === y1 ? `Your literature, ${y0}` : `Your literature, ${y0} to ${y1}`) : "Your literature";
+  // Drawn at the width it is shown, so its text is the size of the page's.
+  const TL_W = Math.max(520, Math.round(box.clientWidth || 1000));
+  const colW = (TL_W - TL_LEFT - 10) / Math.max(cols.length, 1);
+  const xOf = (y) => TL_LEFT + colW * (cols.indexOf(Number.isFinite(y) ? y : "n.d.") + 0.5);
+  const H = TL_TOP + clusters.length * TL_ROW + 34;
+  box.textContent = "";
+  const svg = inkPadSvgEl("svg", { viewBox: `0 0 ${TL_W} ${H}`, class: "tl-svg", role: "group",
+    "aria-label": `Your papers by topic and year, ${papers.length} of them` });
+  box.append(svg);
+  // The grid: a band per topic, a line per year.
+  clusters.forEach((c, i) => {
+    const y = TL_TOP + i * TL_ROW;
+    inkPadSvgEl("rect", { x: TL_LEFT, y, width: TL_W - TL_LEFT - 10, height: TL_ROW, class: "tl-band" + (i % 2 ? " alt" : "") }, svg);
+    const t = inkPadSvgEl("text", { x: 0, y: y + TL_ROW / 2 + 5, class: "tl-topic" }, svg);
+    t.textContent = tlTopic(c.label).slice(0, 22);
+  });
+  cols.forEach((c, i) => {
+    const x = TL_LEFT + colW * (i + 0.5);
+    inkPadSvgEl("line", { x1: x, x2: x, y1: TL_TOP, y2: TL_TOP + clusters.length * TL_ROW, class: "tl-grid" }, svg);
+    const t = inkPadSvgEl("text", { x, y: H - 10, class: "tl-year", "text-anchor": "middle" }, svg);
+    t.textContent = String(c);
+  });
+  // Papers in a row and year stack around the row's middle.
+  const groups = new Map();
+  const put = (key, item) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(item); };
+  for (const p of papers) put(`${rowOf(p.paper_id)}|${Number.isFinite(p.year) ? p.year : "nd"}`, { p });
+  for (const sgt of (map && map.suggested) || []) {
+    if (!Number.isFinite(sgt.year) || sgt.year < y0 || sgt.year > y1) continue;
+    const via = (sgt.via || []).find((pid) => clusterOf.has(pid));
+    if (via == null) continue;
+    put(`${rowOf(via)}|${sgt.year}`, { sgt });
+  }
+  const rOf = (p) => Math.min(17, 7 + Math.sqrt(p.n_highlights || 0) * 2.6);
+  // Names: the picked paper, and the two with most highlights in each row.
+  const named = new Set([papersView.detail]);
+  clusters.forEach((_, i) => papers.filter((p) => rowOf(p.paper_id) === i)
+    .sort((a, b) => (b.n_highlights || 0) - (a.n_highlights || 0)).slice(0, 2).forEach((p) => named.add(p.paper_id)));
+  const surname = (p) => nbSurname((p.authors || [])[0] || p.title || p.paper_id).slice(0, 14);
+  for (const [key, items] of groups) {
+    const [row, yr] = key.split("|");
+    const cx = xOf(yr === "nd" ? NaN : Number(yr));
+    const mid = TL_TOP + Number(row) * TL_ROW + TL_ROW / 2 - 6;
+    const step = Math.min(24, (TL_ROW - 26) / Math.max(items.length - 1, 1));
+    items.sort((a, b) => (a.sgt ? 1 : 0) - (b.sgt ? 1 : 0));
+    items.forEach((it, k) => {
+      const cy = mid + (k - (items.length - 1) / 2) * step;
+      if (it.sgt) {
+        const c = inkPadSvgEl("circle", { cx, cy, r: 6, class: "tl-dot suggested", tabindex: "-1" }, svg);
+        const t = inkPadSvgEl("title", {}, c);
+        t.textContent = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${plural(it.sgt.cited_by_library || 1, "of your papers", "of your papers")}`;
+        c.addEventListener("click", () => setPapersTab("suggested"));
+        return;
+      }
+      const p = it.p;
+      const st = p.status === "cited" ? "read" : p.status || "none";
+      const g = inkPadSvgEl("g", { class: "tl-paper" + (papersView.detail === p.paper_id ? " picked" : ""),
+        tabindex: "0", role: "button", "data-pid": p.paper_id,
+        "aria-label": `${p.title || p.paper_id}, ${p.year || "no year"}, ${STATUS_LABEL[p.status || ""] === "—" ? "no status" : STATUS_LABEL[p.status]}, ${plural(p.n_highlights || 0, "highlight")}` }, svg);
+      const r = rOf(p);
+      if (papersView.detail === p.paper_id) inkPadSvgEl("circle", { cx, cy, r: r + 4, class: "tl-ring" }, g);
+      inkPadSvgEl("circle", { cx, cy, r, class: `tl-dot ${st}` }, g);
+      if (st === "skimmed") inkPadSvgEl("path", { d: `M${cx - r} ${cy}a${r} ${r} 0 0 0 ${2 * r} 0z`, class: "tl-half" }, g);
+      const tt = inkPadSvgEl("title", {}, g);
+      tt.textContent = `${p.title || p.paper_id} (${byline(p)})`;
+      if (named.has(p.paper_id) && items.length <= 3) {
+        const lab = inkPadSvgEl("text", { x: cx + r + (papersView.detail === p.paper_id ? 9 : 5), y: cy + 4, class: "tl-name" + (papersView.detail === p.paper_id ? " picked" : "") }, g);
+        lab.textContent = surname(p);
+      }
+      const pick = () => {
+        showPaperDetail(p.paper_id);
+        const tr = $("#papers-rows").querySelector(`tr[data-pid="${CSS.escape ? CSS.escape(p.paper_id) : p.paper_id}"]`);
+        if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: "nearest" });
+      };
+      g.addEventListener("click", pick);
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    });
+  }
+  const note = $("#papers-tl-note");
+  note.textContent = tlView.failed ? "Topics come from the topic map, which couldn't be made just now."
+    : map && map.mode === "tfidf" ? "Topics are grouped by shared words (Ollama is off); Topic map has more." : "";
+}
+
+
+// ---- what the review uses, and what to do next ------------------------------------
+// Claims and the Synthesis table, read once per visit, to say how a paper's
+// highlights are used and what the review could do next.
+const reviewData = { claims: null, matrix: null, loading: false, key: "" };
+
+function reviewUse() {
+  const key = projView.active + "|" + lib.papers.length;
+  if (reviewData.key !== key && !reviewData.loading) {
+    reviewData.loading = true;
+    reviewData.key = key;
+    // After what asked for it (the paper's own highlights first).
+    setTimeout(() => Promise.all([api("/api/claims").catch(() => null), api("/api/matrix").catch(() => null),
+      ensureHighlights().catch(() => null)]).then(([c, m]) => {
+      reviewData.claims = c;
+      reviewData.matrix = m;
+      reviewData.loading = false;
+      if (currentView === "papers") renderPaperDetail();
+    }), 0);
+    return null;
+  }
+  if (!reviewData.claims && !reviewData.matrix) return null;
+  const claimsByPaper = new Map(), hlUsed = new Map(), tableRows = new Set(), usedHlIds = new Set();
+  for (const c of (reviewData.claims && reviewData.claims.claims) || []) {
+    const seen = new Set();
+    for (const l of c.links || c.evidence || []) {
+      if (!l.paper_id) continue;
+      if (!seen.has(l.paper_id)) { claimsByPaper.set(l.paper_id, (claimsByPaper.get(l.paper_id) || 0) + 1); seen.add(l.paper_id); }
+      if (l.highlight_id) { hlUsed.set(l.paper_id, (hlUsed.get(l.paper_id) || 0) + 1); usedHlIds.add(l.paper_id + "|" + l.highlight_id); }
+    }
+  }
+  for (const r of (reviewData.matrix && reviewData.matrix.rows) || []) {
+    if (Object.values(r.cells || {}).some((c) => c && String(c.value || "").trim())) tableRows.add(r.paper_id);
+  }
+  const columnTags = new Set(((reviewData.matrix && reviewData.matrix.columns) || []).map((c) => c.tag).filter(Boolean));
+  return { claimsByPaper, hlUsed, tableRows, usedHlIds, columnTags,
+    nClaims: ((reviewData.claims && reviewData.claims.claims) || []).length };
+}
+
+// Up to three next steps, from the project's own data, each a link that does it.
+function nextSteps() {
+  const out = [];
+  const use = reviewUse();
+  const hls = lib.highlights || [];
+  const byTag = new Map();
+  for (const h of hls) for (const t of h.tags || []) {
+    if (!byTag.has(t)) byTag.set(t, []);
+    byTag.get(t).push(h);
+  }
+  if (use) {
+    const claimHls = (byTag.get("claim") || []).filter((h) => !use.usedHlIds.has(h.paper_id + "|" + h.id));
+    if (claimHls.length) {
+      const first = lib.byId.get(claimHls[0].paper_id);
+      out.push({ title: use.nClaims ? "Turn tagged highlights into claims" : "Make your first claim",
+        text: claimHls.length === 1 && first ? `One highlight in ${byline(first)} is tagged “claim”`
+          : `${plural(claimHls.length, "highlight")} are tagged “claim” and in no claim yet`, href: "#/claims" });
+    } else if (!use.nClaims && hls.length >= 3) {
+      out.push({ title: "Make your first claim", text: "Gather the papers that support or challenge an idea", href: "#/claims" });
+    }
+    const spread = [...byTag.entries()].filter(([t, list]) => t !== "claim" && !use.columnTags.has(t)
+      && new Set(list.map((h) => h.paper_id)).size >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 2);
+    if (spread.length) {
+      out.push({ title: "Fill the synthesis table", href: "#/matrix",
+        text: spread.length === 1 ? `“${spread[0][0]}” can become a column` : `“${spread[0][0]}” and “${spread[1][0]}” can each become a column` });
+    }
+  }
+  const n = sgView.items ? sgView.items.length : 0;
+  if (n) out.push({ title: `Review ${plural(n, "suggested paper")}`, text: "Your papers cite them and you don't have them yet", tab: "suggested" });
+  const bare = lib.papers.filter((p) => !(p.authors || []).length || !p.year);
+  if (bare.length) out.push({ title: `Complete ${plural(bare.length, "paper")}' details`, text: "Author or year missing, so citations come out wrong", pick: bare[0].paper_id });
+  const nopdf = lib.papers.filter((p) => !p.has_pdf).length;
+  if (nopdf) out.push({ title: `Find ${plural(nopdf, "missing PDF")}`, text: "Papers you can't open in the reader yet", href: "#/papers?has=nopdf" });
+  return out.slice(0, 3);
+}
+
+function renderNextSteps(box) {
+  const steps = nextSteps();
+  if (!steps.length) return;
+  const sec = el("section", "pd-next");
+  sec.append(el("h3", "pd-next-h", "Next in your review"));
+  for (const st of steps) {
+    const a = el("a", "pd-step");
+    a.href = st.href || (st.tab ? "#/papers/suggested" : "#/papers");
+    a.append(el("span", "pd-step-t", st.title), el("span", "pd-step-p", st.text));
+    if (st.tab) a.addEventListener("click", (e) => { e.preventDefault(); setPapersTab(st.tab); });
+    if (st.pick) a.addEventListener("click", (e) => { e.preventDefault(); showPaperDetail(st.pick); });
+    sec.append(a);
+  }
+  box.append(sec);
 }
 
 // Venues from metadata are often all lower case ("neural information processing
@@ -4235,17 +4387,25 @@ async function copyBibliography() {
   if (!ok) setStatus("could not format the bibliography", "error");
 }
 
+const PD_CLOSED = "monal-pd-closed";
+function pdClosed() { try { return localStorage.getItem(PD_CLOSED) === "1"; } catch (e) { return false; } }
+function setPdClosed(v) { try { if (v) localStorage.setItem(PD_CLOSED, "1"); else localStorage.removeItem(PD_CLOSED); } catch (e) { /* not kept */ } }
+
 function showPaperDetail(paperId) {
   papersView.detail = paperId;
+  setPdClosed(false);
   document.querySelectorAll("#papers-rows tr[data-pid]").forEach((tr) =>
     tr.classList.toggle("selected", tr.dataset.pid === paperId));
   renderPaperDetail();
+  renderTimeline();
 }
 
 function closePaperDetail() {
   papersView.detail = null;
+  setPdClosed(true);
   document.querySelectorAll("#papers-rows tr.selected").forEach((tr) => tr.classList.remove("selected"));
   renderPaperDetail();
+  renderTimeline();
 }
 
 async function renderPaperDetail() {
@@ -4255,15 +4415,32 @@ async function renderPaperDetail() {
   const p = papersView.detail && lib.byId.get(papersView.detail);
   if (!p) {
     papersView.detail = null;
-    box.hidden = true;
     box.innerHTML = "";
-    layout.classList.remove("has-detail");
+    // Closed, the pane keeps the next steps when there are any.
+    if (papersView.tab === "library" && lib.papers.length && !pdClosed()) {
+      box.hidden = false;
+      layout.classList.add("has-detail");
+      renderNextSteps(box);
+    } else {
+      box.hidden = true;
+      layout.classList.remove("has-detail");
+    }
     return;
   }
   box.hidden = false;
   layout.classList.add("has-detail");
   box.innerHTML = "";
   const title = p.title || p.paper_id;
+
+  // A first page in miniature: the paper as you'd find it on your desk.
+  const cover = el("a", "pd-cover");
+  cover.href = paperHref(p);
+  cover.setAttribute("aria-label", `Open ${title}`);
+  const sheet = el("span", "pd-sheet");
+  sheet.append(el("span", "pd-sheet-title", title), el("span", "pd-sheet-by", byline(p)));
+  for (let i = 0; i < 7; i++) sheet.append(el("span", "pd-sheet-line" + (i < Math.min(3, p.n_highlights || 0) ? " marked" : "")));
+  cover.append(sheet);
+  box.append(cover);
 
   const head = el("div", "pd-head");
   const hd = el("div");
@@ -4283,9 +4460,8 @@ async function renderPaperDetail() {
   const mem = readingMemory()[p.paper_id];
   const acts = el("div", "pd-acts");
   if (p.has_pdf) {
-    const open = el("a", "pd-open", "Open in Reader");
+    const open = el("a", "pd-open", mem && mem.page > 1 ? `Continue on page ${mem.page}` : "Open in Reader");
     open.href = paperHref(p) + (mem && mem.page > 1 ? `?page=${mem.page}` : "");
-    if (mem && mem.page > 1) open.append(el("span", "muted", ` at p. ${mem.page}`));
     acts.append(open);
   } else {
     if (canFetchPdf(p)) {
@@ -4307,11 +4483,31 @@ async function renderPaperDetail() {
   acts.append(cite);
   box.append(acts);
 
-  // Where you are with it, in a sentence rather than three tiles.
-  const facts = [plural(p.n_highlights || 0, "highlight")];
-  if (mem && mem.pages) facts.push(plural(mem.pages, "page"));
-  const opened = mem && mem.t ? `Last opened ${timeAgo(mem.t).toLowerCase()}.` : "Not opened yet.";
-  box.append(el("p", "pd-facts", `${facts.join(", ")}. ${opened}`));
+  // Where you are with it: venue, topic, reading, claims.
+  const dl = el("dl", "pd-dl");
+  const row = (k, v) => { dl.append(el("dt", null, k), el("dd", null, v)); };
+  if (p.venue) row("Venue", displayVenue(p.venue));
+  const mp = tlView.map && (tlView.map.papers || []).find((x) => x.paper_id === p.paper_id);
+  const cl = mp && (tlView.map.clusters || []).find((c) => c.id === mp.cluster);
+  if (cl) row("Topic", tlTopic(cl.label));
+  const reading = [STATUS_LABEL[p.status || ""] === "—" ? "No status" : STATUS_LABEL[p.status]];
+  if (mem && mem.page) reading.push(mem.pages ? `page ${mem.page} of ${mem.pages}` : `page ${mem.page}`);
+  row("Reading", reading.join(", ") + (mem && mem.t ? `; opened ${timeAgo(mem.t).toLowerCase()}` : "; not opened yet"));
+  const use = reviewUse();
+  const inClaims = use ? use.claimsByPaper.get(p.paper_id) || 0 : null;
+  if (use) row("In claims", inClaims ? plural(inClaims, "claim") : "None");
+  box.append(dl);
+  // A nudge when its highlights aren't working for the review yet.
+  if (use && p.n_highlights) {
+    const usedHl = use.hlUsed.get(p.paper_id) || 0;
+    const inTable = use.tableRows.has(p.paper_id);
+    const nudge = el("div", "pd-nudge");
+    nudge.append(el("strong", null, plural(p.n_highlights, "highlight")));
+    nudge.append(el("p", null, usedHl || inTable
+      ? `${usedHl ? `${plural(usedHl, "highlight")} in a claim` : "None in a claim yet"}${inTable ? "; it has a row in the Synthesis table" : ""}.`
+      : `You have ${plural(p.n_highlights, "highlight")} here and haven't used any of them in a claim or a table yet.`));
+    box.append(nudge);
+  }
 
   const st = el("div", "pd-sec");
   const stl = el("label", "pd-label", "Reading status");
@@ -4344,6 +4540,7 @@ async function renderPaperDetail() {
   mapLink.href = "#/map";
   links.append(mapLink, el("span", "muted", `Cite key ${p.paper_id}`));
   box.append(links);
+  renderNextSteps(box);
 
   if (!p.n_highlights) { hlSec.append(el("p", "muted small", "No highlights yet.")); return; }
   let full = papersView.full.get(p.paper_id);
@@ -13254,7 +13451,6 @@ function cmdkActions(q, actionsOnly) {
     acts.push({ label: "Export this paper as an annotated PDF", run: () => exportAnnotatedPdf(state.paper.paper_id) });
   }
   acts.push(
-    { label: "Go to Home", run: go("#/home") },
     { label: "Go to Papers", run: go("#/papers") },
     { label: "Go to Highlights", run: go("#/highlights") },
     { label: "Go to Suggested reading", run: go("#/papers/suggested") },
@@ -13604,18 +13800,6 @@ function cycleTheme() {
 
 // ---- Wire up ---------------------------------------------------------------
 
-$("#spaces").addEventListener("click", (e) => {
-  const b = e.target.closest && e.target.closest("[data-space]");
-  if (b) setSpace(b.dataset.space);
-});
-$("#spaces").addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  e.preventDefault();
-  const next = SPACES[(SPACES.findIndex(([n]) => n === currentSpace()) + 1) % SPACES.length];
-  setSpace(next[0]);
-  $(next[1]).focus();
-});
-
 setTheme(currentTheme()); // sync the button label with the already-applied theme
 $("#theme").addEventListener("click", cycleTheme);
 
@@ -13730,6 +13914,39 @@ function openHighlightSearch() {
 
 // Papers page controls.
 $("#papers-q").addEventListener("input", (e) => { papersView.q = e.target.value; renderPapers(); });
+// The timeline follows its column's width (the pane opening, the window).
+if (typeof ResizeObserver !== "undefined") {
+  let tlW = 0;
+  new ResizeObserver((entries) => {
+    const w = Math.round(entries[0].contentRect.width);
+    if (Math.abs(w - tlW) > 24 && currentView === "papers") { tlW = w; renderTimeline(); }
+  }).observe($("#papers-tl-chart"));
+}
+$("#papers-more").addEventListener("click", () => {
+  const m = $("#papers-more-menu"), open = m.hasAttribute("hidden");
+  if (open) m.removeAttribute("hidden"); else m.setAttribute("hidden", "");
+  $("#papers-more").setAttribute("aria-expanded", String(open));
+});
+$("#papers-more-menu").addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest("button")) {
+    $("#papers-more-menu").setAttribute("hidden", "");
+    $("#papers-more").setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("pointerdown", (e) => {
+  const m = $("#papers-more-menu");
+  if (m.hasAttribute("hidden") || (e.target && e.target.closest && e.target.closest(".ph-more-wrap"))) return;
+  m.setAttribute("hidden", "");
+  $("#papers-more").setAttribute("aria-expanded", "false");
+});
+$("#ph-newnote").addEventListener("click", () => {
+  const b = $("#ph-newnote");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: "Typed note", hint: "Markdown: citations, math, sketches; to Word, PDF or LaTeX", fn: () => { location.hash = "#/notes"; newNote("md"); } },
+    { label: "Handwritten note", hint: "Pages to write and draw on with a pen; to PDF", fn: () => { location.hash = "#/notes"; newNote("ink"); } },
+  ]);
+});
 $("#papers-has").addEventListener("change", (e) => {
   papersView.has = e.target.value;
   syncPapersHash();
