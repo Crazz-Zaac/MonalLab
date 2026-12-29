@@ -54,8 +54,13 @@ def test_a_project_holds_some_papers_and_the_library_all_of_them(proj):
 
     summary = c.get("/api/projects").json()
     assert summary["active"] == "gnn-survey" and summary["library"]["papers"] == 3
-    assert summary["projects"] == [{"id": "gnn-survey", "name": "GNN survey",
-                                    "created_at": made["created_at"], "papers": 1}]
+    (one,) = summary["projects"]
+    assert {k: one[k] for k in ("id", "name", "created_at", "papers", "notes")} == {
+        "id": "gnn-survey", "name": "GNN survey", "created_at": made["created_at"],
+        "papers": 1, "notes": 0}
+    assert one["updated_at"]  # project.json at least
+    c.post("/api/notes", json={"title": "Plan"})
+    assert c.get("/api/projects").json()["projects"][0]["notes"] == 1
 
     # Adding and removing papers changes the list, not the library.
     c.patch("/api/projects/gnn-survey", json={"add": ["he2016resnet"], "remove": ["kipf2017semi"]})

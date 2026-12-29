@@ -504,10 +504,10 @@ def _restore_project(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]
 
 
 def delete_note(project: Any, name: str) -> dict[str, Any]:
-    """Move a notebook note to the trash (#75), from the active project."""
-    from ..storage import notebook
+    """Move a note to the trash (#75), from the active project."""
+    from ..storage import notes
 
-    note = notebook.get(project, name)
+    note = notes.get(project, name)
     now = datetime.now(timezone.utc)
     entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-note-{name}"
     manifest = {"entry": entry, "kind": "note", "item_id": name, "title": note["title"],
@@ -515,17 +515,17 @@ def delete_note(project: Any, name: str) -> dict[str, Any]:
     dest = trash_root(project) / entry
     dest.mkdir(parents=True)
     (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    notebook.move_out(project, name, dest / "note")
+    notes.move_out(project, name, dest / "note")
     return manifest
 
 
 def _restore_note(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
-    from ..storage import notebook
+    from ..storage import notes
 
     name = m.get("item_id") or ""
     with project.using(m.get("project") or ""):
         try:
-            dst = notebook._path(project, name)
+            dst = notes._path(project, name)
         except KeyError as e:
             raise TrashError(f"not a note name: {name}") from e
         if dst.exists():

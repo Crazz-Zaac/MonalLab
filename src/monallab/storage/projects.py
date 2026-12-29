@@ -131,14 +131,37 @@ def include(project: Any, paper_ids: list[str]) -> None:
         update(project, project.active, add=list(paper_ids))
 
 
+def _activity(ws: Path) -> tuple[int, str]:
+    """A workspace's notes and when anything in it was last changed: its notes,
+    table, claims, credits, experiments, datasets, project.json."""
+    notes = ws / "notes" if (ws / "notes").is_dir() else ws / "notebook"
+    n = sum(1 for f in notes.glob("*.md")) if notes.is_dir() else 0
+    paths = [ws / PROJECT_FILE, ws / "matrix.json", ws / "claims.json", ws / "credits.json"]
+    for sub in ("experiments", "datasets"):
+        if (ws / sub).is_dir():
+            paths += list((ws / sub).glob("*.json"))
+    if notes.is_dir():
+        paths += list(notes.glob("*.md"))
+    stamps = [p.stat().st_mtime for p in paths if p.is_file()]
+    if not stamps:
+        return n, ""
+    return n, datetime.fromtimestamp(max(stamps), timezone.utc).isoformat(timespec="seconds")
+
+
 def summary(project: Any) -> dict[str, Any]:
-    """The projects, with paper counts, and which one is active."""
+    """The projects, with their papers and notes and when each was last
+    worked on, and which one is active."""
     on_disk = {sc.stem for sc, _t in project.iter_sidecars()}
+    lib_notes, lib_when = _activity(project.root)
+    out = []
+    for p in list_projects(project):
+        n, when = _activity(project.root / PROJECTS_DIR / p["id"])
+        out.append({"id": p["id"], "name": p["name"], "created_at": p["created_at"],
+                    "papers": sum(1 for x in p["papers"] if x in on_disk), "notes": n,
+                    "updated_at": when})
     return {"active": project.active,
-            "library": {"papers": len(on_disk)},
-            "projects": [{"id": p["id"], "name": p["name"], "created_at": p["created_at"],
-                          "papers": sum(1 for x in p["papers"] if x in on_disk)}
-                         for p in list_projects(project)]}
+            "library": {"papers": len(on_disk), "notes": lib_notes, "updated_at": lib_when},
+            "projects": out}
 
 
 def folder(project: Any, pid: str) -> Path:

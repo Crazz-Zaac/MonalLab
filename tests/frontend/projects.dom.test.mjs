@@ -27,8 +27,8 @@ async function app({ active = "survey", inProject = ["kipf2017semi"] } = {}) {
     sent.push(`${m} ${url}${body ? " " + JSON.stringify(body) : ""}`);
     if (url === "/api/projects" && m === "GET") {
       return ok({ active, library: { papers: 3 }, projects: [
-        { id: "survey", name: "GNN survey", created_at: "x", papers: members.length },
-        { id: "thesis", name: "Thesis", created_at: "x", papers: 0 }] });
+        { id: "survey", name: "GNN survey", created_at: "x", papers: members.length, notes: 3, updated_at: "" },
+        { id: "thesis", name: "Thesis", created_at: "x", papers: 0, notes: 0, updated_at: "" }] });
     }
     if (url === "/api/projects" && m === "POST") return ok({ id: "grant", name: body.name, papers: [] });
     if (url.startsWith("/api/projects/") && m === "PATCH") {
@@ -45,35 +45,51 @@ async function app({ active = "survey", inProject = ["kipf2017semi"] } = {}) {
   await h.settle(5);
   return { h, sent, reloads: () => reloaded };
 }
-const items = (h) => [...h.$$("#proj-menu button")].map((b) => `${b.getAttribute("aria-checked") || "-"} ${b.textContent}`);
+const cards = (h) => [...h.$$("#proj-cards .proj-card")].map((c) =>
+  `${c.getAttribute("aria-current") === "true" ? "*" : "-"} ${c.textContent}`);
 
-test("the heading names the project in use; its menu lists the library and every project", async () => {
+test("the strip shows the project's initials; the menu's heading its name and what it holds", async () => {
   const { h } = await app();
+  assert.equal(h.$("#proj-mono").textContent, "GS");
+  assert.match(h.$("#proj-mono").getAttribute("style"), /--pc: var\(--swatch-/);
+  assert.equal(h.$("#proj-tile-label").textContent, "GNN survey");
+  assert.equal(h.$("#proj-tile").getAttribute("aria-label"), "Project: GNN survey. Projects");
+  assert.equal(h.$("#proj-k").textContent, "Project");
   assert.equal(h.$("#proj-name").textContent, "GNN survey");
-  h.$("#proj-btn").click();
-  assert.equal(h.$("#proj-menu").hasAttribute("hidden"), false);
-  assert.equal(h.$("#proj-btn").getAttribute("aria-expanded"), "true");
-  assert.deepEqual(items(h), ["false Whole library3", "true GNN survey1", "false Thesis0",
-    "- New project…", "- Rename this project…", "- Delete this project…"]);
+  assert.equal(h.$("#proj-sub").textContent, "1 paper · 3 notes");
   assert.equal(h.$("#papers-fromlib").hasAttribute("hidden"), false, "a project takes papers from the library");
 });
 
-test("choosing another project keeps it in a cookie and reloads, on Home", async () => {
+test("the Projects panel shows a card for the library and each project, the one in use marked", async () => {
+  const { h } = await app();
+  h.$("#proj-tile").click();
+  assert.equal(h.$("#proj-panel").hasAttribute("open"), true);
+  assert.deepEqual(cards(h), [
+    "- Whole library3 papers · 0 notes",
+    "* GSGNN survey1 paper · 3 notesIn useRename…Delete…",
+    "- THThesis0 papers · 0 notes",
+    "- ＋ New project"]);
+});
+
+test("opening another project keeps it in a cookie and reloads, on Home", async () => {
   const { h, reloads } = await app();
   h.$("#proj-btn").click();
-  [...h.$$("#proj-menu button")].find((b) => b.textContent.startsWith("Thesis")).click();
+  [...h.$$("#proj-cards .proj-card-open")].find((b) => b.textContent.includes("Thesis")).click();
   assert.match(h.document.cookie || "", /monal_project=thesis/);
   assert.equal(h.win.location.hash, "#/home");
   assert.equal(reloads(), 1);
-  assert.equal(h.$("#proj-menu").hasAttribute("hidden"), true);
+  assert.equal(h.$("#proj-panel").hasAttribute("open"), false);
 });
 
-test("the whole library has no project actions and no Add from library", async () => {
+test("the whole library has a library tile, no project actions and no Add from library", async () => {
   const { h } = await app({ active: "" });
   assert.equal(h.$("#proj-name").textContent, "Whole library");
+  assert.equal(h.$("#proj-k").textContent, "Library");
+  assert.equal(h.$("#proj-tile-label").textContent, "Library");
   assert.equal(h.$("#papers-fromlib").hasAttribute("hidden"), true);
-  h.$("#proj-btn").click();
-  assert.deepEqual(items(h).slice(-1), ["- New project…"]);
+  h.$("#proj-tile").click();
+  assert.equal(cards(h)[0].startsWith("* Whole library"), true);
+  assert.equal(cards(h).some((c) => c.includes("Rename")), false);
 });
 
 test("Add from library lists the library's other papers and adds the ticked ones", async () => {

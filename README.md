@@ -209,8 +209,10 @@ Synthesis table, Argument map, figure credits, experiment log and datasets. The
 paper list, highlights, search, topic map and `.bib` export follow the project
 in use; the whole library is always one click away.
 
-- In the app: the name at the top of the menu is the project in use; it lists
-  the others, makes a new one, renames or deletes this one. **Add from library**
+- In the app: the tile under the logo (the project's initials on its colour) and the
+  heading of the menu show the project in use and what it holds; either opens the
+  Projects panel: a card for the whole library and each project, New project, and
+  Rename or Delete for the one in use. **Add from library**
   (Papers) puts papers you already have into it; a paper's ⋯ menu takes it out
   again (it stays in the library). A paper added while a project is open joins it.
 - On disk: `projects/<id>/project.json` (its name and papers) beside its own
@@ -227,18 +229,18 @@ monal project list
 monal --project "" list             # the whole library, once
 ```
 
-## Notebook
+## Notes
 
-Each project has a notebook (Literature → Notebook): notes and drafts in
-Markdown, one plain `.md` file each in `notebook/` (in a project,
-`projects/<id>/notebook/`), written on the left and shown on the right.
+Each project has its notes (Literature → Notes): notes and drafts in
+Markdown, one plain `.md` file each in `notes/` (in a project,
+`projects/<id>/notes/`), written on the left and shown on the right.
 
 - `[@kipf2017semi]`, `[@kipf2017semi, p. 3]` or `[see @a; @b]` cite papers (pandoc's
   syntax), shown as "(Kipf & Welling, 2017, p. 3)"; `$…$` and `$$…$$` are math (KaTeX).
 - **Insert a highlight** puts in a quote whose citation links back to the highlight;
-  **To notebook** on a highlight, **Notebook** on a figure in the reader and **Add to the
-  notebook** in Visualization's Save annotated do the same from where you are, the
-  pictures kept in `notebook/assets/` with a line saying where they came from.
+  **To notes** on a highlight or a figure in the reader and **Add to Notes** in
+  Visualization's Save annotated do the same from where you are, the pictures kept in
+  `notes/assets/` with a line saying where they came from.
 - Export: the `.md` as written, a `.bib` of the papers it cites, or LaTeX: a zip with
   the `.tex` (via [pandoc](https://pandoc.org), when installed), `refs.bib` and its
   pictures, ready for `pdflatex` and `bibtex`.

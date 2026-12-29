@@ -23,11 +23,12 @@ test("the highlight fills and the CSS swatches come from HL_SOLID", async () => 
     ["#ffd54a", "#78dc78", "#78b4ff", "#ff8cbe", "#ffaa5a"]);
 });
 
-test("beside the logo, the menu's heading names the project in use and opens the list (#76)", async () => {
+test("the project in use is in the strip and heads the menu (#76)", async () => {
   const h = load();
   await h.settle(5);
   assert.equal(h.$(".navmenu .brand"), null, "no second home link");
-  assert.equal(h.$("#proj-btn").getAttribute("aria-haspopup"), "menu");
+  assert.equal(h.$("#proj-tile").getAttribute("aria-haspopup"), "dialog");
+  assert.equal(h.$("#proj-tile-label").textContent, "Library");
   assert.equal(h.$("#proj-name").textContent, "Whole library");
   assert.equal(h.$(".brand-mark").getAttribute("aria-label"), "MonalLab home");
 });

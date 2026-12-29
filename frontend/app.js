@@ -564,6 +564,7 @@ const lib = {
 async function refreshLibrary() {
   lib.papers = await api("/api/papers");
   lib.byId = new Map(lib.papers.map((p) => [p.paper_id, p]));
+  projCount("papers", lib.papers.length);
   lib.highlights = null; // counts may have changed; refetch lazily
   const total = lib.papers.reduce((n, p) => n + (p.n_highlights || 0), 0);
   $("#nav-papers").textContent = lib.papers.length || "";
@@ -646,7 +647,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "notebook", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
+const VIEWS = ["home", "papers", "highlights", "map", "matrix", "claims", "notes", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
 // Views of the Experiments space (#158); the rest are Literature.
 const EXP_VIEWS = new Set(["experiments", "datasets", "visualization"]);
 let currentView = null;
@@ -671,7 +672,7 @@ function parseRoute() {
     };
   }
   if (parts[0] === "vision") return { view: "vision", id: parts[1] || null, params };
-  if (parts[0] === "notebook") return { view: "notebook", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
+  if (parts[0] === "notes" || parts[0] === "notebook") return { view: "notes", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   return { view: VIEWS.includes(parts[0]) ? parts[0] : "home", params };
 }
@@ -719,7 +720,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", notebook: "Notebook", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", notes: "Notes", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · ${projView.active ? projName() + " · " : ""}MonalLab`;
 }
 
@@ -774,7 +775,7 @@ async function route() {
   } else if (r.view === "map") {
     // Status and tags change elsewhere; the server's layout cache makes this cheap.
     mapView.data = null;
-  } else if (r.view === "notebook") {
+  } else if (r.view === "notes") {
     nb.want = r.id;
   } else if (r.view === "claims") {
     // Evidence is resolved against highlights that may have changed: refetch,
@@ -798,7 +799,7 @@ function renderCurrentView() {
   else if (currentView === "matrix") renderMatrixView();
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
-  else if (currentView === "notebook") renderNotebookView();
+  else if (currentView === "notes") renderNotesView();
   else if (currentView === "experiments") renderExperimentsView();
   else if (currentView === "datasets") renderDatasetsView();
   else if (currentView === "trash") renderTrashView();
@@ -823,14 +824,64 @@ async function loadProjects() {
     projView.active = r.active || "";
     projView.projects = r.projects || [];
     projView.library = (r.library && r.library.papers) || 0;
+    projView.libNotes = (r.library && r.library.notes) || 0;
+    projView.libUpdated = (r.library && r.library.updated_at) || "";
     projView.loaded = true;
   } catch (e) { /* one library, as before */ }
   syncProjectUi();
 }
 
+// A project's colour, from its id: one of the highlight colours, so it reads
+// in every theme. Its initials: of its first two words ("GNN survey" -> GS).
+const PROJ_COLOURS = ["blue", "green", "orange", "pink", "yellow"];
+function projColour(id) {
+  let h = 0;
+  for (const c of String(id || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `var(--swatch-${PROJ_COLOURS[h % PROJ_COLOURS.length]})`;
+}
+function projInitials(name) {
+  const w = String(name || "").split(/[\s_-]+/).filter((x) => /[\p{L}\p{N}]/u.test(x));
+  const s = w.length > 1 ? w[0][0] + w[1][0] : (w[0] || "?").slice(0, 2);
+  return s.toUpperCase();
+}
+const LIB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5h3v14zM9 19V4h3v15zM14.5 19.3 13 6l3-.4 1.5 13.3z"/><path d="M3 20h18"/></svg>';
+
+function projMono(box, id, name) {
+  box.textContent = "";
+  if (id) {
+    box.setAttribute("style", `--pc: ${projColour(id)}`);
+    box.textContent = projInitials(name);
+  } else {
+    box.removeAttribute("style");
+    box.innerHTML = LIB_ICON; // our own markup
+  }
+}
+
+// Keep the heading's counts in step as papers and notes come and go.
+function projCount(key, n) {
+  const cur = projView.projects.find((x) => x.id === projView.active);
+  if (cur) cur[key] = n;
+  else if (key === "papers") projView.library = n;
+  else projView.libNotes = n;
+  if (projView.loaded) syncProjectUi();
+}
+
+const projCounts = (p) => [plural(p.papers || 0, "paper"), plural(p.notes || 0, "note")].join(" · ");
+
 function syncProjectUi() {
-  $("#proj-name").textContent = projName();
-  $("#proj-btn").title = projView.active ? `Project: ${projName()}. Switch project` : "The whole library. Switch to a project";
+  const cur = projView.projects.find((x) => x.id === projView.active);
+  const name = projName();
+  $("#proj-name").textContent = name;
+  $("#proj-k").textContent = cur ? "Project" : "Library";
+  $("#proj-sub").textContent = projCounts(cur || { papers: projView.library, notes: projView.libNotes });
+  const head = $("#proj-btn");
+  if (cur) head.setAttribute("style", `--pc: ${projColour(cur.id)}`); else head.removeAttribute("style");
+  const switchTip = projView.projects.length ? "Open another project, or start one" : "Start a project";
+  head.title = `${cur ? "Project" : "The whole library"}: ${name}. ${switchTip}`;
+  try { projMono($("#proj-mono"), cur ? cur.id : "", name); } catch (e) { /* a DOM without HTML parsing (tests) */ }
+  $("#proj-tile-label").textContent = cur ? name : "Library";
+  $("#proj-tile").title = head.title;
+  $("#proj-tile").setAttribute("aria-label", `${cur ? "Project" : "Library"}: ${name}. Projects`);
   if (projView.active) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
 }
 
@@ -841,47 +892,59 @@ function switchProject(id) {
   location.reload();
 }
 
-function renderProjectMenu() {
-  const box = $("#proj-menu");
+// The Projects panel: the whole library and each project, as cards.
+function renderProjectPanel() {
+  const box = $("#proj-cards");
   box.textContent = "";
-  const item = (label, fn, { n = null, checked = null } = {}) => {
-    const b = el("button", null, label);
-    b.type = "button";
-    b.setAttribute("role", checked == null ? "menuitem" : "menuitemradio");
-    if (checked != null) b.setAttribute("aria-checked", String(checked));
-    if (n != null) b.append(el("span", "proj-n", String(n)));
-    b.addEventListener("click", () => { closeProjectMenu(); fn(); });
-    box.append(b);
-    return b;
+  const card = (id, name, counts, when) => {
+    const cur = id === projView.active;
+    const c = el("div", "proj-card");
+    if (cur) c.setAttribute("aria-current", "true");
+    const open = el("button", "proj-card-open");
+    open.type = "button";
+    const mono = el("span", "proj-mono");
+    mono.setAttribute("aria-hidden", "true");
+    try { projMono(mono, id, name); } catch (e) { /* tests */ }
+    open.append(mono, el("span", "proj-card-name", name),
+      el("span", "proj-card-meta", counts + (when ? ` · edited ${relTime(when)}` : "")));
+    open.title = cur ? "The one in use" : `Open ${name}`;
+    open.addEventListener("click", () => { closeProjectPanel(); if (!cur) switchProject(id); });
+    c.append(open);
+    if (cur) c.append(el("span", "proj-card-now", "In use"));
+    if (cur && id) {
+      const acts = el("div", "proj-card-acts");
+      const b = (label, fn, cls = null) => {
+        const x = el("button", cls, label);
+        x.type = "button";
+        x.addEventListener("click", () => { closeProjectPanel(); fn(); });
+        acts.append(x);
+      };
+      b("Rename…", renameProject);
+      b("Delete…", deleteProject, "danger");
+      c.append(acts);
+    }
+    box.append(c);
   };
-  item("Whole library", () => { if (projView.active) switchProject(""); },
-    { n: projView.library, checked: !projView.active });
-  for (const p of projView.projects) {
-    item(p.name, () => { if (p.id !== projView.active) switchProject(p.id); }, { n: p.papers, checked: p.id === projView.active });
-  }
-  box.append(el("hr"));
-  item("New project…", newProject);
-  if (projView.active) {
-    item("Rename this project…", renameProject);
-    item("Delete this project…", deleteProject);
-  }
+  card("", "Whole library", projCounts({ papers: projView.library, notes: projView.libNotes }), projView.libUpdated);
+  for (const p of projView.projects) card(p.id, p.name, projCounts(p), p.updated_at);
+  const add = el("button", "proj-card proj-card-new", "＋ New project");
+  add.type = "button";
+  add.addEventListener("click", () => { closeProjectPanel(); newProject(); });
+  box.append(add);
 }
 
-const projMenuOpen = () => !$("#proj-menu").hasAttribute("hidden");
-
-function openProjectMenu() {
-  renderProjectMenu();
-  $("#proj-menu").removeAttribute("hidden");
-  $("#proj-btn").setAttribute("aria-expanded", "true");
-  const on = $("#proj-menu").querySelector('[aria-checked="true"]') || $("#proj-menu").querySelector("button");
-  if (on) on.focus();
+function openProjectPanel() {
+  renderProjectPanel();
+  const d = $("#proj-panel");
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+  const first = $("#proj-cards").querySelector('[aria-current="true"] .proj-card-open') || $("#proj-cards").querySelector("button");
+  if (first) first.focus();
 }
 
-function closeProjectMenu(refocus = false) {
-  if (!projMenuOpen()) return;
-  $("#proj-menu").setAttribute("hidden", "");
-  $("#proj-btn").setAttribute("aria-expanded", "false");
-  if (refocus) $("#proj-btn").focus();
+function closeProjectPanel() {
+  const d = $("#proj-panel");
+  if (d.open) { try { d.close(); } catch (e) { /* closed */ } }
+  d.removeAttribute("open");
 }
 
 async function newProject() {
@@ -1000,19 +1063,11 @@ function closeProjectAdd() {
   dlg.removeAttribute("open");
 }
 
-$("#proj-btn").addEventListener("click", (e) => {
-  e.stopPropagation(); // not the click outside that closes it
-  if (projMenuOpen()) closeProjectMenu(); else openProjectMenu();
-});
-$("#proj-menu").addEventListener("click", (e) => e.stopPropagation());
-$("#proj-menu").addEventListener("keydown", (e) => {
-  const items = [...$("#proj-menu").querySelectorAll("button")];
-  const i = items.indexOf(document.activeElement);
-  if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeProjectMenu(true); }
-});
-document.addEventListener("click", () => { if (projMenuOpen()) closeProjectMenu(); });
+$("#proj-btn").addEventListener("click", openProjectPanel);
+$("#proj-tile").addEventListener("click", openProjectPanel);
+$("#proj-panel-close").addEventListener("click", closeProjectPanel);
+$("#proj-panel").addEventListener("keydown", (e) => e.stopPropagation());
+$("#proj-panel").addEventListener("click", (e) => { if (e.target === $("#proj-panel")) closeProjectPanel(); });
 $("#papers-fromlib").addEventListener("click", openProjectAdd);
 $("#proj-add-q").addEventListener("input", renderProjectAdd);
 $("#proj-add-cancel").addEventListener("click", closeProjectAdd);
@@ -1032,8 +1087,8 @@ $("#proj-add-form").addEventListener("submit", async (e) => {
   }
 });
 
-// ---- The notebook (#75) -------------------------------------------------------
-// Markdown notes of the project in use, one file each (notebook/*.md): written
+// ---- Notes (#75) --------------------------------------------------------------
+// Markdown notes of the project in use, one file each (notes/*.md): written
 // on the left, shown on the right. [@key] cites a paper (pandoc's syntax, so a
 // LaTeX export keeps it), $…$ and $$…$$ are math (KaTeX); a highlight goes in
 // as a quote whose citation links back to it, a figure or a plot as a picture
@@ -1046,11 +1101,12 @@ function nbLast() { try { return localStorage.getItem(NB_LAST()) || ""; } catch 
 function setNbLast(name) { try { localStorage.setItem(NB_LAST(), name); } catch (e) { /* not kept */ } }
 
 async function loadNotes() {
-  const r = await api("/api/notebook");
+  const r = await api("/api/notes");
   nb.notes = r.notes || [];
   nb.pandoc = !!r.pandoc;
   nb.folder = r.folder || "";
-  $("#nav-notebook").textContent = nb.notes.length || "";
+  $("#nav-notes").textContent = nb.notes.length || "";
+  projCount("notes", nb.notes.length);
   return nb.notes;
 }
 
@@ -1063,8 +1119,8 @@ async function nbPapers() {
   return nb.all;
 }
 
-async function renderNotebookView() {
-  try { await loadNotes(); } catch (e) { setStatus(featureError(e, "The notebook"), "error"); return; }
+async function renderNotesView() {
+  try { await loadNotes(); } catch (e) { setStatus(featureError(e, "Notes"), "error"); return; }
   await nbPapers();
   const names = nb.notes.map((n) => n.name);
   let name = nb.want && names.includes(nb.want) ? nb.want : null;
@@ -1072,7 +1128,7 @@ async function renderNotebookView() {
   nb.want = null;
   if (name && name !== nb.name) {
     try {
-      const note = await api(`/api/notebook/${encodeURIComponent(name)}`);
+      const note = await api(`/api/notes/${encodeURIComponent(name)}`);
       nb.name = note.name;
       nb.text = note.text;
       $("#nb-text").value = note.text;
@@ -1082,8 +1138,8 @@ async function renderNotebookView() {
   }
   if (nb.name) {
     setNbLast(nb.name);
-    if (location.hash !== "#/notebook/" + nb.name) {
-      try { history.replaceState(null, "", "#/notebook/" + encodeURIComponent(nb.name)); } catch (e) { /* no history */ }
+    if (location.hash !== "#/notes/" + nb.name) {
+      try { history.replaceState(null, "", "#/notes/" + encodeURIComponent(nb.name)); } catch (e) { /* no history */ }
     }
   }
   renderNoteList();
@@ -1107,7 +1163,7 @@ function renderNoteList() {
   for (const n of nb.notes) {
     const li = el("li");
     const a = el("a", null, n.title);
-    a.setAttribute("href", "#/notebook/" + encodeURIComponent(n.name));
+    a.setAttribute("href", "#/notes/" + encodeURIComponent(n.name));
     if (n.name === nb.name) a.setAttribute("aria-current", "page");
     a.append(el("span", "nb-when", relTime(n.updated_at) + (n.cites ? ` · cites ${plural(n.cites, "paper")}` : "")));
     li.append(a);
@@ -1155,7 +1211,7 @@ function renderNoteBar() {
 
 function nbDownload(fmt) {
   const a = el("a");
-  a.setAttribute("href", `/api/notebook/${encodeURIComponent(nb.name)}/export?format=${fmt}`);
+  a.setAttribute("href", `/api/notes/${encodeURIComponent(nb.name)}/export?format=${fmt}`);
   a.setAttribute("download", "");
   document.body.append(a);
   a.click();
@@ -1167,10 +1223,10 @@ async function newNote() {
   if (title == null) return;
   if (nb.saveTimer) await nbSaveNow();
   try {
-    const n = await api("/api/notebook", { method: "POST", headers: { "Content-Type": "application/json" },
+    const n = await api("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title }) });
     nb.name = null;
-    location.hash = "#/notebook/" + encodeURIComponent(n.name);
+    location.hash = "#/notes/" + encodeURIComponent(n.name);
   } catch (e) {
     setStatus("Couldn't create the note: " + e.message, "error");
   }
@@ -1183,11 +1239,11 @@ async function deleteNote() {
     ok: "Delete note", danger: true })) return;
   if (nb.saveTimer) await nbSaveNow();
   try {
-    await api(`/api/notebook/${encodeURIComponent(n.name)}`, { method: "DELETE" });
+    await api(`/api/notes/${encodeURIComponent(n.name)}`, { method: "DELETE" });
     nb.name = null;
     setNbLast("");
     setStatus(`“${n.title}” moved to the trash.`);
-    if (location.hash === "#/notebook") renderNotebookView(); else location.hash = "#/notebook";
+    if (location.hash === "#/notes") renderNotesView(); else location.hash = "#/notes";
   } catch (e) {
     setStatus("Couldn't delete the note: " + e.message, "error");
   }
@@ -1209,7 +1265,7 @@ async function nbSaveNow() {
   const name = nb.name, text = nb.text;
   if (!name) return;
   try {
-    const out = await api(`/api/notebook/${encodeURIComponent(name)}`, {
+    const out = await api(`/api/notes/${encodeURIComponent(name)}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const n = nb.notes.find((x) => x.name === name);
     if (n && (n.title !== out.title)) { n.title = out.title; renderNoteList(); }
@@ -1255,7 +1311,7 @@ async function nbTarget() {
   const last = nbLast();
   if (notes.some((n) => n.name === last)) return notes.find((n) => n.name === last);
   if (notes.length) return notes[0];
-  const n = await api("/api/notebook", { method: "POST", headers: { "Content-Type": "application/json" },
+  const n = await api("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title: "Notes" }) });
   return { name: n.name, title: n.title };
 }
@@ -1264,44 +1320,44 @@ async function nbTarget() {
 async function nbAppend(block, what) {
   try {
     const t = await nbTarget();
-    if (currentView === "notebook" && nb.name === t.name) {
+    if (currentView === "notes" && nb.name === t.name) {
       $("#nb-text").setSelectionRange && $("#nb-text").setSelectionRange($("#nb-text").value.length, $("#nb-text").value.length);
       nbInsert(block, true);
     } else {
-      const note = await api(`/api/notebook/${encodeURIComponent(t.name)}`);
+      const note = await api(`/api/notes/${encodeURIComponent(t.name)}`);
       const text = note.text.replace(/\s*$/, "") + "\n\n" + block + "\n";
-      await api(`/api/notebook/${encodeURIComponent(t.name)}`, {
+      await api(`/api/notes/${encodeURIComponent(t.name)}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
       if (nb.name === t.name) { nb.text = text; $("#nb-text").value = text; }
     }
     setNbLast(t.name);
-    setStatus(`${what} added to “${t.title}” in the notebook.`);
+    setStatus(`${what} added to “${t.title}” in Notes.`);
     return true;
   } catch (e) {
-    setStatus(`Couldn't add it to the notebook: ${e.message}`, "error");
+    setStatus(`Couldn't add it to Notes: ${e.message}`, "error");
     return false;
   }
 }
 
-async function highlightToNotebook(h) {
+async function highlightToNotes(h) {
   return nbAppend(nbHighlightBlock(h), "The highlight");
 }
 
-async function figureToNotebook(fig) {
+async function figureToNotes(fig) {
   if (!figRegion(fig) || !(await waitForPdf())) return;
   try {
     const blob = await figurePngBlob(fig);
     if (!blob) return;
-    const res = await fetch(`/api/notebook-assets?hint=${encodeURIComponent(figureFileName(fig))}`,
+    const res = await fetch(`/api/note-assets?hint=${encodeURIComponent(figureFileName(fig))}`,
       { method: "POST", headers: { "Content-Type": "image/png" }, body: blob });
     if (!res.ok) throw new Error(`the server said ${res.status}`);
     const { path } = await res.json();
     const pid = state.paperId;
     const cap = (fig.caption || "").replace(/\s+/g, " ").replace(/[[\]]/g, "").slice(0, 300);
     const block = `![${fig.label}${cap ? ": " + cap : ""}](${path})\n— [@${pid}, p. ${fig.page}](#/paper/${encodeURIComponent(pid)}?page=${fig.page})`;
-    if (await nbAppend(block, fig.label)) recordCredit(fig, "notebook", await loadLicence(pid));
+    if (await nbAppend(block, fig.label)) recordCredit(fig, "notes", await loadLicence(pid));
   } catch (e) {
-    setStatus(`Couldn't add ${fig.label} to the notebook: ${e.message}`, "error");
+    setStatus(`Couldn't add ${fig.label} to Notes: ${e.message}`, "error");
   }
 }
 
@@ -1407,7 +1463,7 @@ function nbMath(tex, display) {
 // may cite); a web address as it is; nothing else (no local files).
 function nbImageHtml(alt, src, cite) {
   let url = "";
-  if (/^assets\/[a-z0-9][a-z0-9._-]*$/.test(src)) url = "/api/notebook-assets/" + src.slice(7);
+  if (/^assets\/[a-z0-9][a-z0-9._-]*$/.test(src)) url = "/api/note-assets/" + src.slice(7);
   else if (/^https?:\/\//i.test(src)) url = src;
   const cap = cite(alt);
   if (!url) return `<span class="muted">[picture: ${escapeHtml(src)}]</span>`;
@@ -1708,10 +1764,10 @@ function highlightCard(h, { showPaper = true, compact = false, match = null, sel
         setTimeout(() => { cite.textContent = "Copy as citation"; }, 1200);
       } catch (e) { setStatus("clipboard blocked", "error"); }
     });
-    const toNb = el("button", null, "To notebook");
+    const toNb = el("button", null, "To notes");
     toNb.type = "button";
     toNb.title = "Add it to the note in use, as a quote that links back here";
-    toNb.addEventListener("click", (ev) => { ev.stopPropagation(); highlightToNotebook(h); });
+    toNb.addEventListener("click", (ev) => { ev.stopPropagation(); highlightToNotes(h); });
     const open = el("a", "open", "Open");
     open.href = paperHref(h);
     open.setAttribute("aria-label", h.page ? `Open at page ${h.page}` : "Open in the reader");
@@ -2561,10 +2617,11 @@ async function renderHome() {
   };
   const withHl = papers.filter((p) => p.n_highlights).length;
   const summary = el("p", "home-summary");
-  if (!papers.length) summary.append("Your library is empty.");
+  const where = projView.active ? projName() : "your library";
+  if (!papers.length) summary.append(projView.active ? `${projName()} has no papers yet: Papers → Add from library.` : "Your library is empty.");
   else {
     summary.append(link(plural(papers.length, "paper"), "#/papers"), " and ",
-      link(plural(total, "highlight"), "#/highlights"), " in your library");
+      link(plural(total, "highlight"), "#/highlights"), ` in ${where}`);
     summary.append(total ? `, across ${plural(withHl, "paper")}.` : ".");
   }
   stats.append(summary);
@@ -8259,8 +8316,8 @@ function figureCard(fig) {
       () => exportFigurePng(fig)));
     acts.append(action("Copy", "Copy the figure with a credit line, to paste into slides or a document",
       () => copyFigureWithCredit(fig)));
-    acts.append(action("Notebook", "Add the figure to the note in use, with its citation and a link back",
-      () => figureToNotebook(fig)));
+    acts.append(action("To notes", "Add the figure to the note in use, with its citation and a link back",
+      () => figureToNotes(fig)));
   }
   acts.append(action("Caption", "Copy the caption with its citation key",
     () => copyFigureCaption(fig)));

@@ -1,11 +1,13 @@
-"""The research notebook (#75): Markdown notes, one file each, per project.
+"""Notes (#75): Markdown notes, one file each, per project.
 
-    <workspace>/notebook/<name>.md       a note: plain Markdown
-    <workspace>/notebook/assets/<file>   pictures put into notes (a figure from
-                                         a paper, a plot from Visualization)
+    <workspace>/notes/<name>.md       a note: plain Markdown
+    <workspace>/notes/assets/<file>   pictures put into notes (a figure from
+                                      a paper, a plot from Visualization, a sketch)
+
+(The folder was "notebook/" before it was called Notes: it is moved on first use.)
 
 ``workspace`` is the project's folder (core/project.py), so each project has
-its own notebook. A note links back to its sources in plain Markdown:
+its own notes. A note links back to its sources in plain Markdown:
 
 * a citation, as pandoc writes it: ``[@kipf2017semi]``, ``[@he2016resnet, p. 3]``
 * a highlight: a quote whose citation links to it in the app,
@@ -27,7 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-NOTEBOOK_DIR = "notebook"
+NOTES_DIR = "notes"
+LEGACY_DIR = "notebook"
 ASSETS_DIR = "assets"
 MAX_NOTE = 2_000_000          # bytes of Markdown in one note
 MAX_ASSET = 20 * 1024 * 1024  # a picture
@@ -47,7 +50,14 @@ class NotebookError(ValueError):
 
 
 def folder(project: Any) -> Path:
-    return project.workspace / NOTEBOOK_DIR
+    d = project.workspace / NOTES_DIR
+    old = project.workspace / LEGACY_DIR
+    if not d.exists() and old.is_dir():
+        try:
+            old.rename(d)
+        except OSError:
+            return old
+    return d
 
 
 def slug(title: str) -> str:
@@ -62,10 +72,16 @@ def _path(project: Any, name: str) -> Path:
 
 
 def title_of(text: str, name: str) -> str:
+    """The note's first heading, as plain words: citations, links' targets,
+    math and emphasis left out ("# Draft [@kipf2017semi]" is "Draft")."""
     for line in text.splitlines():
         m = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
         if m:
-            return m.group(1)[:200]
+            t = CITE.sub("", m.group(1))
+            t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)
+            t = re.sub(r"[*_`$]", "", t)
+            t = " ".join(t.split())
+            return (t or name.replace("-", " ").capitalize())[:200]
         if line.strip():
             break
     return name.replace("-", " ").capitalize()
