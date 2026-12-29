@@ -459,10 +459,13 @@ def _projects() -> Any:
 
 
 class NoteIn(BaseModel):
-    """A new note (its title) or a note's text."""
+    """A new note (its title; ``kind`` "ink" for a handwritten one), or a
+    note's text, or a handwritten note's pages."""
 
     title: str | None = None
     text: str | None = None
+    kind: str | None = None
+    pages: list[Any] | None = None
 
 
 class ProjectIn(BaseModel):
@@ -856,7 +859,7 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.post("/api/notes")
     def create_note(body: NoteIn) -> dict[str, Any]:
-        return _nb().create(proj, body.title or "")
+        return _nb().create(proj, body.title or "", "ink" if body.kind == "ink" else "md")
 
     @app.get("/api/notes/{name}")
     def get_note(name: str) -> dict[str, Any]:
@@ -869,7 +872,7 @@ def create_app(project: Project | None = None) -> FastAPI:
     def save_note(name: str, body: NoteIn) -> dict[str, Any]:
         nb = _nb()
         try:
-            return nb.save(proj, name, body.text or "")
+            return nb.save(proj, name, body.text, pages=body.pages, title=body.title)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no note {name}") from e
         except nb.NotebookError as e:
@@ -898,6 +901,22 @@ def create_app(project: Project | None = None) -> FastAPI:
         except nb.NotebookError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    @app.put("/api/note-assets/{file}")
+    async def put_sketch(file: str, request: Request) -> dict[str, Any]:
+        """A sketch drawn in a note (an SVG keeping its strokes), new or drawn on
+        again, or the PNG beside it that LaTeX takes."""
+        nb = _nb()
+        if int(request.headers.get("content-length") or 0) > nb.MAX_ASSET:
+            raise HTTPException(status_code=413, detail="the picture is too large")
+        try:
+            return {"path": nb.put_sketch(proj, file, await request.body(),
+                                          request.headers.get("content-type", ""))}
+        except KeyError as e:
+            raise HTTPException(status_code=404,
+                                detail="a sketch is named sketch….svg or .png") from e
+        except nb.NotebookError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
     @app.get("/api/note-assets/{file}")
     def get_note_asset(file: str) -> FileResponse:
         import mimetypes
@@ -923,8 +942,16 @@ def create_app(project: Project | None = None) -> FastAPI:
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no note {name}") from e
         lib = _paper_map(proj)
-        keys = [k for k in nb.cited_keys(note["text"]) if k in lib]
+        keys = [k for k in nb.cited_keys(note.get("text") or "") if k in lib]
         bib = "\n".join(bibtex.to_bibtex(load_sidecar(lib[k][0])) for k in keys)
+        if note.get("kind") == "ink":
+            if format != "json":
+                raise HTTPException(status_code=400, detail="a handwritten note exports as json")
+            import json as _json
+
+            return Response(_json.dumps(note, ensure_ascii=False, indent=1),
+                            media_type="application/json", headers={
+                                "Content-Disposition": f'attachment; filename="{name}.ink.json"'})
         if format == "md":
             return Response(note["text"], media_type="text/markdown", headers={
                 "Content-Disposition": f'attachment; filename="{name}.md"'})

@@ -214,6 +214,18 @@
         <div class="app-dialog-acts"><button type="button" id="nb-pick-cancel">Cancel</button></div>
       </dialog>
 
+      <!-- A sketch in a Markdown note: drawn here, saved as an SVG that keeps
+           its strokes (Redraw opens it again) with a PNG beside it for LaTeX. -->
+      <dialog id="nb-sketch" class="app-dialog nb-sketch" aria-labelledby="nb-sketch-title">
+        <h2 id="nb-sketch-title">Sketch</h2>
+        <div class="inkpad-bar" id="nb-sketch-tools" aria-label="Drawing tools"></div>
+        <div class="inkpad-host nb-sketch-pad" id="nb-sketch-pad"></div>
+        <div class="app-dialog-acts">
+          <button type="button" id="nb-sketch-cancel">Cancel</button>
+          <button type="button" id="nb-sketch-ok" class="primary">Insert sketch</button>
+        </div>
+      </dialog>
+
       <!-- Papers from the library into the project in use (#76). -->
       <dialog id="proj-add" class="app-dialog proj-add" aria-labelledby="proj-add-title">
         <form method="dialog" id="proj-add-form">
@@ -525,7 +537,10 @@
         <div class="nb-layout">
           <nav class="nb-list" aria-labelledby="nb-h">
             <div class="nb-list-head"><h1 id="nb-h">Notes</h1>
-              <button type="button" id="nb-new" class="primary" title="A new note in this project">New note</button></div>
+              <span class="nb-new-acts">
+                <button type="button" id="nb-new" class="primary" title="A new Markdown note in this project">New note</button>
+                <button type="button" id="nb-new-ink" title="Pages to write and draw on with a pen, mouse or finger">Handwritten</button>
+              </span></div>
             <ul id="nb-notes" class="nb-notes"></ul>
             <p id="nb-where" class="muted nb-where"></p>
           </nav>
@@ -535,6 +550,11 @@
               <textarea id="nb-text" class="nb-text" spellcheck="true" aria-label="The note, in Markdown"
                         placeholder="Write in Markdown. [@key] cites a paper, $x^2$ is math; Insert puts in a highlight or a citation."></textarea>
               <article id="nb-preview" class="nb-preview" aria-label="Preview" aria-live="off"></article>
+            </div>
+            <div class="nb-ink" id="nb-ink" hidden>
+              <div class="inkpad-bar" id="nb-ink-tools" aria-label="Writing tools"></div>
+              <div class="nb-ink-pages" id="nb-ink-pages"></div>
+              <input type="file" id="nb-ink-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden />
             </div>
             <p id="nb-empty" class="muted nb-empty" hidden></p>
           </div>

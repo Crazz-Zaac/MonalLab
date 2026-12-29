@@ -244,6 +244,14 @@ Markdown, one plain `.md` file each in `notes/` (in a project,
 - Export: the `.md` as written, a `.bib` of the papers it cites, or LaTeX: a zip with
   the `.tex` (via [pandoc](https://pandoc.org), when installed), `refs.bib` and its
   pictures, ready for `pdflatex` and `bibtex`.
+- **Sketch…** draws a picture into a Markdown note (pen, highlighter, eraser, text).
+  It is kept as `notes/assets/sketch-….svg` with its strokes inside, so **Redraw** on it
+  in the preview opens it to draw on again; a PNG beside it goes into the LaTeX export.
+- **Handwritten** starts a note of pages to write and draw on with a pen, mouse or
+  finger: pen (pressure from a stylus), highlighter, eraser, text boxes, and Select to
+  move, resize or delete. Highlights, figures and plots sent to it land on its page,
+  linked back to where they came from; pictures can be dropped on a page. Stored as
+  `notes/<name>.ink.json`, a plain JSON of strokes, text and pictures.
 
 ## Experiments
 

@@ -1094,7 +1094,7 @@ $("#proj-add-form").addEventListener("submit", async (e) => {
 // as a quote whose citation links back to it, a figure or a plot as a picture
 // with a line saying where it came from. Saved as you type.
 const nb = { notes: [], pandoc: false, folder: "", name: null, text: "", saveTimer: null, renderTimer: null,
-  want: null, all: null, md: null };
+  want: null, all: null, md: null, kind: "md", bust: {} };
 const NB_LAST = () => "monal-nb-last:" + (projView.active || "");
 
 function nbLast() { try { return localStorage.getItem(NB_LAST()) || ""; } catch (e) { return ""; } }
@@ -1128,10 +1128,21 @@ async function renderNotesView() {
   nb.want = null;
   if (name && name !== nb.name) {
     try {
+      if (nb.saveTimer) await nbSaveNow();
+      if (inkNote.saveTimer) await inkNoteSaveNow();
       const note = await api(`/api/notes/${encodeURIComponent(name)}`);
       nb.name = note.name;
-      nb.text = note.text;
-      $("#nb-text").value = note.text;
+      nb.kind = note.kind === "ink" ? "ink" : "md";
+      if (nb.kind === "ink") {
+        nb.text = "";
+        $("#nb-text").value = "";
+        inkNote.current = 0;
+        inkNoteOpen(note);
+      } else {
+        inkNote.name = null;
+        nb.text = note.text;
+        $("#nb-text").value = note.text;
+      }
     } catch (e) { setStatus("Couldn't open the note: " + e.message, "error"); name = null; }
   } else if (!name) {
     nb.name = null;
@@ -1145,16 +1156,18 @@ async function renderNotesView() {
   renderNoteList();
   renderNoteBar();
   const has = !!nb.name;
-  if (has) $("#nb-panes").removeAttribute("hidden"); else $("#nb-panes").setAttribute("hidden", "");
+  if (has && nb.kind === "md") $("#nb-panes").removeAttribute("hidden"); else $("#nb-panes").setAttribute("hidden", "");
+  if (has && nb.kind === "ink") $("#nb-ink").removeAttribute("hidden"); else $("#nb-ink").setAttribute("hidden", "");
   const empty = $("#nb-empty");
   if (has) empty.setAttribute("hidden", "");
   else {
     empty.removeAttribute("hidden");
-    empty.textContent = `No notes in ${projName()} yet. New note starts one: write in Markdown, cite papers `
-      + "with [@key], and put in highlights, figures and plots from the rest of the app.";
+    empty.textContent = `No notes in ${projName()} yet. New note starts one in Markdown: cite papers `
+      + "with [@key], sketch, and put in highlights, figures and plots from the rest of the app. "
+      + "Handwritten starts pages to write and draw on with a pen.";
   }
-  $("#nb-where").textContent = nb.folder ? "Plain Markdown files in " + nb.folder : "";
-  if (has) nbRenderPreview();
+  $("#nb-where").textContent = nb.folder ? "Plain files in " + nb.folder : "";
+  if (has && nb.kind === "md") nbRenderPreview();
 }
 
 function renderNoteList() {
@@ -1165,7 +1178,10 @@ function renderNoteList() {
     const a = el("a", null, n.title);
     a.setAttribute("href", "#/notes/" + encodeURIComponent(n.name));
     if (n.name === nb.name) a.setAttribute("aria-current", "page");
-    a.append(el("span", "nb-when", relTime(n.updated_at) + (n.cites ? ` · cites ${plural(n.cites, "paper")}` : "")));
+    const extra = n.kind === "ink" ? ` · handwritten, ${plural(n.pages || 1, "page")}`
+      : n.cites ? ` · cites ${plural(n.cites, "paper")}` : "";
+    if (n.kind === "ink") a.classList.add("nb-ink-note");
+    a.append(el("span", "nb-when", relTime(n.updated_at) + extra));
     li.append(a);
     ul.append(li);
   }
@@ -1193,9 +1209,22 @@ function renderNoteBar() {
     bar.append(b);
     return b;
   };
+  const ex = (fmt, label, title) => btn(label, title, () => nbDownload(fmt));
+  if (nb.kind === "ink") {
+    btn("Add page", "A new page at the end", addInkPage);
+    btn("Insert a highlight…", "The passage on the page, linked back to the highlight", () => openNbPick("highlight"));
+    btn("Insert a picture…", "A picture from this computer (or drop one on a page)", () => $("#nb-ink-file").click());
+    ex("json", "Export", "The pages as JSON: strokes, text and pictures");
+    btn("Delete note", "Move this note to the trash", deleteNote, "danger");
+    const st = el("span", "nb-save", "Saved");
+    st.setAttribute("aria-live", "polite");
+    bar.append(st);
+    return;
+  }
   btn("Cite a paper…", "Insert [@key] at the cursor", () => openNbPick("cite"));
   btn("Insert a highlight…", "A quote that links back to the highlight", () => openNbPick("highlight"));
-  const ex = (fmt, label, title) => btn(label, title, () => nbDownload(fmt));
+  btn("Sketch…", "Draw a picture into the note; on a sketch's line, draw on it again",
+    () => openSketch(nbSketchAtCursor()));
   ex("md", "Export .md", "The note as written");
   ex("bib", "Export .bib", "The papers it cites, as BibTeX");
   const tex = ex("latex", "Export LaTeX", "A zip: the note as .tex (via pandoc), refs.bib and its pictures");
@@ -1218,13 +1247,16 @@ function nbDownload(fmt) {
   a.remove();
 }
 
-async function newNote() {
-  const title = await appPrompt({ title: "New note", label: "Title", value: "", ok: "Create note" });
+async function newNote(kind = "md") {
+  const ink = kind === "ink";
+  const title = await appPrompt({ title: ink ? "New handwritten note" : "New note", label: "Title", value: "",
+    ok: "Create note" });
   if (title == null) return;
   if (nb.saveTimer) await nbSaveNow();
+  if (inkNote.saveTimer) await inkNoteSaveNow();
   try {
     const n = await api("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title }) });
+      body: JSON.stringify(ink ? { title, kind: "ink" } : { title }) });
     nb.name = null;
     location.hash = "#/notes/" + encodeURIComponent(n.name);
   } catch (e) {
@@ -1238,9 +1270,11 @@ async function deleteNote() {
     message: "It goes to the trash, where Restore brings it back. Pictures in it stay.",
     ok: "Delete note", danger: true })) return;
   if (nb.saveTimer) await nbSaveNow();
+  if (inkNote.saveTimer) await inkNoteSaveNow();
   try {
     await api(`/api/notes/${encodeURIComponent(n.name)}`, { method: "DELETE" });
     nb.name = null;
+    inkNote.name = null;
     setNbLast("");
     setStatus(`“${n.title}” moved to the trash.`);
     if (location.hash === "#/notes") renderNotesView(); else location.hash = "#/notes";
@@ -1313,14 +1347,28 @@ async function nbTarget() {
   if (notes.length) return notes[0];
   const n = await api("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title: "Notes" }) });
-  return { name: n.name, title: n.title };
+  return { name: n.name, title: n.title, kind: "md" };
 }
 
 // Add a block to the end of the note in use; if it is open, into the editor.
-async function nbAppend(block, what) {
+// A handwritten note takes `inkItem` instead (a promise of it, or a function
+// making it), placed below what's on its last page.
+async function nbAppend(block, what, inkItem = null) {
   try {
     const t = await nbTarget();
-    if (currentView === "notes" && nb.name === t.name) {
+    if (t.kind === "ink") {
+      const item = typeof inkItem === "function" ? await inkItem() : await inkItem;
+      if (!item) throw new Error("it can't go on a handwritten page");
+      if (currentView === "notes" && inkNote.name === t.name) inkNoteAdd(item);
+      else {
+        const note = await api(`/api/notes/${encodeURIComponent(t.name)}`);
+        const pages = note.pages && note.pages.length ? note.pages : [{ items: [] }];
+        inkPlace(pages, item, pages.length - 1);
+        await api(`/api/notes/${encodeURIComponent(t.name)}`, { method: "PUT",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pages }) });
+        if (inkNote.name === t.name) { inkNote.pages = pages; renderInkPages(); }
+      }
+    } else if (currentView === "notes" && nb.name === t.name) {
       $("#nb-text").setSelectionRange && $("#nb-text").setSelectionRange($("#nb-text").value.length, $("#nb-text").value.length);
       nbInsert(block, true);
     } else {
@@ -1340,7 +1388,7 @@ async function nbAppend(block, what) {
 }
 
 async function highlightToNotes(h) {
-  return nbAppend(nbHighlightBlock(h), "The highlight");
+  return nbAppend(nbHighlightBlock(h), "The highlight", () => inkHighlightItem(h));
 }
 
 async function figureToNotes(fig) {
@@ -1355,7 +1403,9 @@ async function figureToNotes(fig) {
     const pid = state.paperId;
     const cap = (fig.caption || "").replace(/\s+/g, " ").replace(/[[\]]/g, "").slice(0, 300);
     const block = `![${fig.label}${cap ? ": " + cap : ""}](${path})\n— [@${pid}, p. ${fig.page}](#/paper/${encodeURIComponent(pid)}?page=${fig.page})`;
-    if (await nbAppend(block, fig.label)) recordCredit(fig, "notes", await loadLicence(pid));
+    const ink = () => inkImageItem(path, `${fig.label}${cap ? ": " + cap : ""}`,
+      `#/paper/${encodeURIComponent(pid)}?page=${fig.page}`);
+    if (await nbAppend(block, fig.label, ink)) recordCredit(fig, "notes", await loadLicence(pid));
   } catch (e) {
     setStatus(`Couldn't add ${fig.label} to Notes: ${e.message}`, "error");
   }
@@ -1405,6 +1455,7 @@ function renderNbPick() {
     b.addEventListener("click", () => {
       closeNbPick();
       if (nbPick.mode === "cite") nbInsert(`[@${it.value.paper_id}]`);
+      else if (nb.kind === "ink") inkNoteAdd(inkHighlightItem(it.value));
       else nbInsert(nbHighlightBlock(it.value), true);
     });
     list.append(b);
@@ -1463,12 +1514,16 @@ function nbMath(tex, display) {
 // may cite); a web address as it is; nothing else (no local files).
 function nbImageHtml(alt, src, cite) {
   let url = "";
-  if (/^assets\/[a-z0-9][a-z0-9._-]*$/.test(src)) url = "/api/note-assets/" + src.slice(7);
+  const file = /^assets\/[a-z0-9][a-z0-9._-]*$/.test(src) ? src.slice(7) : "";
+  if (file) url = "/api/note-assets/" + file + (nb.bust[file] ? "?v=" + nb.bust[file] : "");
   else if (/^https?:\/\//i.test(src)) url = src;
   const cap = cite(alt);
   if (!url) return `<span class="muted">[picture: ${escapeHtml(src)}]</span>`;
-  return `<figure><img src="${escapeHtml(url)}" alt="${escapeHtml(alt.replace(/\[[^\]]*@[^\]]*\]/g, "").trim())}" loading="lazy">`
-    + (cap ? `<figcaption>${cap}</figcaption>` : "") + "</figure>";
+  // A sketch drawn here can be drawn on again.
+  const redraw = /^sketch[a-z0-9-]*\.svg$/.test(file)
+    ? `<button type="button" class="nb-redraw" data-sketch="${escapeHtml(file)}">Redraw</button>` : "";
+  return `<figure${redraw ? ' class="nb-sketch-fig"' : ""}><img src="${escapeHtml(url)}" alt="${escapeHtml(alt.replace(/\[[^\]]*@[^\]]*\]/g, "").trim())}" loading="lazy">`
+    + redraw + (cap ? `<figcaption>${cap}</figcaption>` : "") + "</figure>";
 }
 
 function nbMarked() {
@@ -1520,7 +1575,8 @@ function nbRenderPreview() {
   try { $("#nb-preview").innerHTML = nb.html; } catch (e) { /* a DOM without HTML parsing (tests) */ }
 }
 
-$("#nb-new").addEventListener("click", newNote);
+$("#nb-new").addEventListener("click", () => newNote("md"));
+$("#nb-new-ink").addEventListener("click", () => newNote("ink"));
 $("#nb-text").addEventListener("input", nbEdited);
 $("#nb-text").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); nbSaveNow(); }
@@ -1532,9 +1588,806 @@ $("#nb-pick").addEventListener("keydown", (e) => e.stopPropagation());
 window.addEventListener("message", (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.monalNotebook) return;
   if (e.source !== $("#vision-frame").contentWindow) return;
-  nbAppend(snapshotBlock(e.data.monalNotebook), "The annotated plot");
+  const src = e.data.monalNotebook;
+  nbAppend(snapshotBlock(src), "The annotated plot", () => inkImageItem(src.path, String(src.name || src.file || ""),
+    src.experiment ? `#/experiments/${encodeURIComponent(src.experiment.id)}` : ""));
 });
-window.addEventListener("beforeunload", () => { if (nb.saveTimer) nbSaveNow(); });
+window.addEventListener("beforeunload", () => {
+  if (nb.saveTimer) nbSaveNow();
+  if (inkNote.saveTimer) inkNoteSaveNow();
+});
+
+// ---- Handwriting in Notes ---------------------------------------------------------
+// One drawing surface for two things: a sketch inside a Markdown note (drawn in
+// a dialog, saved as an SVG picture that keeps its strokes, so Redraw opens it
+// again), and a handwritten note (pages of strokes, text boxes and pictures).
+// Everything is in fractions of the page's width: x 0..1, y 0..aspect.
+const inkPadTool = { tool: "pen", color: "#222222", size: 3, penSeen: false };
+const INKPAD_PAGE = 1.414; // a handwritten page: A4, portrait
+const INKPAD_SKETCH = 0.6; // a sketch: landscape
+const INKPAD_W = 1000; // SVG units across a page
+
+function inkPadColours() {
+  return [["black", "#222222"], ...INK_COLORS.map(([name, hex]) => [name, hex])];
+}
+
+function inkPadWidth(tool, size) {
+  const t = (Math.min(Math.max(Number(size) || 3, 1), 10) - 1) / 9;
+  return tool === "highlighter" ? 0.008 + t * 0.032 : 0.0008 + t * 0.0072;
+}
+
+// Text in a box `w` wide breaks at words (an estimate: no measuring needed).
+function inkPadLines(it) {
+  const per = Math.max(4, Math.floor(it.w / (it.size * 0.52)));
+  const out = [];
+  for (const line of String(it.text || "").split("\n")) {
+    let cur = "";
+    for (const word of line.split(/(\s+)/)) {
+      if ((cur + word).length > per && cur.trim()) { out.push(cur.trimEnd()); cur = word.trimStart(); }
+      else cur += word;
+      while (cur.length > per) { out.push(cur.slice(0, per)); cur = cur.slice(per); }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+function inkPadBox(it) {
+  if (it.t === "image") return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (it.t === "text") {
+    const lines = inkPadLines(it);
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    return { x: it.x, y: it.y, w: Math.min(it.w, longest * it.size * 0.52), h: lines.length * it.size * 1.3 };
+  }
+  const xs = it.pts.map((p) => p[0]), ys = it.pts.map((p) => p[1]), pad = it.width / 2;
+  const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;
+  return { x, y, w: Math.max(...xs) + pad - x, h: Math.max(...ys) + pad - y };
+}
+
+// The outline of a stroke (perfect-freehand, as on a paper), or its line.
+function inkPadPathD(it) {
+  const d = inkFreehandPath({ tool: it.tool, width: it.width, points: it.pts }, INKPAD_W, INKPAD_W);
+  if (d) return { d, fill: true };
+  const pts = it.pts.map((p) => `${(p[0] * INKPAD_W).toFixed(1)} ${(p[1] * INKPAD_W).toFixed(1)}`);
+  return { d: "M" + pts.join("L") + (pts.length === 1 ? "l0.1 0" : ""), fill: false };
+}
+
+function inkPadNear(it, x, y, r) {
+  if (it.t !== "stroke") {
+    const b = inkPadBox(it);
+    return x >= b.x - r && x <= b.x + b.w + r && y >= b.y - r && y <= b.y + b.h + r;
+  }
+  const reach = r + it.width / 2;
+  for (let i = 0; i < it.pts.length; i++) {
+    const a = it.pts[i], b = it.pts[i + 1] || a;
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = dx * dx + dy * dy;
+    const t = len ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len)) : 0;
+    if (Math.hypot(x - (a[0] + t * dx), y - (a[1] + t * dy)) <= reach) return true;
+  }
+  return false;
+}
+
+function inkPadAssetUrl(src) {
+  return /^assets\/[a-z0-9][a-z0-9._-]*$/.test(src || "") ? "/api/note-assets/" + src.slice(7) : "";
+}
+
+function inkPadSvgEl(tag, attrs, parent) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, String(v));
+  if (parent) parent.append(n);
+  return n;
+}
+
+function inkPadDraw(g, it, i) {
+  const s = (v) => (v * INKPAD_W).toFixed(1);
+  if (it.t === "stroke") {
+    const { d, fill } = inkPadPathD(it);
+    inkPadSvgEl("path", fill
+      ? { d, fill: it.color, class: "inkpad-stroke" + (it.tool === "highlighter" ? " highlighter" : ""), "data-i": i }
+      : { d, fill: "none", stroke: it.color, "stroke-width": s(it.width), "stroke-linecap": "round",
+        "stroke-linejoin": "round", class: "inkpad-stroke" + (it.tool === "highlighter" ? " highlighter" : ""), "data-i": i }, g);
+  } else if (it.t === "text") {
+    const t = inkPadSvgEl("text", { x: s(it.x), y: s(it.y + it.size), "font-size": s(it.size), fill: it.color,
+      class: "inkpad-text" + (it.link ? " linked" : ""), "data-i": i }, g);
+    inkPadLines(it).forEach((line, k) => {
+      const span = inkPadSvgEl("tspan", { x: s(it.x), dy: k ? s(it.size * 1.3) : 0 }, t);
+      span.textContent = line || " ";
+    });
+  } else if (it.t === "image") {
+    const url = inkPadAssetUrl(it.src);
+    inkPadSvgEl("rect", { x: s(it.x), y: s(it.y), width: s(it.w), height: s(it.h), class: "inkpad-frame", "data-i": i }, g);
+    if (url) {
+      inkPadSvgEl("image", { href: url, x: s(it.x), y: s(it.y), width: s(it.w), height: s(it.h),
+        preserveAspectRatio: "xMidYMid meet", class: "inkpad-image" + (it.link ? " linked" : ""), "data-i": i }, g);
+    }
+    if (it.caption) {
+      const cap = inkPadSvgEl("text", { x: s(it.x), y: s(it.y + it.h + 0.018), "font-size": s(0.012),
+        class: "inkpad-caption" }, g);
+      cap.textContent = it.caption.slice(0, 140);
+    }
+  }
+}
+
+// A drawing surface on `host` for `page` ({ items }). opts.aspect: its height
+// over its width; opts.before(): about to change (for Undo); opts.changed().
+function makeInkPad(host, page, opts) {
+  const aspect = opts.aspect || INKPAD_PAGE;
+  host.textContent = "";
+  const svg = inkPadSvgEl("svg", { viewBox: `0 0 ${INKPAD_W} ${(INKPAD_W * aspect).toFixed(0)}`,
+    class: "inkpad-svg", role: "img", "aria-label": opts.label || "A page to write on", tabindex: "0" });
+  const g = inkPadSvgEl("g", {}, svg);
+  const over = inkPadSvgEl("g", { class: "inkpad-over" }, svg);
+  host.append(svg);
+  const pad = { host, svg, page, aspect, sel: -1, editing: null };
+
+  pad.redraw = () => {
+    g.textContent = "";
+    page.items.forEach((it, i) => inkPadDraw(g, it, i));
+    pad.drawSel();
+  };
+  pad.drawSel = () => {
+    over.textContent = "";
+    const it = page.items[pad.sel];
+    if (!it) { pad.sel = -1; return; }
+    const b = inkPadBox(it), s = (v) => (v * INKPAD_W).toFixed(1);
+    inkPadSvgEl("rect", { x: s(b.x - 0.006), y: s(b.y - 0.006), width: s(b.w + 0.012), height: s(b.h + 0.012),
+      class: "inkpad-sel" }, over);
+    if (it.t === "image") {
+      inkPadSvgEl("rect", { x: s(b.x + b.w - 0.008), y: s(b.y + b.h - 0.008), width: s(0.016), height: s(0.016),
+        class: "inkpad-handle" }, over);
+    }
+  };
+  const change = (fn) => {
+    if (opts.before) opts.before();
+    fn();
+    pad.redraw();
+    if (opts.changed) opts.changed();
+  };
+  pad.change = change;
+  const at = (e) => {
+    const r = svg.getBoundingClientRect();
+    const w = r.width || 1;
+    return [(e.clientX - r.left) / w, (e.clientY - r.top) / w];
+  };
+  const hit = (x, y) => {
+    for (let i = page.items.length - 1; i >= 0; i--) if (inkPadNear(page.items[i], x, y, 0.006)) return i;
+    return -1;
+  };
+
+  let live = null; // { id, item, path } while drawing; { id, erase } erasing; { id, move } moving
+  const pressure = (e) => {
+    const p = Number(e.pressure);
+    return !p ? 0.5 : Math.min(p, 1);
+  };
+  const point = (e, item) => {
+    const [x, y] = at(e);
+    return item.tool === "pen" && e.pointerType === "pen" ? [x, y, pressure(e)] : [x, y];
+  };
+
+  svg.addEventListener("pointerdown", (e) => {
+    if (opts.readOnly || live) return;
+    if (e.pointerType === "pen" && !inkPadTool.penSeen) {
+      inkPadTool.penSeen = true;
+      document.documentElement.classList.add("inkpad-pen");
+    }
+    if (e.pointerType === "touch" && inkPadTool.penSeen) return; // a palm, or a finger scrolling
+    if (e.button && e.button !== 0 && e.button !== 5) return;
+    if (pad.editing) pad.commitText();
+    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+    if (e.preventDefault) e.preventDefault();
+    if (opts.focus) opts.focus(pad);
+    const [x, y] = at(e);
+    const tool = e.button === 5 || (e.buttons & 32) ? "eraser" : inkPadTool.tool;
+    if (tool === "pen" || tool === "highlighter") {
+      const item = { t: "stroke", tool, color: inkPadTool.color, width: inkPadWidth(tool, inkPadTool.size), pts: [] };
+      item.pts.push(point(e, item));
+      const path = inkPadSvgEl("path", { class: "inkpad-stroke live" + (tool === "highlighter" ? " highlighter" : ""),
+        fill: item.color }, over);
+      live = { id: e.pointerId, item, path };
+      pad.sel = -1;
+      return;
+    }
+    if (tool === "eraser") {
+      live = { id: e.pointerId, erase: true, gone: false };
+      pad.eraseAt(x, y, live);
+      return;
+    }
+    if (tool === "text") {
+      const i = hit(x, y);
+      if (i >= 0 && page.items[i].t === "text") pad.editText(i);
+      else pad.editText(-1, x, y);
+      return;
+    }
+    // Select: pick the top thing under the pen and drag it (its corner resizes a picture).
+    const cur = page.items[pad.sel];
+    if (cur && cur.t === "image") {
+      const b = inkPadBox(cur);
+      if (Math.abs(x - (b.x + b.w)) < 0.014 && Math.abs(y - (b.y + b.h)) < 0.014) {
+        live = { id: e.pointerId, resize: pad.sel, from: [x, y], w: cur.w, h: cur.h, moved: false };
+        return;
+      }
+    }
+    pad.sel = hit(x, y);
+    pad.drawSel();
+    if (pad.sel >= 0) live = { id: e.pointerId, move: pad.sel, from: [x, y], orig: JSON.stringify(page.items[pad.sel]), moved: false };
+  });
+
+  svg.addEventListener("pointermove", (e) => {
+    if (!live || e.pointerId !== live.id) return;
+    const evs = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
+    if (live.item) {
+      for (const ev of evs.length ? evs : [e]) live.item.pts.push(point(ev, live.item));
+      const { d, fill } = inkPadPathD(live.item);
+      live.path.setAttribute("d", d);
+      if (!fill) {
+        live.path.setAttribute("fill", "none");
+        live.path.setAttribute("stroke", live.item.color);
+        live.path.setAttribute("stroke-width", (live.item.width * INKPAD_W).toFixed(1));
+      }
+      return;
+    }
+    const [x, y] = at(e);
+    if (live.erase) { pad.eraseAt(x, y, live); return; }
+    if (live.resize != null) {
+      const it = page.items[live.resize];
+      const k = Math.max(0.05, (live.w + (x - live.from[0])) / live.w);
+      if (!live.moved && opts.before) opts.before();
+      live.moved = true;
+      it.w = Math.min(1, live.w * k);
+      it.h = live.h * (it.w / live.w);
+      pad.redraw();
+      return;
+    }
+    if (live.move != null) {
+      const dx = x - live.from[0], dy = y - live.from[1];
+      if (!live.moved && Math.hypot(dx, dy) < 0.003) return;
+      if (!live.moved && opts.before) opts.before();
+      live.moved = true;
+      const orig = JSON.parse(live.orig), it = page.items[live.move];
+      if (it.t === "stroke") it.pts = orig.pts.map((p) => [p[0] + dx, p[1] + dy, ...p.slice(2)]);
+      else { it.x = orig.x + dx; it.y = orig.y + dy; }
+      pad.redraw();
+    }
+  });
+
+  const finish = (e) => {
+    if (!live || e.pointerId !== live.id) return;
+    const was = live;
+    live = null;
+    if (was.item) {
+      was.path.remove();
+      const pts = [];
+      for (const p of was.item.pts) {
+        const last = pts[pts.length - 1];
+        if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) >= 0.0015) pts.push(p.map((v) => Math.round(v * 10000) / 10000));
+      }
+      const end = was.item.pts[was.item.pts.length - 1];
+      if (end && pts.length > 1 && pts[pts.length - 1] !== end) pts[pts.length - 1] = end.map((v) => Math.round(v * 10000) / 10000);
+      was.item.pts = pts;
+      change(() => page.items.push(was.item));
+      return;
+    }
+    if (was.erase) { if (was.gone && opts.changed) opts.changed(); return; }
+    if (was.moved && opts.changed) opts.changed();
+  };
+  svg.addEventListener("pointerup", finish);
+  svg.addEventListener("pointercancel", finish);
+
+  pad.eraseAt = (x, y, state) => {
+    const r = Math.max(0.008, inkPadWidth("pen", inkPadTool.size) * 2);
+    const keep = page.items.filter((it) => !inkPadNear(it, x, y, r));
+    if (keep.length === page.items.length) return;
+    if (!state.gone && opts.before) opts.before();
+    state.gone = true;
+    page.items.splice(0, page.items.length, ...keep);
+    pad.sel = -1;
+    pad.redraw();
+  };
+
+  svg.addEventListener("dblclick", (e) => {
+    const [x, y] = at(e);
+    const i = hit(x, y);
+    if (i < 0) return;
+    const it = page.items[i];
+    if (it.t === "text" && !opts.readOnly) pad.editText(i);
+    else if (it.link) location.hash = it.link;
+  });
+  svg.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // drawing here, not the app's shortcuts
+    if ((e.key === "Delete" || e.key === "Backspace") && pad.sel >= 0 && !opts.readOnly) {
+      e.preventDefault();
+      const i = pad.sel;
+      pad.sel = -1;
+      change(() => page.items.splice(i, 1));
+    } else if (e.key === "Escape" && pad.sel >= 0) {
+      pad.sel = -1;
+      pad.drawSel();
+    }
+  });
+
+  // A text box: typed in a box over the page; Esc or a click elsewhere keeps it.
+  pad.editText = (i, x, y) => {
+    const it = i >= 0 ? page.items[i] : null;
+    const box = el("textarea", "inkpad-edit");
+    box.setAttribute("aria-label", "Text on the page");
+    box.value = it ? it.text : "";
+    const px = it ? it.x : x, py = it ? it.y : y;
+    const size = it ? it.size : Math.max(0.014, Math.min(0.04, 0.01 + inkPadTool.size * 0.003));
+    box.setAttribute("style", `left: ${(px * 100).toFixed(2)}%; top: ${(py / aspect * 100).toFixed(2)}%; `
+      + `width: ${((it ? it.w : Math.min(0.6, 0.98 - px)) * 100).toFixed(2)}%; --inkpad-fs: ${size}; color: ${it ? it.color : inkPadTool.color}`);
+    pad.editing = { box, i, x: px, y: py, size, color: it ? it.color : inkPadTool.color, w: it ? it.w : Math.min(0.6, 0.98 - px) };
+    host.append(box);
+    box.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape" || ((e.ctrlKey || e.metaKey) && e.key === "Enter")) { e.preventDefault(); pad.commitText(); }
+    });
+    box.addEventListener("blur", () => pad.commitText());
+    box.focus();
+  };
+  pad.commitText = () => {
+    const ed = pad.editing;
+    if (!ed) return;
+    pad.editing = null;
+    ed.box.remove();
+    const text = ed.box.value.replace(/\s+$/, "");
+    const old = ed.i >= 0 ? page.items[ed.i] : null;
+    if (old && old.text === text) return;
+    if (!old && !text) return;
+    change(() => {
+      if (old && !text) page.items.splice(ed.i, 1);
+      else if (old) old.text = text;
+      else page.items.push({ t: "text", x: ed.x, y: ed.y, w: ed.w, size: ed.size, color: ed.color, text });
+    });
+  };
+
+  pad.redraw();
+  return pad;
+}
+
+// The tools above a surface: pen, highlighter, eraser, text, select; colour;
+// width; Undo and Redo. `owner` has undo() and redo(), and canUndo/canRedo.
+function inkPadToolbar(bar, owner) {
+  bar.textContent = "";
+  bar.setAttribute("role", "toolbar");
+  const tools = [["pen", "Pen (P)"], ["highlighter", "Highlighter (H)"], ["eraser", "Eraser (E)"],
+    ["text", "Text box (T)"], ["select", "Select, move, resize; Delete removes (V)"]];
+  const tb = el("div", "inkpad-tools");
+  for (const [t, label] of tools) {
+    const b = el("button", "ink-tool");
+    b.type = "button";
+    b.dataset.inkpadTool = t;
+    b.setAttribute("aria-label", label.replace(/ \(.\)$/, ""));
+    b.title = label;
+    b.setAttribute("aria-pressed", String(inkPadTool.tool === t));
+    const ic = el("span", "ink-ic");
+    ic.setAttribute("data-tool", t);
+    ic.setAttribute("aria-hidden", "true");
+    b.append(ic);
+    b.addEventListener("click", () => setInkPadTool(t, bar));
+    tb.append(b);
+  }
+  bar.append(tb, el("span", "ink-sep"));
+  const cols = el("div", "inkpad-colours");
+  cols.setAttribute("role", "group");
+  cols.setAttribute("aria-label", "Colour");
+  for (const [name, hex] of inkPadColours()) {
+    const b = el("button", "ink-color");
+    b.type = "button";
+    b.dataset.color = hex;
+    b.style.background = hex;
+    b.setAttribute("aria-label", colourName(name));
+    b.setAttribute("aria-pressed", String(inkPadTool.color === hex));
+    b.addEventListener("click", () => {
+      inkPadTool.color = hex;
+      for (const c of cols.querySelectorAll(".ink-color")) c.setAttribute("aria-pressed", String(c.dataset.color === hex));
+    });
+    cols.append(b);
+  }
+  bar.append(cols, el("span", "ink-sep"));
+  const wl = el("label", "inkpad-width");
+  wl.append(el("span", "ink-size-label", "Width"));
+  const range = el("input", "ink-size");
+  range.type = "range";
+  range.setAttribute("min", "1");
+  range.setAttribute("max", "10");
+  range.setAttribute("step", "0.1");
+  range.value = String(inkPadTool.size);
+  const num = el("output", "ink-size-num", String(inkPadTool.size));
+  range.addEventListener("input", () => {
+    inkPadTool.size = Number(range.value) || 3;
+    num.textContent = (Math.round(inkPadTool.size * 10) / 10).toString();
+  });
+  wl.append(range, num);
+  bar.append(wl, el("span", "ink-sep"));
+  for (const [act, label] of [["undo", "Undo (Ctrl+Z)"], ["redo", "Redo (Ctrl+Shift+Z)"]]) {
+    const b = el("button", "ink-tool");
+    b.type = "button";
+    b.dataset.inkpadAct = act;
+    b.setAttribute("aria-label", label.replace(/ \(.*\)$/, ""));
+    b.title = label;
+    const ic = el("span", "ink-ic");
+    ic.setAttribute("data-tool", act);
+    ic.setAttribute("aria-hidden", "true");
+    b.append(ic);
+    b.addEventListener("click", () => owner[act]());
+    bar.append(b);
+  }
+  inkPadSyncUndo(bar, owner);
+}
+
+function inkPadSyncUndo(bar, owner) {
+  for (const b of bar.querySelectorAll("[data-inkpad-act]")) {
+    b.disabled = !(b.dataset.inkpadAct === "undo" ? owner.undoStack.length : owner.redoStack.length);
+  }
+}
+
+function setInkPadTool(t, bar) {
+  inkPadTool.tool = t;
+  const bars = bar ? [bar] : [...document.querySelectorAll(".inkpad-bar")];
+  for (const b of bars) {
+    for (const x of b.querySelectorAll("[data-inkpad-tool]")) x.setAttribute("aria-pressed", String(x.dataset.inkpadTool === t));
+  }
+  for (const s of document.querySelectorAll(".inkpad-svg")) s.setAttribute("data-tool", t);
+}
+
+// Keys while a surface (or its toolbar) has focus: tools and Undo.
+function inkPadKeys(e, owner, bar) {
+  if (e.target && /^(TEXTAREA|INPUT)$/.test(e.target.tagName || "")) return false;
+  const k = (e.key || "").toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); owner[e.shiftKey ? "redo" : "undo"](); return true; }
+  if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); owner.redo(); return true; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  const t = { p: "pen", h: "highlighter", e: "eraser", t: "text", v: "select" }[k];
+  if (!t) return false;
+  e.preventDefault();
+  setInkPadTool(t, bar);
+  return true;
+}
+
+// Undo and Redo of what a surface holds: snapshots of `get()`, put back by `set()`.
+function inkPadHistory(get, set) {
+  const h = { undoStack: [], redoStack: [], bar: null };
+  h.before = () => {
+    h.undoStack.push(JSON.stringify(get()));
+    if (h.undoStack.length > 100) h.undoStack.shift();
+    h.redoStack.length = 0;
+    if (h.bar) inkPadSyncUndo(h.bar, h);
+  };
+  const step = (from, to) => {
+    if (!from.length) return;
+    to.push(JSON.stringify(get()));
+    set(JSON.parse(from.pop()));
+    if (h.bar) inkPadSyncUndo(h.bar, h);
+  };
+  h.undo = () => step(h.undoStack, h.redoStack);
+  h.redo = () => step(h.redoStack, h.undoStack);
+  h.reset = () => { h.undoStack.length = 0; h.redoStack.length = 0; if (h.bar) inkPadSyncUndo(h.bar, h); };
+  return h;
+}
+
+// ---- a page as an SVG file (a sketch) ----
+
+
+// The SVG of a sketch, its strokes kept inside (<metadata>) so it can be drawn on again.
+function inkPadSvg(page, aspect) {
+  const H = (INKPAD_W * aspect).toFixed(0);
+  const s = (v) => (v * INKPAD_W).toFixed(1);
+  const body = page.items.map((it) => {
+    if (it.t === "stroke") {
+      const { d, fill } = inkPadPathD(it);
+      const hl = it.tool === "highlighter" ? ' opacity="0.38" style="mix-blend-mode:multiply"' : "";
+      return fill
+        ? `<path d="${xmlEsc(d)}" fill="${xmlEsc(it.color)}"${hl}/>`
+        : `<path d="${xmlEsc(d)}" fill="none" stroke="${xmlEsc(it.color)}" stroke-width="${s(it.width)}" stroke-linecap="round" stroke-linejoin="round"${hl}/>`;
+    }
+    if (it.t === "text") {
+      const spans = inkPadLines(it).map((l, k) => `<tspan x="${s(it.x)}" dy="${k ? s(it.size * 1.3) : 0}">${xmlEsc(l || " ")}</tspan>`).join("");
+      return `<text x="${s(it.x)}" y="${s(it.y + it.size)}" font-size="${s(it.size)}" fill="${xmlEsc(it.color)}" font-family="Inter, system-ui, sans-serif">${spans}</text>`;
+    }
+    return "";
+  }).join("");
+  const keep = xmlEsc(JSON.stringify({ schema_version: 1, aspect, items: page.items }));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${INKPAD_W} ${H}" width="${INKPAD_W}" height="${H}" data-monal-sketch="1">`
+    + `<metadata id="monal-ink">${keep}</metadata><rect width="100%" height="100%" fill="#ffffff"/>${body}</svg>`;
+}
+
+function inkPadFromSvg(text) {
+  const m = String(text || "").match(/<metadata id="monal-ink">([\s\S]*?)<\/metadata>/);
+  if (!m) return null;
+  const raw = m[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  try {
+    const data = JSON.parse(raw);
+    return { aspect: Number(data.aspect) || INKPAD_SKETCH, items: Array.isArray(data.items) ? data.items : [] };
+  } catch (e) { return null; }
+}
+
+// A PNG of the SVG (LaTeX takes no SVG), twice the size; null where it can't be drawn.
+async function inkPadPng(svgText, aspect) {
+  try {
+    const url = URL.createObjectURL(new Blob([svgText], { type: "image/svg+xml" }));
+    const img = new Image();
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+    const c = document.createElement("canvas");
+    c.width = INKPAD_W * 2;
+    c.height = Math.round(INKPAD_W * aspect * 2);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    return await new Promise((ok) => c.toBlob(ok, "image/png"));
+  } catch (e) { return null; }
+}
+
+// ---- a sketch in a Markdown note ----
+const nbSketch = { file: null, page: { items: [] }, pad: null, hist: null };
+
+async function openSketch(file = null) {
+  nbSketch.file = file;
+  nbSketch.page = { items: [] };
+  if (file) {
+    try {
+      const r = await fetch("/api/note-assets/" + encodeURIComponent(file), { cache: "no-store" });
+      const kept = r.ok ? inkPadFromSvg(await r.text()) : null;
+      if (!kept) { setStatus("This picture wasn't drawn here, so it can't be drawn on again.", "error"); return; }
+      nbSketch.page = { items: kept.items };
+    } catch (e) { setStatus("Couldn't open the sketch: " + e.message, "error"); return; }
+  }
+  $("#nb-sketch-title").textContent = file ? "Redraw the sketch" : "Sketch";
+  $("#nb-sketch-ok").textContent = file ? "Save sketch" : "Insert sketch";
+  nbSketch.hist = inkPadHistory(() => nbSketch.page.items, (items) => {
+    nbSketch.page.items.splice(0, nbSketch.page.items.length, ...items);
+    nbSketch.pad.sel = -1;
+    nbSketch.pad.redraw();
+  });
+  nbSketch.hist.bar = $("#nb-sketch-tools");
+  inkPadToolbar($("#nb-sketch-tools"), nbSketch.hist);
+  nbSketch.pad = makeInkPad($("#nb-sketch-pad"), nbSketch.page, { aspect: INKPAD_SKETCH, label: "The sketch",
+    before: nbSketch.hist.before });
+  setInkPadTool(inkPadTool.tool === "select" ? "pen" : inkPadTool.tool);
+  const d = $("#nb-sketch");
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+}
+
+function closeSketch() {
+  const d = $("#nb-sketch");
+  if (nbSketch.pad && nbSketch.pad.editing) nbSketch.pad.commitText();
+  if (d.open) { try { d.close(); } catch (e) { /* closed */ } }
+  d.removeAttribute("open");
+}
+
+async function saveSketch() {
+  if (nbSketch.pad && nbSketch.pad.editing) nbSketch.pad.commitText();
+  const page = nbSketch.page;
+  if (!page.items.length && !nbSketch.file) { closeSketch(); return; }
+  const file = nbSketch.file || `sketch-${Date.now().toString(36)}.svg`;
+  const svg = inkPadSvg(page, INKPAD_SKETCH);
+  try {
+    const put = async (name, body, type) => {
+      const r = await fetch("/api/note-assets/" + encodeURIComponent(name), { method: "PUT",
+        headers: { "Content-Type": type }, body });
+      if (!r.ok) throw new Error(`the server said ${r.status}`);
+    };
+    await put(file, svg, "image/svg+xml");
+    const png = await inkPadPng(svg, INKPAD_SKETCH);
+    if (png) await put(file.replace(/\.svg$/, ".png"), png, "image/png");
+  } catch (e) {
+    setStatus("Couldn't save the sketch: " + e.message, "error");
+    return;
+  }
+  const was = nbSketch.file;
+  closeSketch();
+  nb.bust[file] = Date.now();
+  if (was) { nbRenderPreview(); setStatus("Sketch saved."); }
+  else nbInsert(`![Sketch](assets/${file})`, true);
+}
+
+// The sketch on the cursor's line, if there is one.
+function nbSketchAtCursor() {
+  const ta = $("#nb-text");
+  const v = ta.value || "";
+  const at = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+  const line = v.slice(v.lastIndexOf("\n", at - 1) + 1, (v.indexOf("\n", at) + 1 || v.length + 1) - 1);
+  const m = line.match(/\]\(assets\/(sketch[a-z0-9-]*\.svg)\)/);
+  return m ? m[1] : null;
+}
+
+// ---- a handwritten note: pages to write on ----
+const inkNote = { name: null, title: "", pages: [], pads: [], current: 0, saveTimer: null, hist: null };
+
+function inkNoteOpen(note) {
+  inkNote.name = note.name;
+  inkNote.title = note.title;
+  inkNote.pages = (note.pages && note.pages.length ? note.pages : [{ items: [] }]).map((p) => ({ items: p.items || [] }));
+  inkNote.current = Math.min(inkNote.current, inkNote.pages.length - 1);
+  inkNote.hist = inkPadHistory(() => inkNote.pages, (pages) => {
+    inkNote.pages = pages;
+    renderInkPages();
+    inkNoteEdited();
+  });
+  inkNote.hist.bar = $("#nb-ink-tools");
+  inkPadToolbar($("#nb-ink-tools"), inkNote.hist);
+  renderInkPages();
+}
+
+function renderInkPages() {
+  const box = $("#nb-ink-pages");
+  box.textContent = "";
+  inkNote.pads = inkNote.pages.map((page, i) => {
+    const wrap = el("div", "inkpad-page");
+    wrap.dataset.page = String(i);
+    const host = el("div", "inkpad-host");
+    wrap.append(host);
+    const foot = el("div", "inkpad-foot");
+    foot.append(el("span", "inkpad-num", `Page ${i + 1} of ${inkNote.pages.length}`));
+    if (inkNote.pages.length > 1) {
+      const del = el("button", "inkpad-del", "Remove page");
+      del.type = "button";
+      del.addEventListener("click", () => removeInkPage(i));
+      foot.append(del);
+    }
+    wrap.append(foot);
+    box.append(wrap);
+    const pad = makeInkPad(host, page, { aspect: INKPAD_PAGE, label: `Page ${i + 1}`,
+      before: inkNote.hist.before, changed: inkNoteEdited, focus: () => { inkNote.current = i; } });
+    inkPadDrop(host, pad, i);
+    return pad;
+  });
+  setInkPadTool(inkPadTool.tool);
+}
+
+function inkNoteEdited() {
+  const st = $("#nb-bar").querySelector(".nb-save");
+  if (st) st.textContent = "…";
+  clearTimeout(inkNote.saveTimer);
+  inkNote.saveTimer = setTimeout(inkNoteSaveNow, 800);
+}
+
+async function inkNoteSaveNow() {
+  clearTimeout(inkNote.saveTimer);
+  inkNote.saveTimer = null;
+  const name = inkNote.name;
+  if (!name) return;
+  try {
+    await api(`/api/notes/${encodeURIComponent(name)}`, { method: "PUT",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pages: inkNote.pages }) });
+    const st = $("#nb-bar").querySelector(".nb-save");
+    if (st && inkNote.name === name) st.textContent = "Saved";
+  } catch (e) {
+    const st = $("#nb-bar").querySelector(".nb-save");
+    if (st) st.textContent = "Not saved: " + e.message;
+  }
+}
+
+function addInkPage() {
+  inkNote.hist.before();
+  inkNote.pages.push({ items: [] });
+  inkNote.current = inkNote.pages.length - 1;
+  renderInkPages();
+  inkNoteEdited();
+  const last = $("#nb-ink-pages").querySelector(`[data-page="${inkNote.current}"]`);
+  if (last && last.scrollIntoView) last.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function removeInkPage(i) {
+  const page = inkNote.pages[i];
+  if (page.items.length && !await appConfirm({ title: `Remove page ${i + 1}?`,
+    message: "What's on it goes too. Undo brings it back.", ok: "Remove page", danger: true })) return;
+  inkNote.hist.before();
+  inkNote.pages.splice(i, 1);
+  inkNote.current = Math.min(inkNote.current, inkNote.pages.length - 1);
+  renderInkPages();
+  inkNoteEdited();
+}
+
+// Where a new thing goes on a page: below what's there, or null when it won't fit.
+function inkPageRoom(page, h) {
+  const bottom = page.items.reduce((y, it) => { const b = inkPadBox(it); return Math.max(y, b.y + b.h); }, 0.06);
+  const y = bottom + (page.items.length ? 0.03 : 0);
+  return y + h <= INKPAD_PAGE - 0.05 ? y : null;
+}
+
+// Put an item on the page in use (or a new page after it, when it's full).
+function inkPlace(pages, item, current) {
+  const h = item.t === "image" ? item.h + 0.03 : inkPadBox(item).h;
+  let i = Math.min(Math.max(current, 0), pages.length - 1);
+  let y = inkPageRoom(pages[i], h);
+  if (y == null) { pages.splice(i + 1, 0, { items: [] }); i += 1; y = 0.06; }
+  pages[i].items.push({ ...item, y });
+  return i;
+}
+
+// A highlight on a handwritten page: the passage, and who said it, linked back.
+function inkHighlightItem(h) {
+  const p = (nb.all && nb.all.get(h.paper_id)) || lib.byId.get(h.paper_id);
+  const who = p ? nbCiteName(p) : h.paper_id;
+  const body = (h.latex ? h.latex : (h.text || h.note || `A mark on page ${h.page}`)).trim().slice(0, 1200);
+  return { t: "text", x: 0.07, w: 0.86, size: 0.017, color: "#222222",
+    text: `“${body}”\n— ${who}${h.page ? ", p. " + h.page : ""}`,
+    link: `#/paper/${encodeURIComponent(h.paper_id)}?hl=${encodeURIComponent(h.id)}` };
+}
+
+async function inkImageSize(src) {
+  try {
+    const img = new Image();
+    await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = inkPadAssetUrl(src); });
+    return img.naturalWidth && img.naturalHeight ? img.naturalHeight / img.naturalWidth : 0.7;
+  } catch (e) { return 0.7; }
+}
+
+async function inkImageItem(src, caption = "", link = "") {
+  const ratio = await inkImageSize(src);
+  const w = Math.min(0.8, 0.9 / Math.max(ratio, 0.01) * 0.6);
+  const item = { t: "image", src, x: (1 - w) / 2, w, h: w * ratio, caption: caption.slice(0, 600) };
+  if (link) item.link = link;
+  return item;
+}
+
+// Something from elsewhere in the app onto the open handwritten note.
+function inkNoteAdd(item) {
+  inkNote.hist.before();
+  inkNote.current = inkPlace(inkNote.pages, item, inkNote.current);
+  renderInkPages();
+  inkNoteEdited();
+  const pg = $("#nb-ink-pages").querySelector(`[data-page="${inkNote.current}"]`);
+  if (pg && pg.scrollIntoView) pg.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// A picture file dropped on a page, or chosen with Insert a picture.
+async function inkUploadPicture(file) {
+  if (!file || !/^image\/(png|jpeg|gif|webp)$/.test(file.type || "")) {
+    setStatus("Only pictures (PNG, JPEG, GIF, WebP) go on a page.", "error");
+    return null;
+  }
+  const res = await fetch(`/api/note-assets?hint=${encodeURIComponent((file.name || "picture").replace(/\.[^.]+$/, ""))}`,
+    { method: "POST", headers: { "Content-Type": file.type }, body: file });
+  if (!res.ok) throw new Error(`the server said ${res.status}`);
+  return (await res.json()).path;
+}
+
+function inkPadDrop(host, pad, i) {
+  host.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) { e.preventDefault(); host.classList.add("drop"); }
+  });
+  host.addEventListener("dragleave", () => host.classList.remove("drop"));
+  host.addEventListener("drop", async (e) => {
+    host.classList.remove("drop");
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    try {
+      const src = await inkUploadPicture(f);
+      if (!src) return;
+      const item = await inkImageItem(src);
+      const r = pad.svg.getBoundingClientRect();
+      const x = r.width ? (e.clientX - r.left) / r.width : item.x;
+      const y = r.width ? (e.clientY - r.top) / r.width : 0.1;
+      pad.change(() => { pad.page.items.push({ ...item, x: Math.max(0, Math.min(1 - item.w, x - item.w / 2)), y: Math.max(0, y - item.h / 2) }); });
+      inkNote.current = i;
+    } catch (err) { setStatus("Couldn't put the picture on the page: " + err.message, "error"); }
+  });
+}
+
+$("#nb-sketch-ok").addEventListener("click", saveSketch);
+$("#nb-sketch-cancel").addEventListener("click", closeSketch);
+$("#nb-sketch").addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Escape") { e.preventDefault(); closeSketch(); return; }
+  if (nbSketch.hist) inkPadKeys(e, nbSketch.hist, $("#nb-sketch-tools"));
+});
+$("#nb-ink").addEventListener("keydown", (e) => {
+  if (inkNote.hist && inkPadKeys(e, inkNote.hist, $("#nb-ink-tools"))) e.stopPropagation();
+});
+$("#nb-preview").addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest(".nb-redraw") : null;
+  if (b) { e.preventDefault(); openSketch(b.getAttribute("data-sketch")); }
+});
+$("#nb-ink-file").addEventListener("change", async () => {
+  const f = $("#nb-ink-file").files && $("#nb-ink-file").files[0];
+  $("#nb-ink-file").value = "";
+  if (!f) return;
+  try {
+    const src = await inkUploadPicture(f);
+    if (src) inkNoteAdd(await inkImageItem(src));
+  } catch (e) { setStatus("Couldn't put the picture on the page: " + e.message, "error"); }
+});
 
 // ---- The app's own dialogs ----------------------------------------------------
 // confirm() and prompt() in the app's look, in place of the browser's ("127.0.0.1

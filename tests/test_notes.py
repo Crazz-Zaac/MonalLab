@@ -145,3 +145,76 @@ def test_a_title_reads_as_words_and_the_old_notebook_folder_moves_to_notes(proj)
     c = TestClient(create_app(proj))
     assert [n["name"] for n in c.get("/api/notes").json()["notes"]] == ["draft"]
     assert (proj.root / "notes" / "draft.md").exists() and not old.exists()
+
+
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" data-monal-sketch="1"><path d="M0 0L1 1"/></svg>'
+
+
+def test_a_handwritten_note_keeps_its_pages_cleaned_and_lists_beside_markdown(proj):
+    c = TestClient(create_app(proj))
+    c.post("/api/notes", json={"title": "Reading notes"})
+    made = c.post("/api/notes", json={"title": "Whiteboard", "kind": "ink"}).json()
+    assert made["kind"] == "ink" and made["name"] == "whiteboard"
+    assert (notebook.folder(proj) / "whiteboard.ink.json").is_file()
+    # The same name is taken by either kind.
+    assert c.post("/api/notes", json={"title": "Reading notes", "kind": "ink"}).json()["name"] \
+        == "reading-notes-2"
+    pages = [{"items": [
+        {"t": "stroke", "tool": "pen", "color": "#2c5fb8", "width": 0.004,
+         "pts": [[0.1, 0.1, 0.5], [0.2, 0.25, 0.6], ["x", 0.3]]},
+        {"t": "stroke", "tool": "highlighter", "color": "javascript:1", "width": 9,
+         "pts": [[0, 0]]},
+        {"t": "text", "x": 0.5, "y": 0.5, "w": 0.3, "size": 0.02, "color": "#000000",
+         "text": "GCN = spectral", "link": "javascript:alert(1)"},
+        {"t": "image", "src": "../../etc/passwd", "x": 0, "y": 0, "w": 0.5, "h": 0.3},
+        {"t": "image", "src": "assets/kipf-figure-1.png", "x": 0.1, "y": 0.6, "w": 0.5, "h": 0.3,
+         "caption": "Figure 1", "link": "#/paper/kipf2017semi"},
+        {"t": "script", "code": "x"},
+    ]}, {"items": []}]
+    assert c.put("/api/notes/whiteboard", json={"pages": pages}).status_code == 200
+    got = c.get("/api/notes/whiteboard").json()
+    assert got["kind"] == "ink" and len(got["pages"]) == 2
+    items = got["pages"][0]["items"]
+    assert [i["t"] for i in items] == ["stroke", "stroke", "text", "image"]
+    assert items[0]["pts"][2] == [0.0, 0.3]  # a bad number is 0, not an error
+    assert items[1]["color"] == "#222222" and items[1]["width"] == 0.2
+    assert "link" not in items[2]
+    assert items[3]["link"] == "#/paper/kipf2017semi"
+    listed = {n["name"]: n for n in c.get("/api/notes").json()["notes"]}
+    assert listed["whiteboard"]["kind"] == "ink" and listed["whiteboard"]["pages"] == 2
+    assert listed["reading-notes"]["kind"] == "md"
+    assert c.get("/api/notes/whiteboard/export?format=latex").status_code == 400
+    assert c.get("/api/notes/whiteboard/export?format=json").json()["title"] == "Whiteboard"
+    # To the trash and back, as a handwritten note still.
+    m = c.delete("/api/notes/whiteboard").json()
+    assert "whiteboard" not in {n["name"] for n in c.get("/api/notes").json()["notes"]}
+    assert c.post(f"/api/trash/{m['entry']}/restore").status_code == 200
+    assert c.get("/api/notes/whiteboard").json()["pages"][0]["items"][2]["text"] == "GCN = spectral"
+
+
+def test_a_sketch_is_an_svg_drawn_on_again_with_a_png_for_latex(proj):
+    c = TestClient(create_app(proj))
+    r = c.put("/api/note-assets/sketch-graph.svg", content=SVG,
+              headers={"Content-Type": "image/svg+xml"})
+    assert r.json() == {"path": "assets/sketch-graph.svg"}
+    again = SVG.replace(b"M0 0L1 1", b"M0 0L2 2")
+    c.put("/api/note-assets/sketch-graph.svg", content=again,
+          headers={"Content-Type": "image/svg+xml"})
+    assert c.get("/api/note-assets/sketch-graph.svg").content == again
+    assert c.put("/api/note-assets/sketch-graph.png", content=PNG,
+                 headers={"Content-Type": "image/png"}).status_code == 200
+    # Only sketches may be written over, and only as what their name says.
+    assert c.put("/api/note-assets/kipf-figure-1.png", content=PNG,
+                 headers={"Content-Type": "image/png"}).status_code == 404
+    assert c.put("/api/note-assets/sketch-x.svg", content=PNG,
+                 headers={"Content-Type": "image/png"}).status_code == 422
+    served = c.get("/api/note-assets/sketch-graph.svg")
+    assert "sandbox" in served.headers.get("content-security-policy", "")
+    if shutil.which("pandoc"):
+        c.post("/api/notes", json={"title": "Sketchy"})
+        c.put("/api/notes/sketchy",
+              json={"text": "# Sketchy\n\n![A graph](assets/sketch-graph.svg)\n"})
+        z = zipfile.ZipFile(io.BytesIO(c.get("/api/notes/sketchy/export?format=latex").content))
+        tex = z.read("sketchy/sketchy.tex").decode()
+        assert "sketch-graph.png" in tex and "sketch-graph.svg" not in tex
+        assert "sketchy/assets/sketch-graph.png" in z.namelist()

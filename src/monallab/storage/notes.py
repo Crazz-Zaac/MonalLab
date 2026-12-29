@@ -1,8 +1,12 @@
 """Notes (#75): Markdown notes, one file each, per project.
 
     <workspace>/notes/<name>.md       a note: plain Markdown
+    <workspace>/notes/<name>.ink.json a handwritten note: pages of strokes,
+                                      text boxes and pictures
     <workspace>/notes/assets/<file>   pictures put into notes (a figure from
-                                      a paper, a plot from Visualization, a sketch)
+                                      a paper, a plot from Visualization, a sketch:
+                                      an SVG that keeps its strokes, so it can be
+                                      drawn on again, with a PNG beside it for LaTeX)
 
 (The folder was "notebook/" before it was called Notes: it is moved on first use.)
 
@@ -21,6 +25,7 @@ LaTeX source (pandoc, when installed) with that .bib and its pictures.
 from __future__ import annotations
 
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -43,6 +48,12 @@ CITE = re.compile(r"\[(?:[^\[\]]*?)@[A-Za-z0-9_:.\-]+[^\[\]]*\]")
 CITE_KEY = re.compile(r"@([A-Za-z0-9_][A-Za-z0-9_:.\-]*[A-Za-z0-9_])")
 # A citation linked back into the app: [@key, p. 3](#/paper/...) -> [@key, p. 3]
 APP_LINK = re.compile(r"(\[[^\[\]]*@[^\[\]]*\])\(#/[^)\s]*\)")
+
+
+INK_SUFFIX = ".ink.json"
+MAX_PAGES = 200
+MAX_ITEMS = 20_000  # on one page
+_SKETCH = re.compile(r"^sketch[a-z0-9-]*\.(svg|png)$")
 
 
 class NotebookError(ValueError):
@@ -71,6 +82,85 @@ def _path(project: Any, name: str) -> Path:
     return folder(project) / f"{name}.md"
 
 
+def _ink_path(project: Any, name: str) -> Path:
+    if not _NAME.match(name or ""):
+        raise KeyError(name)
+    return folder(project) / f"{name}{INK_SUFFIX}"
+
+
+def _taken(project: Any, name: str) -> bool:
+    d = folder(project)
+    return (d / f"{name}.md").exists() or (d / f"{name}{INK_SUFFIX}").exists()
+
+
+def _num(v: Any, lo: float, hi: float, default: float = 0.0) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    return default if x != x else min(max(x, lo), hi)
+
+
+def _r(raw: dict[str, Any], key: str, lo: float, hi: float, default: float = 0.0) -> float:
+    return round(_num(raw.get(key), lo, hi, default), 4)
+
+
+def _color(v: Any) -> str:
+    v = str(v or "")
+    return v if re.fullmatch(r"#[0-9a-fA-F]{6}", v) else "#222222"
+
+
+def _item(raw: Any) -> dict[str, Any] | None:
+    """One thing on a handwritten page, in page fractions (0..1)."""
+    if not isinstance(raw, dict):
+        return None
+    t = raw.get("t")
+    if t == "stroke":
+        pts = []
+        for p in (raw.get("pts") or [])[:5000]:
+            if isinstance(p, (list, tuple)) and len(p) >= 2:
+                q = [round(_num(p[0], -1, 2), 4), round(_num(p[1], -1, 2), 4)]
+                if len(p) > 2:
+                    q.append(round(_num(p[2], 0, 1, 0.5), 3))
+                pts.append(q)
+        if not pts:
+            return None
+        return {"t": "stroke", "tool": "highlighter" if raw.get("tool") == "highlighter" else "pen",
+                "color": _color(raw.get("color")),
+                "width": round(_num(raw.get("width"), 0.0005, 0.2, 0.004), 5), "pts": pts}
+    if t == "text":
+        text = str(raw.get("text") or "")[:20_000]
+        if not text.strip():
+            return None
+        out = {"t": "text", "x": _r(raw, "x", -1, 2), "y": _r(raw, "y", -1, 2),
+               "w": _r(raw, "w", 0.02, 1, 0.4), "size": _r(raw, "size", 0.005, 0.2, 0.022),
+               "color": _color(raw.get("color")), "text": text}
+        link = str(raw.get("link") or "")
+        if link.startswith("#/") and len(link) < 400:
+            out["link"] = link
+        return out
+    if t == "image":
+        src = str(raw.get("src") or "")
+        if not re.fullmatch(r"assets/[a-z0-9][a-z0-9._-]{0,119}", src):
+            return None
+        out = {"t": "image", "src": src, "x": _r(raw, "x", -1, 2), "y": _r(raw, "y", -1, 2),
+               "w": _r(raw, "w", 0.02, 1, 0.5), "h": _r(raw, "h", 0.02, 2, 0.3),
+               "caption": str(raw.get("caption") or "")[:600]}
+        link = str(raw.get("link") or "")
+        if link.startswith("#/") and len(link) < 400:
+            out["link"] = link
+        return out
+    return None
+
+
+def clean_pages(pages: Any) -> list[dict[str, Any]]:
+    out = []
+    for pg in (pages if isinstance(pages, list) else [])[:MAX_PAGES]:
+        items = pg.get("items") if isinstance(pg, dict) else None
+        out.append({"items": [i for i in (_item(x) for x in (items or [])[:MAX_ITEMS]) if i]})
+    return out or [{"items": []}]
+
+
 def title_of(text: str, name: str) -> str:
     """The note's first heading, as plain words: citations, links' targets,
     math and emphasis left out ("# Draft [@kipf2017semi]" is "Draft")."""
@@ -95,6 +185,19 @@ def list_notes(project: Any) -> list[dict[str, Any]]:
     d = folder(project)
     out = []
     if d.is_dir():
+        for f in d.glob("*" + INK_SUFFIX):
+            name = f.name[: -len(INK_SUFFIX)]
+            if not _NAME.match(name):
+                continue
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            pages = data.get("pages") if isinstance(data, dict) else []
+            out.append({"name": name, "kind": "ink", "updated_at": _stamp(f),
+                        "size": f.stat().st_size,
+                        "title": str((data or {}).get("title") or name)[:200], "cites": 0,
+                        "pages": len(pages) if isinstance(pages, list) else 0})
         for f in d.glob("*.md"):
             if not _NAME.match(f.stem):
                 continue
@@ -102,24 +205,54 @@ def list_notes(project: Any) -> list[dict[str, Any]]:
                 text = f.read_text(encoding="utf-8")
             except OSError:
                 continue
-            out.append({"name": f.stem, "title": title_of(text, f.stem), "updated_at": _stamp(f),
+            out.append({"name": f.stem, "kind": "md", "title": title_of(text, f.stem),
+                        "updated_at": _stamp(f),
                         "size": f.stat().st_size, "cites": len(cited_keys(text))})
     return sorted(out, key=lambda n: n["updated_at"], reverse=True)
 
 
 def get(project: Any, name: str) -> dict[str, Any]:
     p = _path(project, name)
-    if not p.is_file():
+    if p.is_file():
+        text = p.read_text(encoding="utf-8")
+        return {"name": name, "kind": "md", "title": title_of(text, name), "text": text,
+                "updated_at": _stamp(p)}
+    q = _ink_path(project, name)
+    if not q.is_file():
         raise KeyError(name)
-    text = p.read_text(encoding="utf-8")
-    return {"name": name, "title": title_of(text, name), "text": text, "updated_at": _stamp(p)}
+    data = json.loads(q.read_text(encoding="utf-8"))
+    return {"name": name, "kind": "ink", "title": str(data.get("title") or name)[:200],
+            "pages": clean_pages(data.get("pages")), "updated_at": _stamp(q)}
 
 
-def save(project: Any, name: str, text: str) -> dict[str, Any]:
+def save(project: Any, name: str, text: str | None = None, *, pages: Any = None,
+         title: str | None = None) -> dict[str, Any]:
     p = _path(project, name)
-    if not p.is_file():
+    if p.is_file():
+        return _write(p, name, text or "")
+    q = _ink_path(project, name)
+    if not q.is_file():
         raise KeyError(name)
-    return _write(p, name, text)
+    data = json.loads(q.read_text(encoding="utf-8"))
+    if title is not None:
+        data["title"] = " ".join(str(title).split())[:200] or data.get("title") or name
+    if pages is not None:
+        data["pages"] = clean_pages(pages)
+    return _write_ink(q, name, data)
+
+
+def _write_ink(q: Path, name: str, data: dict[str, Any]) -> dict[str, Any]:
+    body = json.dumps({"schema_version": 1, "kind": "ink", "title": data.get("title") or name,
+                       "pages": data.get("pages") or [{"items": []}]}, ensure_ascii=False,
+                      separators=(",", ":"))
+    if len(body.encode("utf-8")) > MAX_NOTE * 5:
+        raise NotebookError("a handwritten note holds at most 10 MB")
+    q.parent.mkdir(parents=True, exist_ok=True)
+    tmp = q.with_name(q.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    tmp.replace(q)
+    return {"name": name, "kind": "ink", "title": data.get("title") or name,
+            "updated_at": _stamp(q)}
 
 
 def _write(p: Path, name: str, text: str) -> dict[str, Any]:
@@ -132,14 +265,18 @@ def _write(p: Path, name: str, text: str) -> dict[str, Any]:
     return {"name": name, "title": title_of(text, name), "updated_at": _stamp(p)}
 
 
-def create(project: Any, title: str) -> dict[str, Any]:
+def create(project: Any, title: str, kind: str = "md") -> dict[str, Any]:
+    """A new note: Markdown, or (``kind="ink"``) a handwritten one of one page."""
     title = " ".join(str(title or "").split())[:200] or "Untitled note"
     base, n = slug(title), 1
     name = base
-    while (folder(project) / f"{name}.md").exists():
+    while _taken(project, name):
         n += 1
         name = f"{base[:74]}-{n}"
-    return _write(folder(project) / f"{name}.md", name, f"# {title}\n\n")
+    if kind == "ink":
+        return _write_ink(folder(project) / f"{name}{INK_SUFFIX}", name,
+                          {"title": title, "pages": [{"items": []}]})
+    return {**_write(folder(project) / f"{name}.md", name, f"# {title}\n\n"), "kind": "md"}
 
 
 def add_asset(project: Any, data: bytes, content_type: str, hint: str = "") -> str:
@@ -159,6 +296,24 @@ def add_asset(project: Any, data: bytes, content_type: str, hint: str = "") -> s
         name = f"{base}-{n}{ext}"
     (d / name).write_bytes(data)
     return f"{ASSETS_DIR}/{name}"
+
+
+def put_sketch(project: Any, file: str, data: bytes, content_type: str) -> str:
+    """Write a sketch (an SVG keeping its strokes) or its PNG twin, new or
+    drawn on again; only ``sketch*.svg`` / ``.png`` names."""
+    if not _SKETCH.match(file or ""):
+        raise KeyError(file)
+    want = "image/svg+xml" if file.endswith(".svg") else "image/png"
+    if (content_type or "").split(";")[0].strip().lower() != want:
+        raise NotebookError(f"{file} is {want}")
+    if not data or len(data) > MAX_ASSET:
+        raise NotebookError(f"a picture is at most {MAX_ASSET // (1024 * 1024)} MB")
+    d = folder(project) / ASSETS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / (file + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(d / file)
+    return f"{ASSETS_DIR}/{file}"
 
 
 def asset_path(project: Any, file: str) -> Path:
@@ -201,7 +356,18 @@ def latex_bundle(project: Any, name: str, bib: str) -> bytes:
     note = get(project, name)
     if not pandoc_available():
         raise NotebookError("pandoc is not installed: get it from pandoc.org, or export Markdown")
+    if note.get("kind") != "md":
+        raise NotebookError("a handwritten note has no LaTeX: export its pages as pictures")
     md = for_pandoc(note["text"])
+    # LaTeX takes no SVG: a sketch goes in as the PNG kept beside it.
+    for rel in pictures(note["text"]):
+        if rel.endswith(".svg"):
+            twin = rel[:-4] + ".png"
+            try:
+                asset_path(project, twin.split("/", 1)[1])
+            except KeyError:
+                continue
+            md = md.replace(f"]({rel})", f"]({twin})")
     run = subprocess.run(
         ["pandoc", "--from", "markdown", "--to", "latex", "--standalone", "--natbib",
          "--bibliography", "refs.bib", "--metadata", f"title={note['title']}"],
@@ -219,7 +385,7 @@ def latex_bundle(project: Any, name: str, bib: str) -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{name}/{name}.tex", tex)
         z.writestr(f"{name}/refs.bib", bib)
-        for rel in pictures(note["text"]):
+        for rel in pictures(md):
             try:
                 z.write(asset_path(project, rel.split("/", 1)[1]), f"{name}/{rel}")
             except KeyError:
@@ -230,4 +396,6 @@ def latex_bundle(project: Any, name: str, bib: str) -> bytes:
 def move_out(project: Any, name: str, dest: Path) -> None:
     """Move a note to the trash (its pictures stay: another note may show them)."""
     dest.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(_path(project, name)), str(dest / f"{name}.md"))
+    p = _path(project, name)
+    src = p if p.is_file() else _ink_path(project, name)
+    shutil.move(str(src), str(dest / src.name))

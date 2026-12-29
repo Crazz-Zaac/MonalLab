@@ -525,13 +525,14 @@ def _restore_note(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
     name = m.get("item_id") or ""
     with project.using(m.get("project") or ""):
         try:
-            dst = notes._path(project, name)
+            ink = (d / "note" / f"{name}{notes.INK_SUFFIX}").is_file()
+            dst = notes._ink_path(project, name) if ink else notes._path(project, name)
         except KeyError as e:
             raise TrashError(f"not a note name: {name}") from e
-        if dst.exists():
+        if notes._taken(project, name):
             raise RestoreConflict(f"there is already a note {name}")
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(d / "note" / f"{name}.md"), str(dst))
+        shutil.move(str(d / "note" / dst.name), str(dst))
     shutil.rmtree(d)
     return {**m, "restored": [name]}
 

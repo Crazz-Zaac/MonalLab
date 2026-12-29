@@ -2029,3 +2029,51 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 .ex-row-acts { text-align: end; white-space: nowrap; width: 1%; }
 .ex-del-row { padding: 2px 9px; font-size: var(--fs-s); }
 .ex-del-top { margin-left: auto; }
+
+/* ---- Handwriting in Notes: sketches in a note, handwritten pages ---- */
+.nb-list-head { flex-wrap: wrap; }
+.nb-new-acts { display: flex; gap: 6px; width: 100%; }
+.nb-new-acts button { flex: 1; white-space: nowrap; }
+.nb-notes a.nb-ink-note { font-family: var(--font-read, inherit); }
+.inkpad-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.inkpad-tools, .inkpad-colours { display: flex; align-items: center; gap: 2px; }
+.inkpad-colours { gap: 6px; padding: 0 4px; }
+.inkpad-width { display: inline-flex; align-items: center; gap: 8px; width: 190px; }
+.ink-tool:disabled { opacity: .4; }
+.ink-ic[data-tool="text"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6V4h14v2M12 4v16M9 20h6'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="select"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3l14 8-6 2-2 6z'/%3E%3C/svg%3E"); }
+.ink-ic[data-tool="redo"] { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 14l5-5-5-5'/%3E%3Cpath d='M20 9H9a5 5 0 0 0 0 10h3'/%3E%3C/svg%3E"); }
+.nb-ink:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.nb-ink-pages { flex: 1; overflow-y: auto; padding: 24px 16px 60px; display: flex; flex-direction: column; align-items: center; gap: 22px; background: var(--panel-2); }
+.inkpad-page { width: min(820px, 100%); }
+.inkpad-host { position: relative; container-type: inline-size; background: var(--paper); border-radius: var(--radius-m); box-shadow: var(--shadow-md); }
+.inkpad-host.drop { outline: 2px dashed var(--sel); outline-offset: 4px; }
+.inkpad-svg { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; border-radius: inherit; }
+.inkpad-svg:focus-visible { outline: 2px solid var(--sel); outline-offset: 2px; }
+.inkpad-svg[data-tool="text"] { cursor: text; }
+.inkpad-svg[data-tool="select"] { cursor: default; }
+.inkpad-svg[data-tool="eraser"] { cursor: cell; }
+.inkpad-pen .inkpad-svg { touch-action: pan-y pinch-zoom; }
+.inkpad-stroke.highlighter { fill-opacity: 0.38; stroke-opacity: 0.38; mix-blend-mode: multiply; }
+.inkpad-text { font-family: var(--font-ui, inherit); white-space: pre; }
+.inkpad-text.linked, .inkpad-image.linked { cursor: pointer; }
+.inkpad-frame { fill: none; stroke: var(--line); stroke-dasharray: 4 4; }
+.inkpad-caption { fill: var(--paper-ink); opacity: .7; font-family: var(--font-ui, inherit); }
+.inkpad-sel { fill: none; stroke: var(--sel); stroke-width: 2; stroke-dasharray: 6 4; }
+.inkpad-handle { fill: var(--sel); cursor: nwse-resize; }
+.inkpad-edit {
+  position: absolute; z-index: 2; min-height: 2.2em; padding: 2px 4px; margin: 0; resize: horizontal;
+  font: inherit; font-size: calc(var(--inkpad-fs, 0.02) * 100cqw); line-height: 1.3;
+  background: color-mix(in srgb, var(--paper) 92%, transparent); border: 1px dashed var(--sel); border-radius: 4px; outline: none;
+}
+.inkpad-foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 0; }
+.inkpad-num { font-size: var(--fs-xs); color: var(--muted); }
+.inkpad-del { font-size: var(--fs-xs); padding: 2px 8px; }
+.nb-sketch { width: min(980px, 96vw); max-width: none; }
+.nb-sketch .inkpad-bar { border: 1px solid var(--line); border-radius: var(--radius-m); margin: 10px 0; }
+.nb-sketch-pad { border: 1px solid var(--line); box-shadow: none; }
+.nb-sketch-fig { position: relative; }
+.nb-sketch-fig img { background: var(--paper); border-radius: var(--radius-m); }
+.nb-redraw { position: absolute; top: 8px; right: 8px; font-size: var(--fs-xs); padding: 3px 10px; opacity: 0; }
+.nb-sketch-fig:hover .nb-redraw, .nb-redraw:focus-visible { opacity: 1; }
+@media (hover: none) { .nb-redraw { opacity: 1; } }

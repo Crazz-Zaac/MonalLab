@@ -173,8 +173,8 @@ test("export offers Markdown, .bib and LaTeX; LaTeX says when pandoc is missing"
   const { h } = await app({ pandoc: false });
   await go(h, "#/notes/related-work");
   const bar = [...h.$$("#nb-bar button")].map((b) => `${b.textContent}${b.disabled ? " (off)" : ""}`);
-  assert.deepEqual(bar, ["Cite a paper…", "Insert a highlight…", "Export .md", "Export .bib", "Export LaTeX (off)", "Delete note"]);
-  assert.match([...h.$$("#nb-bar button")][4].title, /Needs pandoc/);
+  assert.deepEqual(bar, ["Cite a paper…", "Insert a highlight…", "Sketch…", "Export .md", "Export .bib", "Export LaTeX (off)", "Delete note"]);
+  assert.match([...h.$$("#nb-bar button")][5].title, /Needs pandoc/);
 });
 
 test("a new note is named in the app's dialog and opened", async () => {
