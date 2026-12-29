@@ -931,9 +931,10 @@ def create_app(project: Project | None = None) -> FastAPI:
                             headers={"Content-Security-Policy": "script-src 'none'; sandbox"})
 
     @app.get("/api/notes/{name}/export")
-    def export_note(name: str, format: str = "md") -> Response:
+    def export_note(name: str, format: str = "md", style: str = "apa") -> Response:
         """The note as Markdown (as written), the .bib of the papers it cites,
-        or LaTeX (pandoc: a zip with the .tex, refs.bib and its pictures)."""
+        LaTeX (pandoc: a zip with the .tex, refs.bib and its pictures) or Word
+        (pandoc, citations in ``style``). PDF is made in the browser, as printed."""
         from ..storage import bibtex
 
         nb = _nb()
@@ -958,8 +959,22 @@ def create_app(project: Project | None = None) -> FastAPI:
         if format == "bib":
             return Response(bib, media_type="application/x-bibtex", headers={
                 "Content-Disposition": f'attachment; filename="{name}.bib"'})
+        if format == "docx":
+            from ..core import citestyles
+
+            try:
+                csl = citestyles._style_path(proj, style)
+            except citestyles.StyleError:
+                csl = citestyles._style_path(proj, citestyles.DEFAULT_STYLE)
+            try:
+                data = nb.docx_bytes(proj, name, bib, csl)
+            except nb.NotebookError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+            return Response(data, media_type="application/vnd.openxmlformats-officedocument"
+                            ".wordprocessingml.document", headers={
+                                "Content-Disposition": f'attachment; filename="{name}.docx"'})
         if format != "latex":
-            raise HTTPException(status_code=400, detail="format is md, bib or latex")
+            raise HTTPException(status_code=400, detail="format is md, bib, latex or docx")
         try:
             data = nb.latex_bundle(proj, name, bib)
         except nb.NotebookError as e:

@@ -76,8 +76,11 @@ test("a handwritten note opens as pages; the pen draws a stroke that is saved; U
   assert.equal(h.$("#nb-ink").hasAttribute("hidden"), false);
   assert.equal(h.$("#nb-panes").hasAttribute("hidden"), true);
   assert.match(h.$("#nb-notes a").textContent, /handwritten, 1 page/);
-  const bar = [...h.$$("#nb-bar button")].map((b) => b.textContent);
-  assert.deepEqual(bar, ["Add page", "Insert a highlight…", "Insert a picture…", "Export", "Delete note"]);
+  assert.equal(h.$("#nb-bar .nb-kind").textContent, "Handwritten");
+  h.$("#nb-bar .nb-insert").click();
+  assert.deepEqual([...h.$$("#nb-bar .nb-menu-label")].map((b) => b.textContent), ["Highlight…", "Picture…", "Page"]);
+  h.$("#nb-bar .nb-export").click();
+  assert.deepEqual([...h.$$("#nb-bar .nb-menu-label")].map((b) => b.textContent), ["PDF", "JSON"]);
   h.run('setInkPadTool("pen")');
   stroke(h, h.$("#nb-ink-pages .inkpad-svg"), [[0.1, 0.1], [0.2, 0.15], [0.3, 0.2]]);
   const [it] = pages(h)[0].items;
@@ -141,6 +144,26 @@ test("a highlight sent to a handwritten note goes on its page, linked back to it
   assert.equal(t.t, "text");
   assert.match(t.text, /^“Scales linearly in the edges\.”\n— Kipf & Welling, 2017, p\. 3$/);
   assert.equal(t.link, "#/paper/kipf2017semi?hl=h_0003");
+});
+
+test("a handwritten note's PDF is its pages, A4, pictures in", async () => {
+  const { h } = await app({ board: { title: "Board", pages: [
+    { items: [{ t: "image", src: "assets/fig.png", x: 0.1, y: 0.1, w: 0.5, h: 0.3, caption: "Figure 1" }] }, { items: [] }] } });
+  await go(h, "#/notes/board");
+  const printed = [];
+  h.ctx.printHtml = (title, body, css) => { printed.push({ title, body, css }); return true; };
+  await h.run("exportNotePdf()");
+  assert.equal(printed[0].title, "Board");
+  assert.equal((printed[0].body.match(/<svg /g) || []).length, 2);
+  assert.match(printed[0].body, /<image href="\/api\/note-assets\/fig\.png"/);
+  assert.match(printed[0].css, /size: A4/);
+});
+
+test("New note asks which: typed or handwritten", async () => {
+  const { h } = await app({});
+  await go(h, "#/notes");
+  h.$("#nb-new").click();
+  assert.deepEqual([...h.$$(".nb-new-wrap .nb-menu-label")].map((b) => b.textContent), ["Typed note", "Handwritten note"]);
 });
 
 test("a full page: what comes next starts a new page after it", async () => {

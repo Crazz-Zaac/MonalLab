@@ -99,7 +99,7 @@ def test_citations_found_and_exported_as_bib_and_markdown(proj):
     assert "{kipf2017semi," in bib and "he2016resnet" not in bib and "nobody" not in bib
     md = c.get("/api/notes/related-work/export?format=md")
     assert md.text == NOTE and 'filename="related-work.md"' in md.headers["content-disposition"]
-    assert c.get("/api/notes/related-work/export?format=docx").status_code == 400
+    assert c.get("/api/notes/related-work/export?format=rtf").status_code == 400
 
 
 @pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
@@ -218,3 +218,21 @@ def test_a_sketch_is_an_svg_drawn_on_again_with_a_png_for_latex(proj):
         tex = z.read("sketchy/sketchy.tex").decode()
         assert "sketch-graph.png" in tex and "sketch-graph.svg" not in tex
         assert "sketchy/assets/sketch-graph.png" in z.namelist()
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc not installed")
+def test_word_export_formats_citations_in_the_style_with_references(proj):
+    c = TestClient(create_app(proj))
+    c.post("/api/notes", json={"title": "Related work"})
+    c.post("/api/note-assets?hint=kipf figure 1", content=PNG,
+           headers={"Content-Type": "image/png"})
+    c.put("/api/notes/related-work", json={"text": NOTE})
+    r = c.get("/api/notes/related-work/export?format=docx&style=apa")
+    assert r.status_code == 200, r.text
+    assert 'filename="related-work.docx"' in r.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    doc = z.read("word/document.xml").decode()
+    assert "Kipf" in doc and "2017" in doc and "References" in doc
+    assert "@kipf2017semi" not in doc
+    c.post("/api/notes", json={"title": "Board", "kind": "ink"})
+    assert c.get("/api/notes/board/export?format=docx").status_code == 400

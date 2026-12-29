@@ -241,17 +241,21 @@ Markdown, one plain `.md` file each in `notes/` (in a project,
   **To notes** on a highlight or a figure in the reader and **Add to Notes** in
   Visualization's Save annotated do the same from where you are, the pictures kept in
   `notes/assets/` with a line saying where they came from.
-- Export: the `.md` as written, a `.bib` of the papers it cites, or LaTeX: a zip with
-  the `.tex` (via [pandoc](https://pandoc.org), when installed), `refs.bib` and its
-  pictures, ready for `pdflatex` and `bibtex`.
+- **Export**: PDF (printed from the browser: Save as PDF, with a References list in
+  your citation style), Word `.docx` (via [pandoc](https://pandoc.org), when
+  installed: citations and references in your citation style), LaTeX (a zip with the
+  `.tex`, `refs.bib` and its pictures, ready for `pdflatex` and `bibtex`), the `.md` as
+  written, or a `.bib` of the papers it cites.
 - **Sketch…** draws a picture into a Markdown note (pen, highlighter, eraser, text).
   It is kept as `notes/assets/sketch-….svg` with its strokes inside, so **Redraw** on it
   in the preview opens it to draw on again; a PNG beside it goes into the LaTeX export.
-- **Handwritten** starts a note of pages to write and draw on with a pen, mouse or
+- **New note** asks which kind: a typed note (all of the above), or a **handwritten
+  note** of pages to write and draw on with a pen, mouse or
   finger: pen (pressure from a stylus), highlighter, eraser, text boxes, and Select to
   move, resize or delete. Highlights, figures and plots sent to it land on its page,
   linked back to where they came from; pictures can be dropped on a page. Stored as
-  `notes/<name>.ink.json`, a plain JSON of strokes, text and pictures.
+  `notes/<name>.ink.json`, a plain JSON of strokes, text and pictures; exports to PDF
+  (its pages, A4) or JSON.
 
 ## Experiments
 

@@ -169,12 +169,36 @@ test("an annotated plot from Visualization arrives with where it came from", asy
     /!\[loss\.png\]\(assets\/loss\.png\)\n— From the outputs of \[LR 0\.01\]\(#\/experiments\/lr-0-01\): LR 0\.01\/loss\.png, 2 annotations\n$/);
 });
 
-test("export offers Markdown, .bib and LaTeX; LaTeX says when pandoc is missing", async () => {
+test("the head: the title, then Insert, Export and ⋯; Export offers PDF, Word, LaTeX, .md, .bib", async () => {
   const { h } = await app({ pandoc: false });
   await go(h, "#/notes/related-work");
-  const bar = [...h.$$("#nb-bar button")].map((b) => `${b.textContent}${b.disabled ? " (off)" : ""}`);
-  assert.deepEqual(bar, ["Cite a paper…", "Insert a highlight…", "Sketch…", "Export .md", "Export .bib", "Export LaTeX (off)", "Delete note"]);
-  assert.match([...h.$$("#nb-bar button")][5].title, /Needs pandoc/);
+  assert.equal(h.$("#nb-bar .nb-title").textContent, "Related work");
+  assert.deepEqual([...h.$$("#nb-bar .nb-head-btn")].map((b) => b.textContent), ["Insert", "Export", "⋯"]);
+  const open = (cls) => {
+    h.$(`#nb-bar .${cls}`).click();
+    return [...h.$$("#nb-bar .nb-menu .nb-menu-item")].map((b) => `${b.querySelector(".nb-menu-label").textContent}${b.disabled ? " (off)" : ""}`);
+  };
+  assert.deepEqual(open("nb-insert"), ["Citation…", "Highlight…", "Sketch…"]);
+  assert.deepEqual(open("nb-export"), ["PDF", "Word (.docx)", "LaTeX (.zip)", "Markdown (.md)", "BibTeX (.bib)"].map((x) => (/Word|LaTeX/.test(x) ? x + " (off)" : x)));
+  assert.match([...h.$$("#nb-bar .nb-menu .nb-menu-hint")][1].textContent, /Needs pandoc/);
+  assert.deepEqual(open("nb-more"), ["Delete note"]);
+  assert.equal(h.$$("#nb-bar .nb-menu").length, 1, "one menu at a time");
+});
+
+test("Word export asks for the citation style in use; PDF prints the note with its references", async () => {
+  const { h, sent } = await app();
+  await go(h, "#/notes/related-work");
+  const clicked = [];
+  h.ctx.nbDownload = (fmt) => clicked.push(fmt);
+  h.$("#nb-bar .nb-export").click();
+  [...h.$$("#nb-bar .nb-menu-item")][1].click();
+  assert.deepEqual(clicked, ["docx"]);
+  const printed = [];
+  h.ctx.printHtml = (title, body) => { printed.push({ title, body }); return true; };
+  await h.run("exportNotePdf()");
+  assert.equal(printed[0].title, "Related work");
+  assert.match(printed[0].body, /\(Kipf &amp; Welling, 2017\)/);
+  assert.equal(sent.some((x) => x.startsWith("POST /api/cite")), true, "the references are formatted");
 });
 
 test("a new note is named in the app's dialog and opened", async () => {

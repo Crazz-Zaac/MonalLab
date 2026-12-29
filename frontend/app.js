@@ -1197,50 +1197,199 @@ const relTime = (iso) => {
   return new Date(t).toLocaleDateString();
 };
 
+// The head of an open note: its title and whether it is saved, then three
+// controls (Insert, Export, and ⋯ for the rest) instead of a row of buttons.
 function renderNoteBar() {
   const bar = $("#nb-bar");
   bar.textContent = "";
   if (!nb.name) return;
-  const btn = (label, title, fn, cls = null) => {
-    const b = el("button", cls, label);
-    b.type = "button";
-    if (title) b.title = title;
-    b.addEventListener("click", fn);
-    bar.append(b);
-    return b;
-  };
-  const ex = (fmt, label, title) => btn(label, title, () => nbDownload(fmt));
-  if (nb.kind === "ink") {
-    btn("Add page", "A new page at the end", addInkPage);
-    btn("Insert a highlight…", "The passage on the page, linked back to the highlight", () => openNbPick("highlight"));
-    btn("Insert a picture…", "A picture from this computer (or drop one on a page)", () => $("#nb-ink-file").click());
-    ex("json", "Export", "The pages as JSON: strokes, text and pictures");
-    btn("Delete note", "Move this note to the trash", deleteNote, "danger");
-    const st = el("span", "nb-save", "Saved");
-    st.setAttribute("aria-live", "polite");
-    bar.append(st);
-    return;
-  }
-  btn("Cite a paper…", "Insert [@key] at the cursor", () => openNbPick("cite"));
-  btn("Insert a highlight…", "A quote that links back to the highlight", () => openNbPick("highlight"));
-  btn("Sketch…", "Draw a picture into the note; on a sketch's line, draw on it again",
-    () => openSketch(nbSketchAtCursor()));
-  ex("md", "Export .md", "The note as written");
-  ex("bib", "Export .bib", "The papers it cites, as BibTeX");
-  const tex = ex("latex", "Export LaTeX", "A zip: the note as .tex (via pandoc), refs.bib and its pictures");
-  if (!nb.pandoc) {
-    tex.disabled = true;
-    tex.title = "Needs pandoc on this computer (pandoc.org); Markdown and .bib work without it";
-  }
-  btn("Delete note", "Move this note to the trash", deleteNote, "danger");
+  const n = nb.notes.find((x) => x.name === nb.name);
+  const ink = nb.kind === "ink";
+  const head = el("div", "nb-head-title");
+  head.append(el("h2", "nb-title", n ? n.title : nb.name));
   const st = el("span", "nb-save", "Saved");
   st.setAttribute("aria-live", "polite");
-  bar.append(st);
+  head.append(el("span", "nb-kind", ink ? "Handwritten" : "Markdown"), st);
+  bar.append(head);
+  const acts = el("div", "nb-head-acts");
+  const menuBtn = (label, cls, items) => {
+    const b = el("button", cls, label);
+    b.type = "button";
+    b.setAttribute("aria-haspopup", "menu");
+    b.setAttribute("aria-expanded", "false");
+    b.addEventListener("click", () => {
+      if (nbMenuOpen && nbMenuOpen.button === b) closeNbMenu(); else openNbMenu(b, items());
+    });
+    acts.append(b);
+    return b;
+  };
+  const insert = ink
+    ? () => [
+      { label: "Highlight…", hint: "The passage, linked back to it", fn: () => openNbPick("highlight") },
+      { label: "Picture…", hint: "From this computer; or drop one on a page", fn: () => $("#nb-ink-file").click() },
+      { label: "Page", hint: "A new page at the end", fn: addInkPage },
+    ]
+    : () => [
+      { label: "Citation…", hint: "[@key] at the cursor", fn: () => openNbPick("cite") },
+      { label: "Highlight…", hint: "A quote that links back to it", fn: () => openNbPick("highlight") },
+      { label: nbSketchAtCursor() ? "Redraw this sketch" : "Sketch…", hint: "Draw a picture into the note",
+        fn: () => openSketch(nbSketchAtCursor()) },
+    ];
+  menuBtn("Insert", "nb-head-btn nb-insert", insert);
+  const noPandoc = "Needs pandoc on this computer (pandoc.org)";
+  const exp = ink
+    ? () => [
+      { label: "PDF", hint: "The pages as they look, A4", fn: exportNotePdf },
+      { label: "JSON", hint: "Strokes, text and pictures, to keep or move", fn: () => nbDownload("json") },
+    ]
+    : () => [
+      { label: "PDF", hint: `As shown, with references (${citeStyleName(citeStyle())})`, fn: exportNotePdf },
+      { label: "Word (.docx)", hint: nb.pandoc ? `Citations and references in ${citeStyleName(citeStyle())}` : noPandoc,
+        fn: () => nbDownload("docx"), disabled: !nb.pandoc },
+      { label: "LaTeX (.zip)", hint: nb.pandoc ? ".tex, refs.bib and its pictures" : noPandoc,
+        fn: () => nbDownload("latex"), disabled: !nb.pandoc },
+      { sep: true },
+      { label: "Markdown (.md)", hint: "The note as written", fn: () => nbDownload("md") },
+      { label: "BibTeX (.bib)", hint: "The papers it cites", fn: () => nbDownload("bib") },
+    ];
+  menuBtn("Export", "nb-head-btn nb-export", exp);
+  const more = menuBtn("⋯", "nb-head-btn nb-more", () => [
+    { label: "Delete note", hint: "To the trash, where Restore brings it back", fn: deleteNote, danger: true },
+  ]);
+  more.setAttribute("aria-label", "More for this note");
+  more.title = "More";
+  bar.append(acts);
+}
+
+// A small menu under a button: a label and a line saying what it does.
+let nbMenuOpen = null; // { button, box }
+
+function closeNbMenu(refocus = false) {
+  if (!nbMenuOpen) return;
+  const { button, box } = nbMenuOpen;
+  nbMenuOpen = null;
+  box.remove();
+  button.setAttribute("aria-expanded", "false");
+  if (refocus) button.focus();
+}
+
+function openNbMenu(button, items) {
+  closeNbMenu();
+  const box = el("div", "nb-menu");
+  box.setAttribute("role", "menu");
+  box.setAttribute("aria-label", button.getAttribute("aria-label") || button.textContent);
+  for (const it of items) {
+    if (it.sep) { box.append(el("div", "nb-menu-sep")); continue; }
+    const b = el("button", "nb-menu-item" + (it.danger ? " danger" : ""));
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.append(el("span", "nb-menu-label", it.label));
+    if (it.hint) b.append(el("span", "nb-menu-hint", it.hint));
+    if (it.disabled) b.disabled = true;
+    b.addEventListener("click", () => { closeNbMenu(); it.fn(); });
+    box.append(b);
+  }
+  box.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    const all = [...box.querySelectorAll("button")].filter((b) => !b.disabled);
+    const i = all.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); closeNbMenu(true); }
+  });
+  button.parentNode.append(box);
+  button.setAttribute("aria-expanded", "true");
+  nbMenuOpen = { button, box };
+  // Fixed to the button, so a scrolling column can't clip it; kept on screen.
+  const r = button.getBoundingClientRect(), w = box.offsetWidth || 288;
+  const left = button.id === "nb-new" ? r.left : r.right - w;
+  box.style.left = `${Math.max(8, Math.min(left, (window.innerWidth || 1400) - w - 8))}px`;
+  box.style.top = `${r.bottom + 6}px`;
+  const first = [...box.querySelectorAll("button")].find((b) => !b.disabled);
+  if (first) first.focus();
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!nbMenuOpen) return;
+  const t = e.target;
+  if (t && (nbMenuOpen.box.contains(t) || nbMenuOpen.button.contains(t))) return;
+  closeNbMenu();
+});
+
+// ---- PDF: printed from the browser (Save as PDF), so nothing to install ----
+
+function printHtml(title, body, css) {
+  const f = document.createElement("iframe");
+  f.setAttribute("style", "position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0");
+  f.setAttribute("aria-hidden", "true");
+  document.body.append(f);
+  try {
+    const d = f.contentDocument;
+    d.open();
+    d.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
+      + `<base href="${location.origin}/"><link rel="stylesheet" href="vendor/katex/katex.min.css">`
+      + `<style>${css}</style></head><body>${body}</body></html>`);
+    d.close();
+    const go = () => {
+      try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { /* closed */ }
+      setTimeout(() => f.remove(), 60000);
+    };
+    // Pictures in first, so they are in the PDF.
+    const imgs = [...d.images].filter((i) => !i.complete);
+    if (!imgs.length) setTimeout(go, 150);
+    else Promise.all(imgs.map((i) => new Promise((ok) => { i.onload = ok; i.onerror = ok; })))
+      .then(() => setTimeout(go, 150));
+    return true;
+  } catch (e) {
+    f.remove();
+    return false;
+  }
+}
+
+const NB_PRINT_CSS = `
+@page { size: A4; margin: 22mm 20mm; }
+body { font: 11pt/1.55 Georgia, "Times New Roman", serif; color: #111; }
+h1 { font-size: 20pt; margin: 0 0 12pt; } h2 { font-size: 15pt; } h3 { font-size: 12.5pt; }
+img { max-width: 100%; } figure { margin: 12pt 0; break-inside: avoid; }
+figcaption { font-size: 9.5pt; color: #444; } blockquote { margin: 10pt 0; padding-left: 12pt; border-left: 2pt solid #999; }
+a { color: inherit; text-decoration: none; } pre { white-space: pre-wrap; font-size: 9.5pt; }
+table { border-collapse: collapse; } th, td { border: 0.5pt solid #999; padding: 3pt 6pt; }
+.nb-redraw { display: none; } .nb-refs h2 { margin-top: 24pt; } .nb-refs p { margin: 0 0 6pt; padding-left: 2em; text-indent: -2em; }
+.nb-cite.missing { color: #b00020; }`;
+
+const INK_PRINT_CSS = `@page { size: A4; margin: 0; } body { margin: 0; }
+svg { display: block; width: 210mm; height: 297mm; break-after: page; }`;
+
+async function exportNotePdf() {
+  const n = nb.notes.find((x) => x.name === nb.name);
+  const title = n ? n.title : nb.name;
+  if (nb.kind === "ink") {
+    if (inkNote.saveTimer) await inkNoteSaveNow();
+    const body = inkNote.pages.map((pg) => inkPadSvg(pg, INKPAD_PAGE, { images: true, background: false })).join("");
+    if (!printHtml(title, body, INK_PRINT_CSS)) setStatus("Couldn't make the PDF here.", "error");
+    else setStatus("In the print window, choose Save as PDF.");
+    return;
+  }
+  if (nb.saveTimer) await nbSaveNow();
+  nbRenderPreview();
+  let refs = "";
+  const keys = [...new Set([...(nb.text || "").matchAll(/@([A-Za-z0-9_][A-Za-z0-9_:.\-]*[A-Za-z0-9_])/g)].map((m) => m[1]))]
+    .filter((k) => lib.byId.has(k));
+  if (keys.length) {
+    try {
+      const r = await formatCitations({ paper_ids: keys, bibliography: true, cached_only: true });
+      const entries = (r.entries || []).map((e) => `<p>${e.html || escapeHtml(e.text || "")}</p>`).join("");
+      if (entries) refs = `<section class="nb-refs"><h2>References</h2>${entries}</section>`;
+    } catch (e) { /* the note without its references */ }
+  }
+  if (!printHtml(title, (nb.html || "") + refs, NB_PRINT_CSS)) setStatus("Couldn't make the PDF here.", "error");
+  else setStatus("In the print window, choose Save as PDF.");
 }
 
 function nbDownload(fmt) {
   const a = el("a");
-  a.setAttribute("href", `/api/notes/${encodeURIComponent(nb.name)}/export?format=${fmt}`);
+  const style = fmt === "docx" ? "&style=" + encodeURIComponent(citeStyle()) : "";
+  a.setAttribute("href", `/api/notes/${encodeURIComponent(nb.name)}/export?format=${fmt}${style}`);
   a.setAttribute("download", "");
   document.body.append(a);
   a.click();
@@ -1302,7 +1451,12 @@ async function nbSaveNow() {
     const out = await api(`/api/notes/${encodeURIComponent(name)}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const n = nb.notes.find((x) => x.name === name);
-    if (n && (n.title !== out.title)) { n.title = out.title; renderNoteList(); }
+    if (n && (n.title !== out.title)) {
+      n.title = out.title;
+      renderNoteList();
+      const t = $("#nb-bar").querySelector(".nb-title");
+      if (t && nb.name === name) t.textContent = out.title;
+    }
     const st = $("#nb-bar").querySelector(".nb-save");
     if (st && nb.name === name) st.textContent = "Saved";
   } catch (e) {
@@ -1575,8 +1729,14 @@ function nbRenderPreview() {
   try { $("#nb-preview").innerHTML = nb.html; } catch (e) { /* a DOM without HTML parsing (tests) */ }
 }
 
-$("#nb-new").addEventListener("click", () => newNote("md"));
-$("#nb-new-ink").addEventListener("click", () => newNote("ink"));
+$("#nb-new").addEventListener("click", () => {
+  const b = $("#nb-new");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: "Typed note", hint: "Markdown: citations, math, sketches; to Word, PDF or LaTeX", fn: () => newNote("md") },
+    { label: "Handwritten note", hint: "Pages to write and draw on with a pen; to PDF", fn: () => newNote("ink") },
+  ]);
+});
 $("#nb-text").addEventListener("input", nbEdited);
 $("#nb-text").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); nbSaveNow(); }
@@ -2069,7 +2229,7 @@ function inkPadHistory(get, set) {
 
 
 // The SVG of a sketch, its strokes kept inside (<metadata>) so it can be drawn on again.
-function inkPadSvg(page, aspect) {
+function inkPadSvg(page, aspect, { images = false, background = true } = {}) {
   const H = (INKPAD_W * aspect).toFixed(0);
   const s = (v) => (v * INKPAD_W).toFixed(1);
   const body = page.items.map((it) => {
@@ -2084,11 +2244,15 @@ function inkPadSvg(page, aspect) {
       const spans = inkPadLines(it).map((l, k) => `<tspan x="${s(it.x)}" dy="${k ? s(it.size * 1.3) : 0}">${xmlEsc(l || " ")}</tspan>`).join("");
       return `<text x="${s(it.x)}" y="${s(it.y + it.size)}" font-size="${s(it.size)}" fill="${xmlEsc(it.color)}" font-family="Inter, system-ui, sans-serif">${spans}</text>`;
     }
+    if (it.t === "image" && images && inkPadAssetUrl(it.src)) {
+      const cap = it.caption ? `<text x="${s(it.x)}" y="${s(it.y + it.h + 0.018)}" font-size="${s(0.012)}" fill="#555555" font-family="Inter, system-ui, sans-serif">${xmlEsc(it.caption.slice(0, 140))}</text>` : "";
+      return `<image href="${xmlEsc(inkPadAssetUrl(it.src))}" x="${s(it.x)}" y="${s(it.y)}" width="${s(it.w)}" height="${s(it.h)}" preserveAspectRatio="xMidYMid meet"/>${cap}`;
+    }
     return "";
   }).join("");
   const keep = xmlEsc(JSON.stringify({ schema_version: 1, aspect, items: page.items }));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${INKPAD_W} ${H}" width="${INKPAD_W}" height="${H}" data-monal-sketch="1">`
-    + `<metadata id="monal-ink">${keep}</metadata><rect width="100%" height="100%" fill="#ffffff"/>${body}</svg>`;
+    + `<metadata id="monal-ink">${keep}</metadata>${background ? '<rect width="100%" height="100%" fill="#ffffff"/>' : ""}${body}</svg>`;
 }
 
 function inkPadFromSvg(text) {

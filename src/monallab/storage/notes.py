@@ -350,16 +350,12 @@ def pandoc_available() -> bool:
     return shutil.which("pandoc") is not None
 
 
-def latex_bundle(project: Any, name: str, bib: str) -> bytes:
-    """A zip with the note as LaTeX (pandoc, natbib citations, standalone),
-    refs.bib and its pictures: ready for pdflatex + bibtex."""
-    note = get(project, name)
-    if not pandoc_available():
-        raise NotebookError("pandoc is not installed: get it from pandoc.org, or export Markdown")
+def _pandoc_md(project: Any, note: dict[str, Any]) -> str:
+    """The note's Markdown for pandoc: app links out, and each sketch as the
+    PNG kept beside it (LaTeX takes no SVG, and Word may not show one)."""
     if note.get("kind") != "md":
-        raise NotebookError("a handwritten note has no LaTeX: export its pages as pictures")
+        raise NotebookError("a handwritten note exports as PDF: its pages as they look")
     md = for_pandoc(note["text"])
-    # LaTeX takes no SVG: a sketch goes in as the PNG kept beside it.
     for rel in pictures(note["text"]):
         if rel.endswith(".svg"):
             twin = rel[:-4] + ".png"
@@ -368,6 +364,46 @@ def latex_bundle(project: Any, name: str, bib: str) -> bytes:
             except KeyError:
                 continue
             md = md.replace(f"]({rel})", f"]({twin})")
+    return md
+
+
+def docx_bytes(project: Any, name: str, bib: str, csl: Path | None = None) -> bytes:
+    """The note as a Word file (pandoc): citations formatted in the chosen
+    style with a References list at the end, pictures and math kept."""
+    import tempfile
+
+    note = get(project, name)
+    if not pandoc_available():
+        raise NotebookError("pandoc is not installed: get it from pandoc.org, or export Markdown")
+    md = _pandoc_md(project, note)
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "refs.bib").write_text(bib or "", encoding="utf-8")
+        args = ["pandoc", "--from", "markdown", "--to", "docx", "--output", str(t / "out.docx"),
+                "--resource-path", str(folder(project)), "--metadata", f"title={note['title']}"]
+        if bib.strip():
+            args += ["--citeproc", "--bibliography", str(t / "refs.bib"),
+                     "--metadata", "reference-section-title=References",
+                     "--metadata", "link-citations=false"]
+            if csl is not None:
+                args += ["--csl", str(csl)]
+        # The title is the document's: the note's own first heading goes.
+        md = re.sub(r"\A\s*#\s+[^\n]*\n", "", md, count=1)
+        run = subprocess.run(args, input=md.encode("utf-8"), capture_output=True, timeout=120,
+                             check=False, cwd=str(folder(project)))
+        if run.returncode != 0 or not (t / "out.docx").is_file():
+            raise NotebookError("pandoc could not convert it: "
+                                + run.stderr.decode("utf-8", "replace").strip()[:300])
+        return (t / "out.docx").read_bytes()
+
+
+def latex_bundle(project: Any, name: str, bib: str) -> bytes:
+    """A zip with the note as LaTeX (pandoc, natbib citations, standalone),
+    refs.bib and its pictures: ready for pdflatex + bibtex."""
+    note = get(project, name)
+    if not pandoc_available():
+        raise NotebookError("pandoc is not installed: get it from pandoc.org, or export Markdown")
+    md = _pandoc_md(project, note)
     run = subprocess.run(
         ["pandoc", "--from", "markdown", "--to", "latex", "--standalone", "--natbib",
          "--bibliography", "refs.bib", "--metadata", f"title={note['title']}"],
