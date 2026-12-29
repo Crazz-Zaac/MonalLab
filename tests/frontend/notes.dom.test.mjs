@@ -69,8 +69,8 @@ const html = (h, md) => h.run(`nbToHtml(${JSON.stringify(md)})`);
 test("Notes lists the project's notes and opens the one in use, shown beside its Markdown", async () => {
   const { h } = await app();
   await go(h, "#/notes");
-  assert.equal(h.$("#nb-notes a").textContent.startsWith("Related work"), true);
-  assert.equal(h.$("#nb-notes a").getAttribute("aria-current"), "page");
+  assert.equal(h.$("#nav-notes-list a").textContent, "Related work", "listed under Notes in the menu");
+  assert.equal(h.$("#nav-notes-list a").getAttribute("aria-current"), "page");
   assert.equal(h.$("#nb-text").value, "# Related work\n\nGCNs [@kipf2017semi].\n");
   assert.match(h.lex("nb").html, /<h1>Related work<\/h1>/);
   assert.match(h.lex("nb").html, /\(Kipf &amp; Welling, 2017\)/);
@@ -181,7 +181,8 @@ test("the head: the title, then Insert, Export and ⋯; Export offers PDF, Word,
   assert.deepEqual(open("nb-insert"), ["Citation…", "Highlight…", "Sketch…"]);
   assert.deepEqual(open("nb-export"), ["PDF", "Word (.docx)", "LaTeX (.zip)", "Markdown (.md)", "BibTeX (.bib)"].map((x) => (/Word|LaTeX/.test(x) ? x + " (off)" : x)));
   assert.match([...h.$$("#nb-bar .nb-menu .nb-menu-hint")][1].textContent, /Needs pandoc/);
-  assert.deepEqual(open("nb-more"), ["Delete note"]);
+  assert.deepEqual(open("nb-more"), ["Copy the folder's path", "Delete note"]);
+  assert.equal([...h.$$("#nb-bar .nb-menu .nb-menu-hint")][0].textContent, "/lib/notes");
   assert.equal(h.$$("#nb-bar .nb-menu").length, 1, "one menu at a time");
 });
 

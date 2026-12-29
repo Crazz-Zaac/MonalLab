@@ -209,10 +209,10 @@ Synthesis table, Argument map, figure credits, experiment log and datasets. The
 paper list, highlights, search, topic map and `.bib` export follow the project
 in use; the whole library is always one click away.
 
-- In the app: the tile under the logo (the project's initials on its colour) and the
-  heading of the menu show the project in use and what it holds; either opens the
-  Projects panel: a card for the whole library and each project, New project, and
-  Rename or Delete for the one in use. **Add from library**
+- In the app: the tile under the logo (the project's initials on its colour) shows the
+  project in use, and the menu's first heading carries its name; the tile opens the
+  Projects panel: the whole library, then a card for each project with ⋯ to rename or
+  delete it, and New project. **Add from library**
   (Papers) puts papers you already have into it; a paper's ⋯ menu takes it out
   again (it stays in the library). A paper added while a project is open joins it.
 - On disk: `projects/<id>/project.json` (its name and papers) beside its own
@@ -231,7 +231,8 @@ monal --project "" list             # the whole library, once
 
 ## Notes
 
-Each project has its notes (Literature → Notes): notes and drafts in
+Each project has its notes (Literature → Notes, listed under Notes in the menu with
+**New note** below them): notes and drafts in
 Markdown, one plain `.md` file each in `notes/` (in a project,
 `projects/<id>/notes/`), written on the left and shown on the right.
 

@@ -707,6 +707,7 @@ function showView(view) {
     else if (view === "reader" && a.dataset.view === "papers") a.setAttribute("aria-current", "true");
     else a.removeAttribute("aria-current");
   });
+  if (view !== "notes") document.querySelectorAll(".nav-note[aria-current]").forEach((a) => a.removeAttribute("aria-current"));
   syncResumeLink();
   applyNavLayout();
   if (view !== "visualization") pauseVision();
@@ -871,16 +872,18 @@ const projCounts = (p) => [plural(p.papers || 0, "paper"), plural(p.notes || 0, 
 function syncProjectUi() {
   const cur = projView.projects.find((x) => x.id === projView.active);
   const name = projName();
-  $("#proj-name").textContent = name;
-  $("#proj-k").textContent = cur ? "Project" : "Library";
-  $("#proj-sub").textContent = projCounts(cur || { papers: projView.library, notes: projView.libNotes });
-  const head = $("#proj-btn");
-  if (cur) head.setAttribute("style", `--pc: ${projColour(cur.id)}`); else head.removeAttribute("style");
+  const counts = projCounts(cur || { papers: projView.library, notes: projView.libNotes });
   const switchTip = projView.projects.length ? "Open another project, or start one" : "Start a project";
-  head.title = `${cur ? "Project" : "The whole library"}: ${name}. ${switchTip}`;
+  const tip = `${cur ? "Project" : "The whole library"}: ${name} (${counts}). ${switchTip}`;
   try { projMono($("#proj-mono"), cur ? cur.id : "", name); } catch (e) { /* a DOM without HTML parsing (tests) */ }
   $("#proj-tile-label").textContent = cur ? name : "Library";
-  $("#proj-tile").title = head.title;
+  $("#proj-tile").title = tip;
+  // The menu's first heading names where you are: the library, or the project.
+  const sec = $("#navsec-lit");
+  sec.textContent = cur ? name : "Library";
+  sec.title = counts;
+  if (cur) { sec.classList.add("proj-scope"); sec.setAttribute("style", `--pc: ${projColour(cur.id)}`); }
+  else { sec.classList.remove("proj-scope"); sec.removeAttribute("style"); }
   $("#proj-tile").setAttribute("aria-label", `${cur ? "Project" : "Library"}: ${name}. Projects`);
   if (projView.active) $("#papers-fromlib").removeAttribute("hidden"); else $("#papers-fromlib").setAttribute("hidden", "");
 }
@@ -894,11 +897,9 @@ function switchProject(id) {
 
 // The Projects panel: the whole library and each project, as cards.
 function renderProjectPanel() {
-  const box = $("#proj-cards");
-  box.textContent = "";
-  const card = (id, name, counts, when) => {
+  const card = (box, id, name, counts, when, hint = "") => {
     const cur = id === projView.active;
-    const c = el("div", "proj-card");
+    const c = el("div", "proj-card" + (id ? "" : " proj-card-lib"));
     if (cur) c.setAttribute("aria-current", "true");
     const open = el("button", "proj-card-open");
     open.type = "button";
@@ -907,26 +908,36 @@ function renderProjectPanel() {
     try { projMono(mono, id, name); } catch (e) { /* tests */ }
     open.append(mono, el("span", "proj-card-name", name),
       el("span", "proj-card-meta", counts + (when ? ` · edited ${relTime(when)}` : "")));
+    if (hint) open.append(el("span", "proj-card-hint", hint));
     open.title = cur ? "The one in use" : `Open ${name}`;
     open.addEventListener("click", () => { closeProjectPanel(); if (!cur) switchProject(id); });
     c.append(open);
     if (cur) c.append(el("span", "proj-card-now", "In use"));
-    if (cur && id) {
-      const acts = el("div", "proj-card-acts");
-      const b = (label, fn, cls = null) => {
-        const x = el("button", cls, label);
-        x.type = "button";
-        x.addEventListener("click", () => { closeProjectPanel(); fn(); });
-        acts.append(x);
-      };
-      b("Rename…", renameProject);
-      b("Delete…", deleteProject, "danger");
-      c.append(acts);
+    // Every project can be renamed or deleted, in use or not; the library can't.
+    if (id) {
+      const more = el("button", "proj-card-more", "⋯");
+      more.type = "button";
+      more.setAttribute("aria-label", `More for ${name}`);
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      more.addEventListener("click", () => {
+        if (nbMenuOpen && nbMenuOpen.button === more) { closeNbMenu(); return; }
+        openNbMenu(more, [
+          { label: "Rename…", fn: () => renameProject(id) },
+          { label: "Delete…", hint: "To the trash; its papers stay in the library", fn: () => deleteProject(id), danger: true },
+        ]);
+      });
+      c.append(more);
     }
     box.append(c);
   };
-  card("", "Whole library", projCounts({ papers: projView.library, notes: projView.libNotes }), projView.libUpdated);
-  for (const p of projView.projects) card(p.id, p.name, projCounts(p), p.updated_at);
+  const libBox = $("#proj-lib");
+  libBox.textContent = "";
+  card(libBox, "", "Whole library", projCounts({ papers: projView.library, notes: projView.libNotes }), projView.libUpdated,
+    "Every paper you've added. Projects take theirs from here.");
+  const box = $("#proj-cards");
+  box.textContent = "";
+  for (const p of projView.projects) card(box, p.id, p.name, projCounts(p), p.updated_at);
   const add = el("button", "proj-card proj-card-new", "＋ New project");
   add.type = "button";
   add.addEventListener("click", () => { closeProjectPanel(); newProject(); });
@@ -937,7 +948,7 @@ function openProjectPanel() {
   renderProjectPanel();
   const d = $("#proj-panel");
   if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
-  const first = $("#proj-cards").querySelector('[aria-current="true"] .proj-card-open') || $("#proj-cards").querySelector("button");
+  const first = $("#proj-panel").querySelector('[aria-current="true"] .proj-card-open') || $("#proj-panel").querySelector(".proj-card-open");
   if (first) first.focus();
 }
 
@@ -961,31 +972,36 @@ async function newProject() {
   }
 }
 
-async function renameProject() {
-  const name = await appPrompt({ title: "Rename the project", label: "Name", value: projName(), ok: "Rename" });
+async function renameProject(id = projView.active) {
+  const it = projView.projects.find((x) => x.id === id);
+  if (!it) return;
+  const name = await appPrompt({ title: "Rename the project", label: "Name", value: it.name, ok: "Rename" });
   if (name == null) return;
   try {
-    const p = await api(`/api/projects/${encodeURIComponent(projView.active)}`, {
+    const p = await api(`/api/projects/${encodeURIComponent(id)}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
-    const it = projView.projects.find((x) => x.id === projView.active);
-    if (it) it.name = p.name;
+    it.name = p.name;
     syncProjectUi();
-    renderCurrentView();
+    if (id === projView.active) renderCurrentView();
     setStatus(`Renamed to “${p.name}”.`);
   } catch (e) {
     setStatus("Couldn't rename the project: " + e.message, "error");
   }
 }
 
-async function deleteProject() {
-  const name = projName();
-  if (!await appConfirm({ title: `Delete the project “${name}”?`,
-    message: "Its Synthesis table, Argument map, credits, experiments and datasets go to the trash, "
+async function deleteProject(id = projView.active) {
+  const it = projView.projects.find((x) => x.id === id);
+  if (!it) return;
+  if (!await appConfirm({ title: `Delete the project “${it.name}”?`,
+    message: "Its notes, Synthesis table, Argument map, credits, experiments and datasets go to the trash, "
       + "where Restore brings them back. Its papers stay in the library.",
     ok: "Delete project", danger: true })) return;
   try {
-    await api(`/api/projects/${encodeURIComponent(projView.active)}`, { method: "DELETE" });
-    switchProject("");
+    await api(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (id === projView.active) { switchProject(""); return; }
+    projView.projects = projView.projects.filter((x) => x.id !== id);
+    syncProjectUi();
+    setStatus(`“${it.name}” moved to the trash.`);
   } catch (e) {
     setStatus("Couldn't delete the project: " + e.message, "error");
   }
@@ -1063,7 +1079,7 @@ function closeProjectAdd() {
   dlg.removeAttribute("open");
 }
 
-$("#proj-btn").addEventListener("click", openProjectPanel);
+
 $("#proj-tile").addEventListener("click", openProjectPanel);
 $("#proj-panel-close").addEventListener("click", closeProjectPanel);
 $("#proj-panel").addEventListener("keydown", (e) => e.stopPropagation());
@@ -1106,6 +1122,7 @@ async function loadNotes() {
   nb.pandoc = !!r.pandoc;
   nb.folder = r.folder || "";
   $("#nav-notes").textContent = nb.notes.length || "";
+  renderNoteList();
   projCount("notes", nb.notes.length);
   return nb.notes;
 }
@@ -1162,28 +1179,24 @@ async function renderNotesView() {
   if (has) empty.setAttribute("hidden", "");
   else {
     empty.removeAttribute("hidden");
-    empty.textContent = `No notes in ${projName()} yet. New note starts one in Markdown: cite papers `
-      + "with [@key], sketch, and put in highlights, figures and plots from the rest of the app. "
-      + "Handwritten starts pages to write and draw on with a pen.";
+    $("#nb-empty-msg").textContent = `No notes in ${projName()} yet. Highlights, figures and plots from `
+      + "the rest of the app can go into either kind.";
   }
-  $("#nb-where").textContent = nb.folder ? "Plain files in " + nb.folder : "";
   if (has && nb.kind === "md") nbRenderPreview();
 }
 
+// The notes, under Notes in the menu: a line each, the open one marked.
 function renderNoteList() {
-  const ul = $("#nb-notes");
-  ul.textContent = "";
+  const box = $("#nav-notes-list");
+  box.textContent = "";
   for (const n of nb.notes) {
-    const li = el("li");
-    const a = el("a", null, n.title);
+    const a = el("a", "navlink nav-sub nav-note" + (n.kind === "ink" ? " ink" : ""));
     a.setAttribute("href", "#/notes/" + encodeURIComponent(n.name));
-    if (n.name === nb.name) a.setAttribute("aria-current", "page");
-    const extra = n.kind === "ink" ? ` · handwritten, ${plural(n.pages || 1, "page")}`
-      : n.cites ? ` · cites ${plural(n.cites, "paper")}` : "";
-    if (n.kind === "ink") a.classList.add("nb-ink-note");
-    a.append(el("span", "nb-when", relTime(n.updated_at) + extra));
-    li.append(a);
-    ul.append(li);
+    if (n.name === nb.name && currentView === "notes") a.setAttribute("aria-current", "page");
+    const when = relTime(n.updated_at);
+    a.title = `${n.title}: ${n.kind === "ink" ? `handwritten, ${plural(n.pages || 1, "page")}` : n.cites ? `cites ${plural(n.cites, "paper")}` : "typed"}${when ? ", edited " + when : ""}`;
+    a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", n.title));
+    box.append(a);
   }
 }
 
@@ -1254,6 +1267,10 @@ function renderNoteBar() {
     ];
   menuBtn("Export", "nb-head-btn nb-export", exp);
   const more = menuBtn("⋯", "nb-head-btn nb-more", () => [
+    { label: "Copy the folder's path", hint: nb.folder || "Plain files, one per note", fn: () => {
+      if (navigator.clipboard && nb.folder) navigator.clipboard.writeText(nb.folder).then(() => setStatus("Path copied."), () => {});
+    }, disabled: !nb.folder },
+    { sep: true },
     { label: "Delete note", hint: "To the trash, where Restore brings it back", fn: deleteNote, danger: true },
   ]);
   more.setAttribute("aria-label", "More for this note");
@@ -1737,6 +1754,8 @@ $("#nb-new").addEventListener("click", () => {
     { label: "Handwritten note", hint: "Pages to write and draw on with a pen; to PDF", fn: () => newNote("ink") },
   ]);
 });
+$("#nb-empty-md").addEventListener("click", () => newNote("md"));
+$("#nb-empty-ink").addEventListener("click", () => newNote("ink"));
 $("#nb-text").addEventListener("input", nbEdited);
 $("#nb-text").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); nbSaveNow(); }
@@ -14429,7 +14448,8 @@ if (observesPages()) {
 
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
 loadTagVocab(); // tag suggestions; failure is non-fatal
-loadProjects(); // which project this is; failure leaves the whole library
+// Which project this is (failure leaves the whole library), then its notes, under Notes.
+loadProjects().then(() => loadNotes()).catch(() => { /* the notes come with the Notes view */ });
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())

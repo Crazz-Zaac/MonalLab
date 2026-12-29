@@ -45,18 +45,19 @@ async function app({ active = "survey", inProject = ["kipf2017semi"] } = {}) {
   await h.settle(5);
   return { h, sent, reloads: () => reloaded };
 }
-const cards = (h) => [...h.$$("#proj-cards .proj-card")].map((c) =>
+const cards = (h) => [...h.$$("#proj-panel .proj-card")].map((c) =>
   `${c.getAttribute("aria-current") === "true" ? "*" : "-"} ${c.textContent}`);
 
-test("the strip shows the project's initials; the menu's heading its name and what it holds", async () => {
+test("the strip shows the project's initials; the menu's first heading names it, with no box of its own", async () => {
   const { h } = await app();
   assert.equal(h.$("#proj-mono").textContent, "GS");
   assert.match(h.$("#proj-mono").getAttribute("style"), /--pc: var\(--swatch-/);
   assert.equal(h.$("#proj-tile-label").textContent, "GNN survey");
   assert.equal(h.$("#proj-tile").getAttribute("aria-label"), "Project: GNN survey. Projects");
-  assert.equal(h.$("#proj-k").textContent, "Project");
-  assert.equal(h.$("#proj-name").textContent, "GNN survey");
-  assert.equal(h.$("#proj-sub").textContent, "1 paper · 3 notes");
+  assert.equal(h.$("#navsec-lit").textContent, "GNN survey");
+  assert.equal(h.$("#navsec-lit").title, "1 paper · 3 notes");
+  assert.match(h.$("#navsec-lit").getAttribute("style"), /--pc: var\(--swatch-/);
+  assert.equal(h.$("#proj-btn"), null);
   assert.equal(h.$("#papers-fromlib").hasAttribute("hidden"), false, "a project takes papers from the library");
 });
 
@@ -65,15 +66,28 @@ test("the Projects panel shows a card for the library and each project, the one 
   h.$("#proj-tile").click();
   assert.equal(h.$("#proj-panel").hasAttribute("open"), true);
   assert.deepEqual(cards(h), [
-    "- Whole library3 papers · 0 notes",
-    "* GSGNN survey1 paper · 3 notesIn useRename…Delete…",
-    "- THThesis0 papers · 0 notes",
+    "- Whole library3 papers · 0 notesEvery paper you've added. Projects take theirs from here.",
+    "* GSGNN survey1 paper · 3 notesIn use⋯",
+    "- THThesis0 papers · 0 notes⋯",
     "- ＋ New project"]);
+});
+
+test("any project, in use or not, is renamed or deleted from its ⋯; the library has none", async () => {
+  const { h, sent } = await app();
+  h.$("#proj-tile").click();
+  assert.equal(h.$$("#proj-lib .proj-card-more").length, 0);
+  const thesis = [...h.$$("#proj-cards .proj-card")].find((c) => c.textContent.includes("Thesis"));
+  thesis.querySelector(".proj-card-more").click();
+  assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((x) => x.textContent), ["Rename…", "Delete…"]);
+  h.ctx.appConfirm = async () => true;
+  [...h.$$(".nb-menu .nb-menu-item")][1].click();
+  await h.settle(10);
+  assert.equal(sent.some((x) => /DELETE \/api\/projects\/thesis/.test(x)), true);
 });
 
 test("opening another project keeps it in a cookie and reloads, on Home", async () => {
   const { h, reloads } = await app();
-  h.$("#proj-btn").click();
+  h.$("#proj-tile").click();
   [...h.$$("#proj-cards .proj-card-open")].find((b) => b.textContent.includes("Thesis")).click();
   assert.match(h.document.cookie || "", /monal_project=thesis/);
   assert.equal(h.win.location.hash, "#/home");
@@ -83,8 +97,7 @@ test("opening another project keeps it in a cookie and reloads, on Home", async 
 
 test("the whole library has a library tile, no project actions and no Add from library", async () => {
   const { h } = await app({ active: "" });
-  assert.equal(h.$("#proj-name").textContent, "Whole library");
-  assert.equal(h.$("#proj-k").textContent, "Library");
+  assert.equal(h.$("#navsec-lit").textContent, "Library");
   assert.equal(h.$("#proj-tile-label").textContent, "Library");
   assert.equal(h.$("#papers-fromlib").hasAttribute("hidden"), true);
   h.$("#proj-tile").click();
