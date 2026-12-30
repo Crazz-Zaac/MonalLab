@@ -215,3 +215,55 @@ def test_a_manuscript_from_before_moves_into_a_folder_named_for_its_title(proj):
     assert [m["id"] for m in found] == ["structured-llm"]
     assert (old / "structured-llm" / "figures" / "a.png").is_file()
     assert not (old / "main.tex").exists()
+
+
+def test_latexmk_without_citations_or_changes_still_counts_as_compiled(proj, monkeypatch):
+    """latexmk (run by its full path) exits 12 when bibtex finds no \\cite, and
+    writes nothing when nothing changed: neither is a failed compile. Both read
+    "Didn't compile" over a good PDF on NixOS."""
+    import os
+    import subprocess as sp
+
+    monkeypatch.setattr(writing, "engine", lambda: {"name": "latexmk", "path": "/nix/bin/latexmk",
+                                                   "synctex": False})
+    writing.create(proj, "article", "No refs yet")
+    out = writing.folder(writing.manuscript(proj)) / writing.BUILD_DIR
+    calls = []
+
+    def fake_run(args, cwd=None, **kw):
+        calls.append(args[0])
+        out.mkdir(exist_ok=True)
+        if len(calls) == 1:
+            (out / "main.pdf").write_bytes(b"%PDF")
+            (out / "main.log").write_text("Output written on .build/main.pdf (1 page).\n")
+            return sp.CompletedProcess(args, 12, b"", b"Latexmk: Errors, so I did not complete")
+        os.utime(out / "main.pdf", (1, 1))  # an old PDF, left as it was
+        done = b"Latexmk: All targets (.build/main.pdf) are up-to-date"
+        return sp.CompletedProcess(args, 0, done, b"")
+
+    monkeypatch.setattr(writing.subprocess, "run", fake_run)
+    ms = writing.manuscript(proj)
+    assert writing.compile_pdf(ms, lambda k: None)["ok"] is True, "bibtex's complaint isn't ours"
+    assert writing.compile_pdf(ms, lambda k: None)["ok"] is True, "unchanged: the PDF stands"
+
+
+def test_a_manuscript_is_renamed_by_its_title_and_duplicated_beside_it(proj):
+    c = TestClient(create_app(proj))
+    mid = c.post("/api/writing", json={"template": "article", "title": "Draft"}).json()["id"]
+    named = c.post("/api/writing/title", params={"m": mid}, json={"title": "Small {models}"})
+    assert named.json() == {"title": "Small models"}
+    main = c.get("/api/writing/file", params={"m": mid, "path": "main.tex"}).json()["text"]
+    assert "\\title{Small models}" in main
+    assert c.get("/api/writing", params={"m": mid}).json()["title"] == "Small models"
+    assert c.post("/api/writing/title", params={"m": mid}, json={"title": " "}).status_code == 422
+    (writing.folder(writing.Manuscript(proj, mid)) / ".build").mkdir()
+    copy = c.post("/api/writing/duplicate", params={"m": mid}).json()["id"]
+    assert copy == "small-models-copy"
+    assert not (writing.folder(writing.Manuscript(proj, copy)) / ".build").exists()
+    assert c.get("/api/writing", params={"m": copy}).json()["title"] == "Small models (copy)"
+    # no \\title at all: one goes in before \\begin{document}
+    ms = writing.Manuscript(proj, copy)
+    bare = "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n"
+    writing.write(ms, "main.tex", bare)
+    writing.set_title(ms, "Fresh")
+    assert "\\title{Fresh}\n\\begin{document}" in writing.read(ms, "main.tex")

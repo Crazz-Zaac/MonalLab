@@ -118,6 +118,41 @@ def title_of(d: Path) -> str:
     return re.sub(r"\s+", " ", t.replace("{", "").replace("}", "").replace("~", " ")).strip()
 
 
+def set_title(project: Any, title: str) -> str:
+    """Rename a manuscript: its \\title{…} in main.tex (put in before
+    \\begin{document} when there is none). Its folder, and so its address, stay."""
+    bare = (title or "").replace("\\", "").replace("{", "").replace("}", "")
+    clean = re.sub(r"\s+", " ", bare).strip()
+    if not clean:
+        raise WritingError("a title can't be empty")
+    p = folder(project) / MAIN
+    text = p.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"\\title(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", text)
+    if m:
+        text = text[:m.start(1)] + clean + text[m.end(1):]
+    elif "\\begin{document}" in text:
+        i = text.index("\\begin{document}")
+        text = text[:i] + f"\\title{{{clean}}}\n" + text[i:]
+    else:
+        raise WritingError("main.tex has no \\begin{document} to put a title before")
+    write(project, MAIN, text)
+    return clean
+
+
+def duplicate(project: Any) -> str:
+    """A copy of a manuscript beside it, without its build files: its id."""
+    src = folder(project)
+    title = (title_of(src) or getattr(project, "writing_id", "paper")) + " (copy)"
+    mid = new_id(project, title)
+    shutil.copytree(src, root(project) / mid, ignore=shutil.ignore_patterns(BUILD_DIR, "*.tmp"))
+    copy = Manuscript(project, mid)
+    try:
+        set_title(copy, title)
+    except WritingError:
+        pass  # no \begin{document}: the copy keeps its old title
+    return mid
+
+
 def new_id(project: Any, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40].strip("-") or "paper"
     mid, n = base, 2
@@ -470,10 +505,12 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
             runs += [["bibtex", "main"], tex, tex]
     log_text, ok = "", True
     started = time.time()
+    up_to_date = False
     for args in runs:
-        cwd = out if args[0] == "bibtex" else d
+        prog = Path(args[0]).name  # the engine runs by its full path
+        cwd = out if prog == "bibtex" else d
         env = None
-        if args[0] == "bibtex":
+        if prog == "bibtex":
             import os
 
             env = {**os.environ, "BIBINPUTS": f"{d}{os.pathsep}", "BSTINPUTS": f"{d}{os.pathsep}"}
@@ -485,10 +522,12 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
                 {"file": MAIN, "line": None, "message": f"stopped after {COMPILE_TIMEOUT} s"}],
                     "warnings": [], "log": "", **bib}
         text = run.stdout.decode("utf-8", "replace") + run.stderr.decode("utf-8", "replace")
-        if args[0] != "bibtex":
+        if prog != "bibtex":
             log_text = text
-        # latexmk also fails for a citation it can't find; the PDF and the log decide.
-        if run.returncode != 0 and args[0] not in ("bibtex", "latexmk"):
+        if prog == "latexmk" and re.search(r"All targets .* are up-to-date", text):
+            up_to_date = True  # nothing changed since the last PDF: it stands
+        # latexmk also fails when bibtex finds no citation; the PDF and the log decide.
+        if run.returncode != 0 and prog not in ("bibtex", "latexmk"):
             ok = False
             break
     logf = out / "main.log"
@@ -496,7 +535,7 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
         log_text = logf.read_text(encoding="utf-8", errors="replace")
     parsed = parse_log(log_text)
     pdf = out / "main.pdf"
-    fresh = pdf.is_file() and pdf.stat().st_mtime >= started - 1
+    fresh = pdf.is_file() and (up_to_date or pdf.stat().st_mtime >= started - 1)
     ok = ok and not parsed["errors"] and fresh
     return {"ok": ok, "engine": eng["name"], **parsed, "log": log_text[-8000:], **bib}
 

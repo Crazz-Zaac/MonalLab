@@ -2509,7 +2509,7 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .CodeMirror-dialog { background: var(--panel); color: var(--text); }
 .wr-plain { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; padding: 12px 16px;
   font-family: var(--font-code); font-size: var(--fs-m); line-height: 1.55; background: var(--bg); color: var(--text); }
-.wr-problems { max-height: 34%; overflow-y: auto; border-top: 1px solid var(--line); padding: 6px; background: var(--panel); }
+.wr-problems { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; background: var(--panel); }
 .wr-problems[hidden] { display: none; }
 .wr-prob { display: flex; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; text-align: left; color: var(--text); font-size: var(--fs-s); }
 .wr-prob:hover:not(:disabled) { background: var(--panel-2); }
@@ -2519,12 +2519,45 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-prob.bad .wr-prob-where { color: var(--danger-text); font-weight: 600; }
 .wr-prob-h { font-size: var(--fs-s); font-weight: 600; padding: 4px 8px; }
 .wr-log { margin: 0; padding: 8px; font-size: var(--fs-xs); white-space: pre-wrap; }
+.wr-logview { flex: 1; min-height: 0; overflow: auto; background: var(--panel); }
+.wr-logview[hidden] { display: none; }
+.wr-pdf[hidden] { display: none; }
+/* PDF, Problems and Log: tabs over the compiled output; a badge says what went wrong. */
+.wr-ptabs { display: inline-flex; gap: 2px; margin-right: 8px; }
+.wr-ptabs button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: var(--fs-s); font-weight: 500; }
+.wr-ptabs button:hover { color: var(--text); background: var(--panel-2); }
+.wr-ptabs button[aria-selected="true"] { color: var(--text); background: color-mix(in srgb, var(--sel) 14%, transparent); }
+.wr-badge { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; display: inline-grid; place-items: center;
+  font-size: var(--fs-2xs); font-weight: 700; font-variant-numeric: tabular-nums; background: var(--warn); color: var(--bg); }
+.wr-badge[hidden] { display: none; }
+.wr-badge.bad { background: var(--danger-text); color: var(--bg); }
+@media (prefers-reduced-motion: no-preference) { .wr-badge.new { animation: wr-badge 1.2s ease-out 2; } }
+@keyframes wr-badge { 0% { transform: scale(1); } 30% { transform: scale(1.3); } 100% { transform: scale(1); } }
+.wr-pdf-only, .wr-pdf-tools { display: inline-flex; align-items: center; gap: 2px; }
+.wr-pdfbar.tab-other .wr-pdf-only { display: none; }
+.wr-pdfbar.off .wr-pdf-only { opacity: .55; pointer-events: none; }
+.wr-prob-empty { padding: 24px 12px; color: var(--muted); font-size: var(--fs-s); }
+.wr-state.link { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+/* The title: click it to rename the manuscript. */
+#wr-h.editable { cursor: text; border-radius: 6px; padding: 2px 6px; margin: -2px -6px; }
+#wr-h.editable:hover { background: var(--panel-2); box-shadow: inset 0 -1px 0 var(--line); }
+.wr-h-edit { font-family: var(--font-read); font-size: var(--fs-l); font-weight: 600; min-width: 16ch; padding: 2px 6px; }
+.wr-h-edit[hidden] { display: none; }
+/* A manuscript's ⋯ in the menu. */
+.nav-ms-row { position: relative; }
+.nav .nav-ms-row > .navlink { padding-right: 30px; }
+.nav-ms-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; padding: 0; border: 0;
+  border-radius: 6px; background: none; color: var(--muted); opacity: 0; cursor: pointer; }
+.nav-ms-row:hover .nav-ms-more, .nav-ms-more:focus-visible, .nav-ms-more[aria-expanded="true"] { opacity: 1; }
+.nav-ms-more:hover { background: var(--panel-2); color: var(--text); }
+@media (hover: none) { .nav-ms-more { opacity: 1; } }
 .wr-preview { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel-2); }
 .wr-pdf { flex: 1; min-height: 0; overflow: auto; padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 /* Centred while it fits; wider than the pane, it scrolls both ways (no clipped left edge). */
 .wr-pdf > .wr-page { flex: none; margin: 0 auto; }
 .wr-pdfbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.wr-pdfbar.off { opacity: .55; pointer-events: none; }
+
 .wr-pg { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
 .wr-pg input { width: 3.2em; min-height: 26px; padding: 2px 4px; text-align: center; font-size: var(--fs-s); }
 .wr-pdf-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
@@ -2532,7 +2565,7 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-pdf-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .wr-zoom { min-width: 84px; min-height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; font-size: var(--fs-s); color: var(--text); font-variant-numeric: tabular-nums; }
 .wr-pdfbar-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
-.wr-prob-raw { margin: 4px 8px; }
+
 .wr-pdf-empty { margin: 40px 24px; max-width: 320px; text-align: center; color: var(--muted); font-size: var(--fs-s); }
 .wr-page { position: relative; background: var(--paper); box-shadow: var(--shadow-page); cursor: text; }
 .wr-page canvas { display: block; }

@@ -48,6 +48,8 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
       return ok({ exists: true, id });
     }
     if (path === "/api/writing" && m === "DELETE") { mss.splice(mss.findIndex((x) => x.id === want), 1); return ok({ kind: "writing" }); }
+    if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
+    if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
     if (path === "/api/writing/rename") return ok({ path: JSON.parse(opts.body).dst });
     if (path === "/api/writing/file") {
@@ -272,16 +274,57 @@ test("The PDF bar: zoom steps and fits, the page box, a clean rebuild", async ()
   assert.ok(sent.includes("POST /api/writing/compile?clean=true"));
 });
 
-test("The raw log is a click away under the problems", async () => {
+test("Problems and the Log are tabs over the PDF, with a badge when something goes wrong", async () => {
   const compile = { ok: false, engine: "latexmk", log: "This is pdfTeX… the whole log", cited: [], missing: [], warnings: [],
     errors: [{ file: "main.tex", line: 2, message: "Undefined control sequence." }] };
   const { h } = await app({ compile });
+  await go(h, "#/writing"); // compiles on opening: there's no PDF yet
+  await h.settle(10);
+  assert.equal(h.$("#wr-badge").textContent, "1");
+  assert.equal(h.$("#wr-badge").classList.contains("bad"), true, "red for an error");
+  assert.equal(h.$("#wr-ptab-problems").getAttribute("aria-selected"), "true", "no PDF: the problems open by themselves");
+  assert.equal(h.$("#wr-pdf").hasAttribute("hidden"), true);
+  assert.equal(h.$(".wr-prob").textContent, "main.tex:2Undefined control sequence.");
+  assert.equal(h.$("#wr-state").classList.contains("link"), true, "the state in the bar links to them too");
+  h.$("#wr-ptab-log").click();
+  assert.equal(h.$("#wr-log").textContent, "This is pdfTeX… the whole log");
+  assert.equal(h.$("#wr-logview").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-pdfbar").classList.contains("tab-other"), true, "zoom and pages only with the PDF");
+  h.$("#wr-ptab-pdf").click();
+  assert.equal(h.$("#wr-pdf").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-problems").hasAttribute("hidden"), true);
+});
+
+test("Warnings get an amber badge and leave the PDF in view", async () => {
+  const compile = { ok: true, engine: "latexmk", log: "", cited: ["x"], missing: ["x"], errors: [],
+    warnings: [{ file: "main.tex", line: 3, message: "Citation `x' on page 1 undefined" }] };
+  const { h } = await app({ compile });
   await go(h, "#/writing");
+  h.lex("wr").pages = [{ num: 1, scale: 1, wrap: h.$("#wr-pdf") }];
   await h.run("wrCompileNow()");
   await h.settle(10);
-  h.$(".wr-prob-raw").click();
-  assert.equal(h.$("#wr-problems .wr-log").textContent, "This is pdfTeX… the whole log");
-  assert.equal(h.$(".wr-prob-raw").textContent, "Hide the raw log");
+  assert.equal(h.$("#wr-badge").textContent, "1");
+  assert.equal(h.$("#wr-badge").classList.contains("bad"), false);
+  assert.equal(h.$("#wr-ptab-pdf").getAttribute("aria-selected"), "true");
+});
+
+test("Click the title to rename the manuscript; each one has a ⋯ in the menu", async () => {
+  const { h, raw } = await app();
+  await go(h, "#/writing/paper");
+  h.$("#wr-h").click();
+  assert.equal(h.$("#wr-h-edit").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-h-edit").value, "Small models");
+  h.$("#wr-h-edit").value = "Small models, big answers";
+  h.$("#wr-h-edit").dispatchEvent(h.makeEvent("keydown", { key: "Enter" }));
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/title?m=paper"));
+  assert.equal(h.$("#wr-h-edit").hasAttribute("hidden"), true);
+  h.$("#nav-writing-list .nav-ms-more").click();
+  assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent),
+    ["Rename…", "Duplicate", "Export as zip", "Download the PDF", "Delete…"]);
+  [...h.$$(".nb-menu .nb-menu-item")][1].click();
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/duplicate?m=paper"));
 });
 
 test("The dividers resize with the keyboard, and double-click puts them back", async () => {

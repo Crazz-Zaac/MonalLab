@@ -1483,7 +1483,7 @@ function openNbMenu(button, items) {
   // Fixed to the button, so a scrolling column can't clip it; kept on screen.
   const r = button.getBoundingClientRect(), w = box.offsetWidth || 288;
   // Menus in a left-hand column open to the right of their button.
-  const left = button.id === "nb-new" || button.classList.contains("wr-row-more") ? r.left : r.right - w;
+  const left = button.id === "nb-new" || button.classList.contains("wr-row-more") || button.classList.contains("nav-ms-more") ? r.left : r.right - w;
   box.style.left = `${Math.max(8, Math.min(left, (window.innerWidth || 1400) - w - 8))}px`;
   box.style.top = `${r.bottom + 6}px`;
   const first = [...box.querySelectorAll("button")].find((b) => !b.disabled);
@@ -2749,7 +2749,7 @@ $("#nb-ink-file").addEventListener("change", async () => {
 // plain text box stands in where it can't.
 const wr = { info: null, file: "main.tex", text: "", dirty: false, saveTimer: null, compileTimer: null,
   compiling: false, again: false, result: null, cm: null, pdf: null, scale: 1, pages: [], keys: new Set(),
-  marks: [], loaded: null, lastCompile: 0, proj: null, closed: new Set(), uploadDir: null };
+  marks: [], loaded: null, lastCompile: 0, proj: null, closed: new Set(), uploadDir: null, tab: "pdf" };
 
 function loadCodeMirror() {
   if (typeof CodeMirror !== "undefined") return Promise.resolve(true);
@@ -2836,21 +2836,118 @@ function renderWritingNav(list) {
   const box = $("#nav-writing-list");
   box.textContent = "";
   for (const m of wr.list) {
+    const row = el("div", "nav-ms-row");
     const a = el("a", "navlink nav-sub nav-note nav-ms");
     a.setAttribute("href", "#/writing/" + encodeURIComponent(m.id));
     if (currentView === "writing" && m.id === wr.id && !wr.creating) a.setAttribute("aria-current", "page");
     a.title = `${m.title}${m.pdf ? "" : " (not compiled yet)"}`;
     a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", m.title));
-    box.append(a);
+    const more = el("button", "nav-ms-more", "⋮");
+    more.type = "button";
+    more.setAttribute("aria-label", `More for ${m.title}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", (e) => { e.preventDefault(); wrMsMenu(more, m); });
+    a.addEventListener("contextmenu", (e) => { e.preventDefault(); wrMsMenu(more, m); });
+    row.append(a, more);
+    box.append(row);
   }
   $("#nav-writing").textContent = wr.list.length > 1 ? String(wr.list.length) : "";
   const nw = $("#nav-writing-new");
   if (currentView === "writing" && wr.creating) nw.setAttribute("aria-current", "page"); else nw.removeAttribute("aria-current");
 }
 
+// A manuscript's menu, in the list under Writing.
+function wrMsMenu(button, m) {
+  if (nbMenuOpen && nbMenuOpen.button === button) { closeNbMenu(); return; }
+  const q = "m=" + encodeURIComponent(m.id);
+  openNbMenu(button, [
+    { label: "Rename…", hint: "Its title; the address stays", fn: async () => {
+      const t = await appPrompt({ title: "Rename the manuscript", label: "Title", value: m.title, ok: "Rename" });
+      if (t != null && t !== m.title) await wrRenameManuscript(m.id, t);
+    } },
+    { label: "Duplicate", hint: "A copy beside it, to try something out", fn: async () => {
+      try {
+        if (m.id === wr.id) await wrSaveNow();
+        const r = await api(`/api/writing/duplicate?${q}`, { method: "POST" });
+        location.hash = "#/writing/" + encodeURIComponent(r.id);
+      } catch (e) { setStatus("Couldn't duplicate it: " + e.message, "error"); }
+    } },
+    { label: "Export as zip", hint: "For Overleaf or a co-author", fn: () => {
+      const a = document.createElement("a");
+      a.setAttribute("href", `/api/writing/export?${q}`);
+      a.setAttribute("download", `${m.id}.zip`);
+      document.body.append(a); a.click(); a.remove();
+    } },
+    { label: "Download the PDF", hint: m.pdf ? "As last compiled" : "Not compiled yet", disabled: !m.pdf, fn: () => {
+      const a = document.createElement("a");
+      a.setAttribute("href", `/api/writing/pdf?${q}`);
+      a.setAttribute("download", `${m.title.replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || m.id}.pdf`);
+      document.body.append(a); a.click(); a.remove();
+    } },
+    { sep: true },
+    { label: "Delete…", hint: "To the Trash, where you can restore it", danger: true, fn: async () => {
+      if (!await appConfirm({ title: `Delete “${m.title}”?`, message: "The manuscript, every file of it, goes to the Trash, where you can restore it.",
+        ok: "Delete", danger: true })) return;
+      try {
+        if (m.id === wr.id) { wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null; }
+        await api(`/api/writing?${q}`, { method: "DELETE" });
+        setStatus(`“${m.title}” is in the Trash.`);
+        await loadWritings();
+        if (currentView === "writing" && m.id === wr.id) {
+          await wrReset();
+          const next = (wr.list || [])[0];
+          wr.id = "";
+          location.hash = next ? "#/writing/" + encodeURIComponent(next.id) : "#/writing/new";
+        }
+      } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); }
+    } },
+  ]);
+}
+
 async function loadWritings() {
   try { renderWritingNav((await api("/api/writing?m=")).manuscripts); } catch (e) { /* comes with the page */ }
 }
+
+// Rename a manuscript: click its title, type, Enter (Esc keeps it).
+function wrEditTitle() {
+  if (!wr.info || !wr.info.exists || wr.creating) return;
+  const h = $("#wr-h"), input = $("#wr-h-edit");
+  input.value = wr.info.title || "";
+  h.setAttribute("hidden", "");
+  input.removeAttribute("hidden");
+  input.focus();
+  if (input.select) input.select();
+}
+async function wrSaveTitle(keep) {
+  const h = $("#wr-h"), input = $("#wr-h-edit");
+  if (input.hasAttribute("hidden")) return;
+  input.setAttribute("hidden", "");
+  h.removeAttribute("hidden");
+  const title = input.value.trim();
+  if (!keep || !title || title === wr.info.title) return;
+  await wrRenameManuscript(wr.id, title);
+}
+async function wrRenameManuscript(mid, title) {
+  try {
+    if (mid === wr.id) await wrSaveNow();
+    const r = await api(`/api/writing/title?m=${encodeURIComponent(mid)}`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+    if (mid === wr.id) {
+      wr.info.title = r.title;
+      $("#wr-h").textContent = r.title;
+      document.title = `${r.title} · ${projView.active ? projName() + " · " : ""}MonalLab`;
+      if (wr.file === "main.tex") await wrOpen("main.tex"); // the editor shows the new \title
+      wrEdited();
+    }
+    await loadWritings();
+  } catch (e) { setStatus("Couldn't rename it: " + e.message, "error"); }
+}
+$("#wr-h").addEventListener("click", wrEditTitle);
+$("#wr-h-edit").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); wrSaveTitle(true); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); wrSaveTitle(false); }
+});
+$("#wr-h-edit").addEventListener("blur", () => wrSaveTitle(true));
 
 // Another manuscript (or project): its own files and PDF, from the top.
 async function wrReset() {
@@ -2860,7 +2957,9 @@ async function wrReset() {
   wr.pdf = null;
   $("#wr-pdf").textContent = "";
   $("#wr-problems").textContent = "";
-  $("#wr-problems").setAttribute("hidden", "");
+  $("#wr-log").textContent = "";
+  $("#wr-badge").setAttribute("hidden", "");
+  wrShowTab("pdf");
 }
 
 async function renderWritingView() {
@@ -2887,6 +2986,8 @@ async function renderWritingView() {
   show("#wr-cancel", !has && info.manuscripts.length > 0);
   $("#wr-empty-h").textContent = info.manuscripts.length ? "A new manuscript" : "Write your paper here";
   $("#wr-h").textContent = has ? (info.title || info.id) : "Writing";
+  $("#wr-h").classList.toggle("editable", has);
+  $("#wr-h").title = has ? "Click to rename" : "";
   document.title = `${has ? (info.title || info.id) : "Writing"} · ${projView.active ? projName() + " · " : ""}MonalLab`;
   wrEngineLine();
   if (!has) { $("#wr-new-title").value = ""; wrRenderTemplates(); $("#wr-file").textContent = ""; $("#wr-state").textContent = ""; return; }
@@ -3128,7 +3229,7 @@ async function wrCompileNow(opts = {}) {
     else if (!wr.pages.length) {
       const box = $("#wr-pdf");
       box.textContent = "";
-      box.append(el("p", "wr-pdf-empty", "No PDF yet: it didn't compile. The problems are listed under the source."));
+      box.append(el("p", "wr-pdf-empty", "No PDF yet: it didn't compile. See Problems, or the Log."));
     }
   } catch (e) {
     wr.result = null;
@@ -3136,6 +3237,10 @@ async function wrCompileNow(opts = {}) {
   }
   wr.compiling = false;
   wrShowProblems();
+  const bad = wr.result && !wr.result.ok;
+  $("#wr-state").classList.toggle("link", !!bad);
+  $("#wr-state").title = bad ? "Show the problems" : "";
+  if (bad && !wr.pages.length && wr.tab === "pdf") wrShowTab("problems");
   wrMarkKeys();
   if (wr.again) { wr.again = false; wrCompileNow(); }
 }
@@ -3145,20 +3250,41 @@ function wrShowProblems() {
   const box = $("#wr-problems");
   box.textContent = "";
   const r = wr.result;
-  if (!r) { box.setAttribute("hidden", ""); return; }
+  $("#wr-log").textContent = r && r.log ? r.log : "No compile yet.";
+  const badge = $("#wr-badge");
+  if (!r) { badge.setAttribute("hidden", ""); box.append(el("p", "wr-prob-empty", "No compile yet.")); return; }
   const unknown = (w) => (r.missing || []).find((k) => w.message.includes("`" + k + "'"));
   const items = [...r.errors.map((e) => ({ ...e, bad: true })),
     ...r.warnings.map((w) => ({ ...w, bad: false, message: unknown(w) ? `${w.message}: it isn't in your library` : w.message }))];
   const warned = (k) => r.warnings.some((w) => w.message.includes("`" + k + "'"));
   for (const k of (r.missing || []).filter((k) => !warned(k))) items.push({ file: null, line: null, bad: false, message: `\\cite{${k}}: not in the library` });
-  if (!items.length && r.ok) { box.setAttribute("hidden", ""); return; }
-  box.removeAttribute("hidden");
+  // The badge: how many, red for errors, amber for warnings; it pulses when new.
+  const nBad = items.filter((x) => x.bad).length + (!r.ok && !items.some((x) => x.bad) ? 1 : 0);
+  const n = nBad || items.length;
+  if (n) {
+    const was = badge.textContent;
+    badge.textContent = String(n);
+    badge.classList.toggle("bad", nBad > 0);
+    badge.removeAttribute("hidden");
+    badge.classList.remove("new");
+    if (String(n) !== was || nBad) { void badge.offsetWidth; badge.classList.add("new"); }
+    $("#wr-ptab-problems").setAttribute("aria-label", `Problems: ${plural(nBad || items.length, nBad ? "error" : "warning")}`);
+  } else {
+    badge.setAttribute("hidden", "");
+    $("#wr-ptab-problems").setAttribute("aria-label", "Problems: none");
+  }
   if (!items.length) {
-    const pre = el("pre", "wr-log", (r.log || "").slice(-2000));
-    box.append(el("div", "wr-prob-h", "It didn't compile; the end of the log:"), pre);
+    box.append(el("p", "wr-prob-empty", r.ok ? "No problems: it compiled cleanly."
+      : "It didn't compile, and the log names no line. The Log tab has all of it."));
+    if (!r.ok) {
+      const go = el("button", "wr-prob-act", "Open the log");
+      go.type = "button";
+      go.addEventListener("click", () => wrShowTab("log"));
+      box.append(go);
+    }
     return;
   }
-  for (const it of items.slice(0, 30)) {
+  for (const it of items.slice(0, 50)) {
     const b = el("button", "wr-prob" + (it.bad ? " bad" : ""));
     b.type = "button";
     const msg = el("span", "wr-prob-msg", it.message);
@@ -3166,22 +3292,11 @@ function wrShowProblems() {
     b.append(el("span", "wr-prob-where", it.file ? `${it.file}${it.line ? ":" + it.line : ""}` : "refs"), msg);
     b.disabled = !it.line;
     b.addEventListener("click", async () => {
+      if (!wr.layout.src) wrTogglePane("src");
       if (it.file && it.file !== wr.file && wr.info.files.some((f) => f.path === it.file)) await wrSwitch(it.file);
       if (it.line) wr.editor.go(it.line);
     });
     box.append(b);
-  }
-  // The whole log, for what the list doesn't say.
-  if (r.log) {
-    const raw = el("button", "wr-prob-raw", "Show the raw log");
-    raw.type = "button";
-    raw.addEventListener("click", () => {
-      const open = box.querySelector(".wr-log");
-      if (open) { open.remove(); raw.textContent = "Show the raw log"; return; }
-      box.append(el("pre", "wr-log", r.log));
-      raw.textContent = "Hide the raw log";
-    });
-    box.append(raw);
   }
   // A document class this LaTeX lacks: install it, or take another template.
   if (r.errors.some((e) => e.missing_class)) {
@@ -3191,6 +3306,23 @@ function wrShowProblems() {
     box.append(again);
   }
 }
+
+// PDF, Problems or Log over the compiled output.
+function wrShowTab(tab) {
+  wr.tab = tab;
+  if (wr.layout && !wr.layout.pdf) wrTogglePane("pdf");
+  for (const [t, panel] of [["pdf", "#wr-pdf"], ["problems", "#wr-problems"], ["log", "#wr-logview"]]) {
+    $("#wr-ptab-" + t).setAttribute("aria-selected", String(t === tab));
+    if (t === tab) $(panel).removeAttribute("hidden"); else $(panel).setAttribute("hidden", "");
+  }
+  $("#wr-pdfbar").classList.toggle("tab-other", tab !== "pdf");
+  if (tab === "pdf" && wr.layout) wrRefitSoon();
+  if (tab === "log") { const v = $("#wr-logview"); v.scrollTop = v.scrollHeight; } // the end is where TeX stopped
+}
+$("#wr-ptab-pdf").addEventListener("click", () => wrShowTab("pdf"));
+$("#wr-ptab-problems").addEventListener("click", () => wrShowTab("problems"));
+$("#wr-ptab-log").addEventListener("click", () => wrShowTab("log"));
+$("#wr-state").addEventListener("click", () => { if ($("#wr-state").classList.contains("link")) wrShowTab("problems"); });
 
 // \cite{…} keys not in the library: underlined.
 function wrMarkKeys() {
@@ -3434,7 +3566,7 @@ async function wrDrawPages() {
 // The bar over the PDF: which page is in view, the zoom, download and open.
 function wrPdfBar() {
   const has = wr.pages.length > 0;
-  $("#wr-pdfbar").classList.toggle("off", !has);
+  $("#wr-pdfbar").classList.toggle("off", !has); // only the PDF's own tools go grey
   $("#wr-pg-n").textContent = has ? `/ ${wr.pages.length}` : "/ –";
   const z = wr.zoom || "width";
   $("#wr-zoom").textContent = z === "width" ? "Fit width" : z === "page" ? "Fit page" : `${Math.round(z * 100)}%`;
