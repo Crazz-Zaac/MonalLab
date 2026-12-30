@@ -333,3 +333,12 @@ def test_a_zip_that_cant_be_a_manuscript_says_why_and_leaves_nothing(proj, files
     assert r.status_code == 422 and says in r.json()["detail"]
     assert c.get("/api/writing").json()["manuscripts"] == []
     assert c.post("/api/writing/import", content=b"not a zip").status_code == 422
+
+
+def test_the_labels_of_the_last_compile_are_read_from_the_aux(tmp_path):
+    (tmp_path / "main.aux").write_text(
+        "\\newlabel{sec:intro}{{1}{1}}\n\\newlabel{fig:plot}{{1}{2}}\n"
+        "\\newlabel{fig:plot@cref}{{[figure][1][]1}{2}}\n")
+    (tmp_path / "ch").mkdir()
+    (tmp_path / "ch" / "a.aux").write_text("\\newlabel{eq:loss}{{3}{4}}\n")
+    assert writing.labels_from_aux(tmp_path) == ["eq:loss", "sec:intro", "fig:plot"]

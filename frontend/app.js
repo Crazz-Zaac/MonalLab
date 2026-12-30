@@ -2779,7 +2779,7 @@ function wrMakeEditor(host) {
     const cm = CodeMirror(host, { mode: "stex", lineNumbers: true, lineWrapping: true, matchBrackets: true,
       autoCloseBrackets: "{}[]()", styleActiveLine: true, indentUnit: 2, tabSize: 2,
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
-        "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrCiteHint(c, true), "Ctrl-F": "findPersistent",
+        "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrHint(c, true), "Ctrl-F": "findPersistent",
         "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
     // Double-click a line: its place in the PDF (the word stays selected).
     cm.on("dblclick", () => setTimeout(() => wrToPdf({ quiet: true }), 0));
@@ -2787,7 +2787,7 @@ function wrMakeEditor(host) {
     cm.on("change", (c, ch) => {
       if (ch.origin === "setValue") return;
       wrEdited();
-      if (ch.origin && ch.origin[0] === "+" && !(c.state.completionActive)) wrCiteHint(c, false);
+      if (ch.origin && ch.origin[0] === "+" && !(c.state.completionActive)) wrHint(c, false);
     });
     return {
       kind: "cm", cm,
@@ -3259,6 +3259,7 @@ async function wrCompileNow(opts = {}) {
   wrState("Compiling…");
   try {
     wr.result = await api(`/api/writing/compile?${wrM()}${opts.clean ? "&clean=true" : ""}`, { method: "POST" });
+    if (wr.result && wr.result.labels) wr.labels = wr.result.labels;
     wr.lastCompile = Date.now();
     const r = wr.result;
     const n = r.errors.length;
@@ -3408,6 +3409,176 @@ function wrCiteHint(cm, forced) {
   cm.showHint({ completeSingle: false, hint: () => ({ list, from: { line: cur.line, ch: cur.ch - m[1].length }, to: cur }) });
 }
 
+// ---- LaTeX suggestions as you type --------------------------------------------
+// After a backslash: commands (with their braces, the cursor inside). After
+// \begin{: environments, which come with their \end. After \ref{, \includegraphics{,
+// \input{, \usepackage{ and \cite{: the labels, pictures, files, packages and papers
+// there are. "$" in a snippet is where the cursor goes; Ctrl+Space asks anywhere.
+const WR_COMMANDS = [
+  ["section", "\\section{$}", "A numbered section"], ["subsection", "\\subsection{$}", "A subsection"],
+  ["subsubsection", "\\subsubsection{$}", "A subsubsection"], ["paragraph", "\\paragraph{$}", "A run-in heading"],
+  ["chapter", "\\chapter{$}", "A chapter (report, book)"], ["section*", "\\section*{$}", "A section without a number"],
+  ["label", "\\label{$}", "A name to \\ref this by"], ["ref", "\\ref{$}", "The number of a \\label"],
+  ["eqref", "\\eqref{$}", "An equation's number, in brackets"], ["autoref", "\\autoref{$}", "\"Figure 3\" (hyperref)"],
+  ["cref", "\\cref{$}", "\"fig. 3\" (cleveref)"], ["pageref", "\\pageref{$}", "The page of a \\label"],
+  ["cite", "\\cite{$}", "Cite a paper from the library"], ["citet", "\\citet{$}", "Smith et al. (2020)"],
+  ["citep", "\\citep{$}", "(Smith et al., 2020)"], ["footnote", "\\footnote{$}", "A footnote"],
+  ["textbf", "\\textbf{$}", "Bold"], ["textit", "\\textit{$}", "Italic"], ["emph", "\\emph{$}", "Emphasis"],
+  ["underline", "\\underline{$}", "Underlined"], ["texttt", "\\texttt{$}", "Typewriter"], ["textsc", "\\textsc{$}", "Small caps"],
+  ["url", "\\url{$}", "A link, as typed"], ["href", "\\href{$}{}", "A link with text"],
+  ["includegraphics", "\\includegraphics[width=\\linewidth]{$}", "A picture"], ["caption", "\\caption{$}", "A figure's or table's caption"],
+  ["centering", "\\centering", "Centre the rest of the float"], ["item", "\\item $", "A list item"],
+  ["newpage", "\\newpage", "A new page"], ["clearpage", "\\clearpage", "A new page, floats placed first"],
+  ["maketitle", "\\maketitle", "The title block"], ["title", "\\title{$}", "The title"], ["author", "\\author{$}", "The authors"],
+  ["date", "\\date{$}", "The date (empty: none)"], ["tableofcontents", "\\tableofcontents", "The contents"],
+  ["frac", "\\frac{$}{}", "A fraction"], ["sqrt", "\\sqrt{$}", "A square root"], ["sum", "\\sum_{$}^{}", "A sum"],
+  ["prod", "\\prod_{$}^{}", "A product"], ["int", "\\int_{$}^{}", "An integral"], ["lim", "\\lim_{$}", "A limit"],
+  ["mathbb", "\\mathbb{$}", "ℝ, ℕ (amssymb)"], ["mathbf", "\\mathbf{$}", "Bold maths"], ["mathcal", "\\mathcal{$}", "Calligraphic"],
+  ["mathrm", "\\mathrm{$}", "Upright maths"], ["text", "\\text{$}", "Text inside maths (amsmath)"],
+  ["left(", "\\left( $ \\right)", "Brackets that grow"], ["cdot", "\\cdot", "·"], ["times", "\\times", "×"],
+  ["leq", "\\leq", "≤"], ["geq", "\\geq", "≥"], ["neq", "\\neq", "≠"], ["approx", "\\approx", "≈"], ["infty", "\\infty", "∞"],
+  ["rightarrow", "\\rightarrow", "→"], ["Rightarrow", "\\Rightarrow", "⇒"], ["mid", "\\mid", "∣"],
+  ["alpha", "\\alpha", "α"], ["beta", "\\beta", "β"], ["gamma", "\\gamma", "γ"], ["delta", "\\delta", "δ"],
+  ["epsilon", "\\epsilon", "ε"], ["theta", "\\theta", "θ"], ["lambda", "\\lambda", "λ"], ["mu", "\\mu", "μ"],
+  ["sigma", "\\sigma", "σ"], ["phi", "\\phi", "φ"], ["omega", "\\omega", "ω"],
+  ["hline", "\\hline", "A rule across a table"], ["toprule", "\\toprule", "booktabs: the top rule"],
+  ["midrule", "\\midrule", "booktabs: under the header"], ["bottomrule", "\\bottomrule", "booktabs: the last rule"],
+  ["multicolumn", "\\multicolumn{$}{c}{}", "A cell over several columns"], ["vspace", "\\vspace{$}", "Vertical space"],
+  ["hspace", "\\hspace{$}", "Horizontal space"], ["noindent", "\\noindent", "No indent for this paragraph"],
+  ["input", "\\input{$}", "Another .tex file, here"], ["include", "\\include{$}", "A chapter's file, on a new page"],
+  ["usepackage", "\\usepackage{$}", "A package"], ["newcommand", "\\newcommand{\\$}{}", "Your own command"],
+  ["bibliography", "\\bibliography{$}", "The .bib files"], ["bibliographystyle", "\\bibliographystyle{$}", "The reference style"],
+  ["begin", "\\begin{$}", "An environment"], ["linewidth", "\\linewidth", "The line's width"], ["textwidth", "\\textwidth", "The text's width"],
+  ["small", "\\small", "Smaller text"], ["footnotesize", "\\footnotesize", "Footnote-sized text"], ["large", "\\large", "Larger text"],
+];
+const WR_ENVS = [
+  ["figure", "[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{$}\n  \\caption{}\n  \\label{fig:}\n", "A figure with a caption"],
+  ["figure*", "[t]\n  \\centering\n  $\n  \\caption{}\n", "A figure across both columns"],
+  ["table", "[t]\n  \\centering\n  \\caption{$}\n  \\label{tab:}\n  \\begin{tabular}{ll}\n    \\toprule\n    A & B \\\\\n    \\midrule\n     &  \\\\\n    \\bottomrule\n  \\end{tabular}\n", "A table with a caption"],
+  ["tabular", "{$ll}\n  A & B \\\\\n", "Rows and columns"], ["itemize", "\n  \\item $\n", "A list with bullets"],
+  ["enumerate", "\n  \\item $\n", "A numbered list"], ["description", "\n  \\item[$] \n", "Terms and what they mean"],
+  ["equation", "\n  $\n  \\label{eq:}\n", "A numbered equation"], ["equation*", "\n  $\n", "An equation without a number"],
+  ["align", "\n  $ &=  \\\\\n", "Equations lined up at & (amsmath)"], ["align*", "\n  $ &=  \\\\\n", "Lined up, no numbers"],
+  ["abstract", "\n  $\n", "The abstract"], ["center", "\n  $\n", "Centred"], ["quote", "\n  $\n", "A quotation"],
+  ["minipage", "{0.48\\linewidth}\n  $\n", "A box of its own width"], ["proof", "\n  $\n", "A proof (amsthm)"],
+  ["theorem", "\n  $\n", "A theorem (once \\newtheorem'd)"], ["verbatim", "\n$\n", "Text as typed"],
+  ["algorithm", "[t]\n  \\caption{$}\n  \\begin{algorithmic}[1]\n    \\State \n  \\end{algorithmic}\n", "An algorithm (algpseudocode)"],
+  ["subfigure", "{0.48\\linewidth}\n  \\centering\n  \\includegraphics[width=\\linewidth]{$}\n  \\caption{}\n", "One of several pictures (subcaption)"],
+  ["lstlisting", "[language=Python]\n$\n", "Code (listings)"], ["frame", "{$}\n  \n", "A slide (beamer)"],
+];
+const WR_PACKAGES = ["amsmath", "amssymb", "amsthm", "graphicx", "hyperref", "booktabs", "xcolor", "geometry", "natbib",
+  "biblatex", "cleveref", "siunitx", "subcaption", "caption", "algorithm", "algpseudocode", "listings", "tikz", "pgfplots",
+  "multirow", "float", "enumitem", "microtype", "inputenc", "fontenc", "babel", "url", "xspace", "todonotes", "lipsum", "makecell", "tabularx"];
+
+// The suggestions for the text before the cursor on its line: { start, items }, where
+// start is where the typed word begins; each item { text, label, desc, cursor? }.
+function wrHintsFor(before, forced = false) {
+  const words = (q, all, key) => all.filter((x) => key(x).toLowerCase().startsWith(q.toLowerCase()))
+    .concat(q.length > 1 ? all.filter((x) => !key(x).toLowerCase().startsWith(q.toLowerCase()) && key(x).toLowerCase().includes(q.toLowerCase())) : []);
+  let m;
+  if ((m = before.match(/\\(?:ref|eqref|autoref|cref|Cref|pageref|vref|nameref)\{([^}]*)$/))) {
+    const q = m[1];
+    const labels = [...new Set([...(wr.labels || []), ...wrLabelsIn(wr.editor ? wr.editor.get() : "")])];
+    return { start: before.length - q.length, items: words(q, labels, (x) => x).slice(0, 50).map((l) => ({ text: l, label: l, desc: "label" })) };
+  }
+  if ((m = before.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]*)$/))) {
+    const q = m[1];
+    const pics = (wr.info && wr.info.files || []).filter((f) => f.kind === "picture").map((f) => f.path);
+    return { start: before.length - q.length, items: words(q, pics, (x) => x).slice(0, 50).map((p) => ({ text: p, label: p, desc: "picture" })) };
+  }
+  if ((m = before.match(/\\(?:input|include|subfile)\{([^}]*)$/))) {
+    const q = m[1];
+    const texs = (wr.info && wr.info.files || []).filter((f) => /\.tex$/.test(f.path) && f.path !== wr.file && f.path !== "main.tex")
+      .map((f) => f.path.replace(/\.tex$/, ""));
+    return { start: before.length - q.length, items: words(q, texs, (x) => x).map((p) => ({ text: p, label: p, desc: ".tex" })) };
+  }
+  if ((m = before.match(/\\usepackage(?:\[[^\]]*\])?\{(?:[^}]*,\s*)?([^,}\s]*)$/))) {
+    const q = m[1];
+    return { start: before.length - q.length, items: words(q, WR_PACKAGES, (x) => x).map((p) => ({ text: p, label: p, desc: "package" })) };
+  }
+  if ((m = before.match(/\\begin\{([a-zA-Z*]*)$/))) {
+    const q = m[1];
+    return { start: before.length - q.length, env: true,
+      items: words(q, WR_ENVS, (e) => e[0]).map(([name, body, desc]) => {
+        // name}…\end{name}: the cursor at the $ in the body.
+        const full = `${name}}${body}\\end{${name}}`;
+        return { text: full.replace("$", ""), label: name, desc, cursor: full.indexOf("$") >= 0 ? full.indexOf("$") : name.length + 1 };
+      }) };
+  }
+  if ((m = before.match(/\\end\{([a-zA-Z*]*)$/))) {
+    const q = m[1];
+    const open = wrOpenEnv(wrTextBefore(before).slice(0, -m[0].length));
+    return { start: before.length - q.length, env: true, items: open && open.startsWith(q) ? [{ text: open + "}", label: open, desc: "closes the open one" }] : [] };
+  }
+  if ((m = before.match(/\\([a-zA-Z]*\*?\(?)$/)) && (m[1].length >= 1 || forced)) {
+    const q = m[1];
+    const own = wrCommandsIn(wr.editor ? wr.editor.get() : "").map((c) => [c, "\\" + c, "yours (\\newcommand)"]);
+    const all = [...own, ...WR_COMMANDS];
+    const items = words(q, all, (c) => c[0]).filter((c, i, a) => a.findIndex((d) => d[0] === c[0]) === i).slice(0, 40)
+      .map(([name, snip, desc]) => ({ text: snip.replace("$", ""), label: "\\" + name, desc, cursor: snip.indexOf("$") }));
+    // Already typed in full, nothing more to add: no list.
+    if (items.length === 1 && items[0].label === "\\" + q && items[0].cursor < 0) return null;
+    return { start: before.length - q.length - 1, items };
+  }
+  return null;
+}
+
+function wrLabelsIn(text) {
+  return [...text.matchAll(/\\label\{([^}]+)\}/g)].map((x) => x[1]);
+}
+function wrCommandsIn(text) {
+  return [...text.matchAll(/\\(?:re)?newcommand\*?\{?\\([a-zA-Z]+)/g)].map((x) => x[1]);
+}
+// The environment still open at the cursor (in this file).
+function wrOpenEnv(upto) {
+  const stack = [];
+  for (const m of upto.matchAll(/\\(begin|end)\{([a-zA-Z*]+)\}/g)) {
+    if (m[1] === "begin") stack.push(m[2]);
+    else if (stack.length && stack[stack.length - 1] === m[2]) stack.pop();
+  }
+  return stack.length ? stack[stack.length - 1] : "";
+}
+function wrTextBefore(before) {
+  if (!wr.editor || wr.editor.kind !== "cm") return before;
+  const cm = wr.editor.cm;
+  return cm.getRange({ line: 0, ch: 0 }, cm.getCursor());
+}
+
+// CodeMirror's list, worked out again as you type on; \cite{ keeps its own list.
+function wrHintData(cm, forced) {
+  const cur = cm.getCursor();
+  const line = cm.getLine(cur.line);
+  const before = line.slice(0, cur.ch);
+  if (/(^|[^\\])%/.test(before)) return null; // in a comment
+  const got = wrHintsFor(before, forced);
+  if (!got || !got.items.length) return null;
+  // A closing brace the editor typed for us is replaced too, so it isn't doubled.
+  const after = line.slice(cur.ch);
+  const from = { line: cur.line, ch: got.start };
+  const to = { line: cur.line, ch: cur.ch + (got.env && after.startsWith("}") ? 1 : 0) };
+  const indent = (line.match(/^\s*/) || [""])[0];
+  const list = got.items.map((it) => ({
+    text: it.text, displayText: it.label,
+    render: (elt) => { elt.append(el("span", "wr-hint-name", it.label), el("span", "wr-hint-desc", it.desc || "")); },
+    hint: (c, data, self) => {
+      // Lines after the first keep the indent of the line they start on.
+      const text = self.text.replace(/\n/g, "\n" + indent);
+      c.replaceRange(text, data.from, data.to, "complete");
+      if (it.cursor != null && it.cursor >= 0) {
+        const rows = self.text.slice(0, it.cursor).replace(/\n/g, "\n" + indent).split("\n");
+        c.setCursor({ line: data.from.line + rows.length - 1, ch: (rows.length === 1 ? data.from.ch : 0) + rows[rows.length - 1].length });
+      }
+    },
+  }));
+  return { list, from, to };
+}
+
+function wrHint(cm, forced) {
+  const before = cm.getLine(cm.getCursor().line).slice(0, cm.getCursor().ch);
+  if (/\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\]){0,2}\{[^}]*$/.test(before)) { wrCiteHint(cm, forced); return; }
+  if (!wrHintData(cm, forced)) return;
+  cm.showHint({ completeSingle: false, hint: (c) => wrHintData(c, forced) });
+}
 // ---- the PDF beside the source ----
 // ---- the three panes: files, source and PDF, each shown or hidden, the dividers
 // dragged (Overleaf's layout). Kept for the next visit in this browser.
