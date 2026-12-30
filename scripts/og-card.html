@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- The link-preview card (website/assets/og-image.jpg, 1200x630): open this page
+     from the repository root, e.g. python -m http.server, at /scripts/og-card.html,
+     screenshot it at 1200x630, and save as JPEG. -->
+<html lang="en"><head><meta charset="utf-8">
+<title>MonalLab link-preview card (1200x630)</title><style>
+@font-face { font-family: "STIX"; font-weight: 600; src: url(../website/fonts/stix-two-text/stix-two-text-latin-600-normal.woff2); }
+@font-face { font-family: "Plex"; font-weight: 100 700; src: url(../website/fonts/ibm-plex-sans/ibm-plex-sans-latin-wght-normal.woff2); }
+html, body { margin: 0; }
+.card { width: 1200px; height: 630px; box-sizing: border-box; position: relative; overflow: hidden;
+  background: #f4f6fb; font-family: "Plex"; color: #191c2b; }
+.left { position: absolute; left: 64px; top: 64px; width: 470px; }
+.logo { height: 58px; display: block; }
+h1 { font-family: "STIX"; font-weight: 600; font-size: 54px; line-height: 1.08; margin: 44px 0 0; letter-spacing: -.01em; }
+mark { background: linear-gradient(transparent 58%, #ffd54a 58%, #ffd54a 92%, transparent 92%); color: inherit; padding: 0 2px; }
+p { font-size: 23px; line-height: 1.4; color: #565b72; margin: 22px 0 0; }
+.url { position: absolute; left: 64px; bottom: 54px; font-size: 21px; font-weight: 600; color: #0f6f56; }
+.shot { position: absolute; left: 580px; top: 70px; width: 900px; border-radius: 14px; border: 1px solid #d4d7e3;
+  box-shadow: 0 30px 70px -28px rgba(22, 26, 46, .45); }
+</style></head><body><main class="card">
+  <div class="left">
+    <img class="logo" src="../website/assets/logo.svg" alt="">
+    <h1>Find what you read by <mark>what it meant</mark></h1>
+    <p>A local-first reader for research papers: highlight, search by meaning, keep it all in plain files.</p>
+  </div>
+  <div class="url">monallab.com</div>
+  <img class="shot" src="../website/assets/papers-light.webp" alt="">
+</main></body></html>

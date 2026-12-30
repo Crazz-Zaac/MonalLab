@@ -11,6 +11,10 @@ The landing page for MonalLab, published to GitHub Pages by
   when the app's palette changes.
 - `assets/` holds the logo, favicon and screenshots. The screenshots come from
   the sample library (`monal seed`); retake them from a seeded project when the UI changes.
+- `assets/og-image.jpg` is the link preview (Open Graph and Twitter cards): a JPEG at
+  1200×630, since Facebook ignores WebP there. It is made from `scripts/og-card.html`
+  (the logo, the headline and the Papers screenshot); retake it with the screenshots.
+  After deploying a new one, ask Facebook's Sharing Debugger to "Scrape Again".
 - `CNAME` sets the custom domain.
 
 Preview locally: `python -m http.server -d website 8000`.
