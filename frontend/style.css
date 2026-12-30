@@ -2401,8 +2401,21 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-template-h { font-weight: 600; font-size: var(--fs-m); }
 .wr-template-p { font-size: var(--fs-s); color: var(--muted); }
 .wr-engine { font-size: var(--fs-s); }
-.wr-body:not([hidden]) { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr); }
-.wr-side { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
+.wr-body:not([hidden]) { flex: 1; min-height: 0; display: flex; }
+.wr-side { flex: 0 0 220px; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.wr-side[hidden], .wr-src[hidden], .wr-preview[hidden], .wr-split[hidden] { display: none; }
+/* The dividers: drag them, or focus one and use the arrow keys. */
+.wr-split { flex: none; position: relative; width: 5px; cursor: col-resize; background: var(--line); touch-action: none; }
+.wr-split::after { content: ""; position: absolute; inset: 0 -4px; }
+.wr-split:hover, .wr-split:focus-visible, .wr-split.dragging { background: var(--sel); outline: none; }
+.wr-body.dragging { cursor: col-resize; user-select: none; }
+.wr-body.dragging .wr-pdf, .wr-body.dragging .wr-editor { pointer-events: none; }
+.wr-panes { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-right: 4px; }
+.wr-panes button { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 0; background: none; color: var(--muted); padding: 0 10px; min-height: 30px; }
+.wr-panes button + button { border-left: 1px solid var(--line); }
+.wr-panes button[aria-pressed="true"] { background: color-mix(in srgb, var(--sel) 16%, transparent); color: var(--text); }
+.wr-panes button:hover { color: var(--text); }
+.wr-panes svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .wr-side-h { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px 12px; border-bottom: 1px solid var(--line); }
 .wr-side-title { flex: 1; font-size: var(--fs-s); font-weight: 600; color: var(--muted); }
 .wr-side-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
@@ -2429,7 +2442,7 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-prob-act { margin: 6px 8px; }
 .wr-template.missing .wr-template-h { color: var(--muted); }
 .wr-template-warn { font-size: var(--fs-xs); color: var(--warn); }
-.wr-src { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.wr-src { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .wr-editor { flex: 1; min-height: 0; position: relative; }
 .wr-editor .CodeMirror { position: absolute; inset: 0; height: auto; font-family: var(--font-code); font-size: var(--fs-m); line-height: 1.55;
   background: var(--bg); color: var(--text); }
@@ -2462,7 +2475,7 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-prob.bad .wr-prob-where { color: var(--danger-text); font-weight: 600; }
 .wr-prob-h { font-size: var(--fs-s); font-weight: 600; padding: 4px 8px; }
 .wr-log { margin: 0; padding: 8px; font-size: var(--fs-xs); white-space: pre-wrap; }
-.wr-preview { min-width: 0; min-height: 0; background: var(--panel-2); }
+.wr-preview { flex: 1 1 0; min-width: 0; min-height: 0; background: var(--panel-2); }
 .wr-pdf { height: 100%; overflow-y: auto; padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .wr-pdf-empty { margin: 40px 24px; max-width: 320px; text-align: center; color: var(--muted); font-size: var(--fs-s); }
 .wr-page { position: relative; background: var(--paper); box-shadow: var(--shadow-page); cursor: text; }
@@ -2470,7 +2483,4 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-spot { position: absolute; border-radius: 4px; background: color-mix(in srgb, var(--mark) 45%, transparent); outline: 2px solid var(--warn); pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) { .wr-spot { animation: wr-spot 2.5s ease-out forwards; } }
 @keyframes wr-spot { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
-@media (max-width: 1100px) {
-  .wr-body:not([hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .wr-side { display: none; }
-}
+@media (max-width: 1100px) { .wr-panes button span { display: none; } }

@@ -2837,6 +2837,7 @@ async function renderWritingView() {
   wr.keys = new Set(lib.papers.map((p) => p.paper_id));
   if (!nb.all) { try { await nbPapers(); } catch (e) { /* the project's papers will do */ } }
   if (nb.all) for (const id of nb.all.keys()) wr.keys.add(id);
+  wrApplyLayout();
   wrRenderFiles();
   if (!wr.editor) {
     await loadCodeMirror();
@@ -3168,6 +3169,113 @@ function wrCiteHint(cm, forced) {
 }
 
 // ---- the PDF beside the source ----
+// ---- the three panes: files, source and PDF, each shown or hidden, the dividers
+// dragged (Overleaf's layout). Kept for the next visit in this browser.
+const WR_LAYOUT_KEY = "monallab.writing.layout";
+const WR_FILES_MIN = 150, WR_FILES_MAX = 480, WR_PANE_MIN = 0.15;
+function wrLoadLayout() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(WR_LAYOUT_KEY)); } catch (e) { /* storage blocked */ }
+  const narrow = (window.innerWidth || 1400) < 1100;
+  const l = { files: !narrow, src: true, pdf: true, fw: 220, ratio: 0.5, ...(saved || {}) };
+  if (!l.src && !l.pdf) l.src = true;
+  l.fw = Math.min(WR_FILES_MAX, Math.max(WR_FILES_MIN, Number(l.fw) || 220));
+  l.ratio = Math.min(1 - WR_PANE_MIN, Math.max(WR_PANE_MIN, Number(l.ratio) || 0.5));
+  return l;
+}
+function wrSaveLayout() {
+  try { localStorage.setItem(WR_LAYOUT_KEY, JSON.stringify(wr.layout)); } catch (e) { /* storage blocked */ }
+}
+
+function wrApplyLayout() {
+  const l = wr.layout || (wr.layout = wrLoadLayout());
+  const show = (sel, on) => { if (on) $(sel).removeAttribute("hidden"); else $(sel).setAttribute("hidden", ""); };
+  show("#wr-side", l.files);
+  show("#wr-src", l.src);
+  show("#wr-preview", l.pdf);
+  show("#wr-split-files", l.files && (l.src || l.pdf));
+  show("#wr-split-main", l.src && l.pdf);
+  $("#wr-side").setAttribute("style", `flex: 0 0 ${Math.round(l.fw)}px`);
+  $("#wr-src").setAttribute("style", `flex: ${l.pdf ? l.ratio.toFixed(3) : 1} 1 0`);
+  $("#wr-preview").setAttribute("style", `flex: ${l.src ? (1 - l.ratio).toFixed(3) : 1} 1 0`);
+  for (const [id, on] of [["#wr-pane-files", l.files], ["#wr-pane-src", l.src], ["#wr-pane-pdf", l.pdf]]) $(id).setAttribute("aria-pressed", String(on));
+  $("#wr-split-files").setAttribute("aria-valuenow", String(Math.round(l.fw)));
+  $("#wr-split-main").setAttribute("aria-valuenow", String(Math.round(l.ratio * 100)));
+  if (wr.editor) wr.editor.refresh();
+  wrRefitSoon();
+}
+
+// Source and PDF: one of them always stays.
+function wrTogglePane(which) {
+  const l = wr.layout;
+  l[which] = !l[which];
+  if (!l.src && !l.pdf) l[which === "src" ? "pdf" : "src"] = true;
+  wrApplyLayout();
+  wrSaveLayout();
+}
+
+// The PDF is drawn to its pane's width: again when that changes much.
+function wrRefitSoon() {
+  clearTimeout(wr.refitTimer);
+  wr.refitTimer = setTimeout(() => {
+    const box = $("#wr-pdf");
+    if (!wr.pages.length || !box.clientWidth || !wr.layout.pdf) return;
+    if (Math.abs(box.clientWidth - (wr.drawnWidth || 0)) > 24) wrShowPdf();
+  }, 200);
+}
+
+function wrDrag(split, onMove) {
+  split.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const body = $("#wr-body");
+    body.classList.add("dragging");
+    split.classList.add("dragging");
+    try { split.setPointerCapture(e.pointerId); } catch (err) { /* not this pointer */ }
+    const move = (ev) => { onMove(ev.clientX, body.getBoundingClientRect()); wrApplyLayout(); };
+    const up = () => {
+      split.removeEventListener("pointermove", move);
+      split.removeEventListener("pointerup", up);
+      split.removeEventListener("pointercancel", up);
+      body.classList.remove("dragging");
+      split.classList.remove("dragging");
+      wrSaveLayout();
+    };
+    split.addEventListener("pointermove", move);
+    split.addEventListener("pointerup", up);
+    split.addEventListener("pointercancel", up);
+  });
+}
+
+wrDrag($("#wr-split-files"), (x, r) => {
+  wr.layout.fw = Math.min(WR_FILES_MAX, Math.max(WR_FILES_MIN, x - r.left));
+});
+wrDrag($("#wr-split-main"), (x) => {
+  const a = $("#wr-src").getBoundingClientRect(), b = $("#wr-preview").getBoundingClientRect();
+  const span = b.right - a.left;
+  if (span > 0) wr.layout.ratio = Math.min(1 - WR_PANE_MIN, Math.max(WR_PANE_MIN, (x - a.left) / span));
+});
+$("#wr-split-files").addEventListener("keydown", (e) => {
+  const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+  if (!d) return;
+  e.preventDefault();
+  wr.layout.fw = Math.min(WR_FILES_MAX, Math.max(WR_FILES_MIN, wr.layout.fw + d));
+  wrApplyLayout(); wrSaveLayout();
+});
+$("#wr-split-main").addEventListener("keydown", (e) => {
+  const d = e.key === "ArrowLeft" ? -0.03 : e.key === "ArrowRight" ? 0.03 : 0;
+  if (!d) return;
+  e.preventDefault();
+  wr.layout.ratio = Math.min(1 - WR_PANE_MIN, Math.max(WR_PANE_MIN, wr.layout.ratio + d));
+  wrApplyLayout(); wrSaveLayout();
+});
+$("#wr-split-main").addEventListener("dblclick", () => { wr.layout.ratio = 0.5; wrApplyLayout(); wrSaveLayout(); });
+$("#wr-split-files").addEventListener("dblclick", () => { wr.layout.fw = 220; wrApplyLayout(); wrSaveLayout(); });
+$("#wr-pane-files").addEventListener("click", () => wrTogglePane("files"));
+$("#wr-pane-src").addEventListener("click", () => wrTogglePane("src"));
+$("#wr-pane-pdf").addEventListener("click", () => wrTogglePane("pdf"));
+$("#wr-files-hide").addEventListener("click", () => wrTogglePane("files"));
+window.addEventListener("resize", () => { if (currentView === "writing") wrRefitSoon(); });
+
 async function wrShowPdf() {
   const box = $("#wr-pdf");
   const keep = box.scrollHeight ? box.scrollTop / box.scrollHeight : 0;
@@ -3176,7 +3284,8 @@ async function wrShowPdf() {
   catch (e) { return; }
   if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
   wr.pdf = doc;
-  const width = Math.max(300, (box.clientWidth || 600) - 28);
+  wr.drawnWidth = box.clientWidth || 600;
+  const width = Math.min(980, Math.max(200, (box.clientWidth || 600) - 28)); // a page, not a poster
   const frag = document.createDocumentFragment();
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
@@ -3211,12 +3320,14 @@ async function wrToSource(page, x, y) {
   if (!wr.info.engine_info || !wr.info.engine_info.synctex) return;
   try {
     const r = await api(`/api/writing/synctex/source?page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`);
+    if (!wr.layout.src) wrTogglePane("src");
     if (r.file !== wr.file && wr.info.files.some((f) => f.path === r.file)) await wrSwitch(r.file);
     wr.editor.go(r.line);
   } catch (e) { /* nothing there */ }
 }
 
 async function wrToPdf() {
+  if (!wr.layout.pdf) { wrTogglePane("pdf"); await new Promise((r) => setTimeout(r, 260)); }
   if (!wr.pages.length) { setStatus("Compile first: there's no PDF yet."); return; }
   if (!wr.info.engine_info || !wr.info.engine_info.synctex) { setStatus("Jumping to the PDF needs SyncTeX (it comes with TeX Live)."); return; }
   await wrSaveNow();

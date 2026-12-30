@@ -202,3 +202,39 @@ test("A class this LaTeX lacks says what to install, and offers another template
   assert.match(h.$(".wr-prob-hint").textContent, /CTAN package ieeetran/);
   assert.equal(h.$(".wr-prob-act").textContent, "Start over with another template…");
 });
+
+const shown = (h) => ["#wr-side", "#wr-src", "#wr-preview", "#wr-split-files", "#wr-split-main"].map((s) => !h.$(s).hasAttribute("hidden"));
+
+test("Files, source and PDF are each shown or hidden, one of source and PDF always stays", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  assert.deepEqual(shown(h), [true, true, true, true, true]);
+  h.$("#wr-pane-files").click();
+  assert.deepEqual(shown(h), [false, true, true, false, true]);
+  assert.equal(h.$("#wr-pane-files").getAttribute("aria-pressed"), "false");
+  h.$("#wr-pane-pdf").click();
+  assert.deepEqual(shown(h), [false, true, false, false, false], "the source alone, full width");
+  h.$("#wr-pane-src").click();
+  assert.deepEqual(shown(h), [false, false, true, false, false], "hiding the last one shows the other");
+  h.$("#wr-pane-files").click();
+  assert.deepEqual(shown(h), [true, false, true, true, false]);
+  h.$("#wr-files-hide").click();
+  assert.equal(h.$("#wr-side").hasAttribute("hidden"), true, "the Files panel's own « hides it");
+  assert.match(h.ctx.localStorage.getItem("monallab.writing.layout"), /"files":false,"src":false,"pdf":true/, "kept for next time");
+});
+
+test("The dividers resize with the keyboard, and double-click puts them back", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  const split = h.$("#wr-split-main");
+  split.dispatchEvent(h.makeEvent("keydown", { key: "ArrowRight" }));
+  assert.equal(split.getAttribute("aria-valuenow"), "53");
+  assert.match(h.$("#wr-src").getAttribute("style"), /flex: 0\.530 1 0/);
+  assert.match(h.$("#wr-preview").getAttribute("style"), /flex: 0\.470 1 0/);
+  split.dispatchEvent(h.makeEvent("dblclick"));
+  assert.equal(split.getAttribute("aria-valuenow"), "50");
+  const files = h.$("#wr-split-files");
+  for (let i = 0; i < 30; i++) files.dispatchEvent(h.makeEvent("keydown", { key: "ArrowRight" }));
+  assert.equal(files.getAttribute("aria-valuenow"), "480", "no wider than 480px");
+  assert.match(h.$("#wr-side").getAttribute("style"), /flex: 0 0 480px/);
+});

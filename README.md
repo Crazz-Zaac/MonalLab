@@ -284,6 +284,9 @@ and the PDF on the right, **compiled on this computer**: nothing is sent anywher
   cited with its page) put them in from a list.
 - **Show in PDF** (Ctrl+Enter) marks where the cursor's line is in the PDF, and clicking
   the PDF goes to its line in the source (SyncTeX).
+- **Files**, **Source** and **PDF** (top right) show or hide each pane, as in Overleaf;
+  drag the dividers between them to resize (double-click one to put it back). The layout
+  is remembered in this browser.
 - The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
   pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
   deletes it (to the Trash). Clicking a picture puts it in the text as a figure.
