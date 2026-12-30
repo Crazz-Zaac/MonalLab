@@ -2781,7 +2781,7 @@ function wrMakeEditor(host) {
       spellcheck: false, // MonalLab's own spell check marks the words (wrSpell)
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
         "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrHint(c, true), "Ctrl-F": "findPersistent",
-        "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
+        "Cmd-F": "findPersistent", "Alt-G": "jumpToLine", "Shift-Ctrl-F": () => wrFindSelection(), "Shift-Cmd-F": () => wrFindSelection() } });
     // Drops from the Files panel or the computer: placed where they're dropped.
     cm.on("dragover", (c, e) => { if (wrDragHas(e.dataTransfer, WR_DRAG)) e.preventDefault(); });
     cm.on("drop", (c, e) => {
@@ -2789,6 +2789,7 @@ function wrMakeEditor(host) {
       e.preventDefault(); // CodeMirror leaves it to us
       wrDropOnSource(e, c.coordsChar({ left: e.clientX, top: e.clientY }, "window"));
     });
+    cm.on("cursorActivity", () => wrOutlineMark());
     // A right-click on a misspelt word: suggestions.
     cm.on("contextmenu", (c, e) => { wrSpellMenu(c, e); });
     // Double-click a line: its place in the PDF (the word stays selected).
@@ -3015,7 +3016,8 @@ async function wrReset() {
   $("#wr-pdf").textContent = "";
   $("#wr-problems").textContent = "";
   $("#wr-log").textContent = "";
-  wr.count = null; wr.version = null; wr.versions = [];
+  wr.count = null; wr.version = null; wr.versions = []; wr.outline = []; wr.refsMissing = []; wr.labels = []; wr.labelsKnown = false;
+  $("#wr-find-results").textContent = ""; $("#wr-find-n").textContent = "";
   $("#wr-count").setAttribute("hidden", "");
   $("#wr-hist-diff").setAttribute("hidden", "");
   $("#wr-badge").setAttribute("hidden", "");
@@ -3065,6 +3067,7 @@ async function renderWritingView() {
   if (!wr.info.files.some((f) => f.path === wr.file)) wr.file = "main.tex";
   if (!wr.dirty) await wrOpen(wr.file);
   wr.editor.refresh();
+  wrLoadOutline(); // the labels of every file, for \ref; the outline if it shows
   if (!wr.count) api(`/api/writing/count?${wrM()}`).then((c) => { wr.count = c; wrShowCount(); }).catch(() => {});
   if (wr.info.pdf && !wr.pdf) wrShowPdf();
   else if (!wr.info.pdf && !wr.compiling && wr.info.engine) wrCompileNow();
@@ -3444,6 +3447,7 @@ async function wrSaveNow() {
     await api(`/api/writing/file?${wrM()}`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: file, text }) });
     if (wr.file === file && wr.editor.get() === text) wr.dirty = false;
+    if (wr.sideTab === "outline" && /\.tex$/.test(file)) { clearTimeout(wr.olTimer); wr.olTimer = setTimeout(wrLoadOutline, 400); }
     wr.text = text;
   } catch (e) { wrState("Not saved: " + e.message, true); }
 }
@@ -3465,6 +3469,8 @@ async function wrCompileNow(opts = {}) {
   try {
     wr.result = await api(`/api/writing/compile?${wrM()}${opts.clean ? "&clean=true" : ""}`, { method: "POST" });
     if (wr.result && wr.result.labels) wr.labels = wr.result.labels;
+    if (wr.result && wr.result.refs_missing) { wr.refsMissing = wr.result.refs_missing; wr.labelsKnown = true; }
+    if (wr.sideTab === "outline") wrLoadOutline();
     if (wr.result && wr.result.count) { wr.count = wr.result.count; wrShowCount(); }
     if (wr.tab === "history") wrLoadHistory();
     const listed = (wr.list || []).find((m) => m.id === wr.id);
@@ -3505,6 +3511,13 @@ function wrShowProblems() {
   const unknown = (w) => (r.missing || []).find((k) => w.message.includes("`" + k + "'"));
   const items = [...r.errors.map((e) => ({ ...e, bad: true })),
     ...r.warnings.map((w) => ({ ...w, bad: false, message: unknown(w) ? `${w.message}: it isn't in your library` : w.message }))];
+  // A \ref with no \label anywhere: where the \ref is (not the log's line).
+  const noLabel = (r.refs_missing || []);
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = /^Reference `([^']+)'/.exec(items[i].message || "");
+    if (m && noLabel.some((x) => x.key === m[1])) items.splice(i, 1);
+  }
+  for (const x of noLabel) items.push({ file: x.file, line: x.line, bad: false, message: `\\ref{${x.key}}: no \\label{${x.key}} anywhere` });
   const warned = (k) => r.warnings.some((w) => w.message.includes("`" + k + "'"));
   for (const k of (r.missing || []).filter((k) => !warned(k))) items.push({ file: null, line: null, bad: false, message: `\\cite{${k}}: not in the library` });
   // The badge: how many, red for errors, amber for warnings; it pulses when new.
@@ -3726,6 +3739,24 @@ function wrMarkKeys() {
   const cm = wr.editor.cm;
   for (const m of wr.marks) m.clear();
   wr.marks = [];
+  const labels = new Set([...(wr.labels || []), ...[...cm.getValue().matchAll(/\\label\{([^}]+)\}/g)].map((x) => x[1].trim())]);
+  cm.eachLine((lh) => {
+    const ln = cm.getLineNumber(lh);
+    const cut = lh.text.search(/(?<!\\)%/);
+    for (const m of lh.text.matchAll(/\\(?:ref|eqref|autoref|cref|Cref|pageref|vref|nameref)\*?\{([^}]*)\}/g)) {
+      if (cut >= 0 && m.index > cut) break;
+      let at = m.index + m[0].indexOf("{") + 1;
+      for (const part of m[1].split(",")) {
+        const key = part.trim();
+        const start = at + part.indexOf(key);
+        if (key && wr.labelsKnown && !labels.has(key)) {
+          wr.marks.push(cm.markText({ line: ln, ch: start }, { line: ln, ch: start + key.length },
+            { className: "wr-badkey", attributes: { title: `No \\label{${key}} anywhere` } }));
+        }
+        at += part.length + 1;
+      }
+    }
+  });
   const re = /\\(?:[a-zA-Z]*cite[a-zA-Z]*|nocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]*)\}/g;
   cm.eachLine((lh) => {
     const text = lh.text;
@@ -4667,6 +4698,118 @@ try {
 
 } catch (e) { wr.auto = true; }
 $("#wr-new-file").addEventListener("click", () => wrNewFile(""));
+
+// ---- The side panel: Files, Outline, Search ----------------------------------------
+function wrSideTab(tab) {
+  wr.sideTab = tab;
+  if (wr.layout && !wr.layout.files) wrTogglePane("files");
+  for (const [t, panel] of [["files", "#wr-files"], ["outline", "#wr-outline"], ["search", "#wr-search"]]) {
+    $("#wr-stab-" + t).setAttribute("aria-selected", String(t === tab));
+    if (t === tab) $(panel).removeAttribute("hidden"); else $(panel).setAttribute("hidden", "");
+  }
+  if (tab === "files") $("#wr-side-tools").removeAttribute("hidden"); else $("#wr-side-tools").setAttribute("hidden", "");
+  if (tab === "outline") wrLoadOutline();
+  if (tab === "search") { const q = $("#wr-find-q"); q.focus(); if (q.select) q.select(); }
+}
+$("#wr-stab-files").addEventListener("click", () => wrSideTab("files"));
+$("#wr-stab-outline").addEventListener("click", () => wrSideTab("outline"));
+$("#wr-stab-search").addEventListener("click", () => wrSideTab("search"));
+
+// The outline: the headings across every file, in reading order; the one the
+// cursor is under is marked as you move.
+async function wrLoadOutline() {
+  try {
+    const r = await api(`/api/writing/outline?${wrM()}`);
+    wr.outline = r.outline || [];
+    wr.refsMissing = r.missing || [];
+    wr.labels = [...new Set([...(wr.labels || []), ...(r.labels || [])])];
+    wr.labelsKnown = true; // every file's labels: a \\ref to none of them can be marked
+  } catch (e) { return; }
+  wrRenderOutline();
+  wrMarkKeys();
+}
+function wrRenderOutline() {
+  const box = $("#wr-outline");
+  box.textContent = "";
+  const list = wr.outline || [];
+  if (!list.length) { box.append(el("p", "wr-ol-empty", "No headings yet: \\section{…} and \\subsection{…} show here.")); return; }
+  const top = Math.min(...list.map((h) => h.level));
+  for (const h of list) {
+    const b = el("button", `wr-ol lv${h.level}${h.starred ? " starred" : ""}`);
+    b.type = "button";
+    b.setAttribute("style", `padding-left: ${6 + (h.level - top) * 14}px`);
+    b.append(el("span", "wr-ol-t", h.title));
+    if (h.file !== "main.tex") b.append(el("span", "wr-ol-f", h.file.replace(/^.*\//, "")));
+    b.title = `${h.title} (${h.file}, line ${h.line})`;
+    b.dataset.file = h.file;
+    b.dataset.line = String(h.line);
+    b.addEventListener("click", () => wrGoTo(h.file, h.line));
+    box.append(b);
+  }
+  wrOutlineMark();
+}
+function wrOutlineMark() {
+  if (wr.sideTab !== "outline" || !wr.editor) return;
+  const line = wr.editor.line();
+  let cur = null;
+  for (const b of $("#wr-outline").querySelectorAll(".wr-ol")) {
+    if (b.dataset.file === wr.file && Number(b.dataset.line) <= line) cur = b;
+    b.classList.remove("current");
+  }
+  if (cur) cur.classList.add("current");
+}
+async function wrGoTo(file, line, from = null, to = null) {
+  if (!wr.layout.src) wrTogglePane("src");
+  if (file !== wr.file) await wrSwitch(file);
+  wr.editor.go(line);
+  if (from != null && wr.editor.kind === "cm") {
+    wr.editor.cm.setSelection({ line: line - 1, ch: from }, { line: line - 1, ch: to });
+    wr.editor.cm.scrollIntoView({ line: line - 1, ch: from }, 120);
+  }
+}
+
+// Search: every text file of the manuscript, as you type.
+async function wrFind() {
+  const q = $("#wr-find-q").value;
+  const box = $("#wr-find-results");
+  box.textContent = "";
+  if (!q) { $("#wr-find-n").textContent = ""; return; }
+  const ask = `q=${encodeURIComponent(q)}&case=${$("#wr-find-case").getAttribute("aria-pressed")}&regex=${$("#wr-find-re").getAttribute("aria-pressed")}`;
+  wr.findAsk = ask;
+  let r;
+  try { await wrSaveNow(); r = await api(`/api/writing/search?${wrM()}&${ask}`); }
+  catch (e) { $("#wr-find-n").textContent = e.message; return; }
+  if (wr.findAsk !== ask) return; // a newer search took over
+  const files = new Set(r.matches.map((m) => m.file));
+  $("#wr-find-n").textContent = r.matches.length
+    ? `${r.matches.length}${r.more ? "+" : ""} ${r.matches.length === 1 ? "match" : "matches"} in ${plural(files.size, "file")}` : "No matches.";
+  let last = null;
+  for (const m of r.matches) {
+    if (m.file !== last) { box.append(el("div", "wr-find-file", m.file)); last = m.file; }
+    const b = el("button", "wr-find-hit");
+    b.type = "button";
+    const tx = el("span", "wr-find-tx");
+    const a = Math.max(0, m.col - 30);
+    tx.append((a ? "…" : "") + m.text.slice(a, m.col), el("mark", null, m.text.slice(m.col, m.end)), m.text.slice(m.end, m.end + 80));
+    b.append(el("span", "wr-find-ln", String(m.line)), tx);
+    b.addEventListener("click", () => wrGoTo(m.file, m.line, m.col, m.end));
+    box.append(b);
+  }
+}
+$("#wr-find-q").addEventListener("input", () => { clearTimeout(wr.findTimer); wr.findTimer = setTimeout(wrFind, 220); });
+$("#wr-find-q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); const first = $("#wr-find-results").querySelector(".wr-find-hit"); if (first) first.click(); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); wrSideTab("files"); if (wr.editor && wr.editor.kind === "cm") wr.editor.cm.focus(); }
+});
+for (const id of ["#wr-find-case", "#wr-find-re"]) {
+  $(id).addEventListener("click", () => { $(id).setAttribute("aria-pressed", String($(id).getAttribute("aria-pressed") !== "true")); wrFind(); });
+}
+function wrFindSelection() {
+  const cm = wr.editor && wr.editor.kind === "cm" ? wr.editor.cm : null;
+  const sel = cm ? cm.getSelection() : "";
+  wrSideTab("search");
+  if (sel && !sel.includes("\n")) { $("#wr-find-q").value = sel; wrFind(); }
+}
 $("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));
 $("#wr-add-picture").addEventListener("click", () => wrPickPicture(""));
 $("#wr-topdf").addEventListener("click", wrToPdf);

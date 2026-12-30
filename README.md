@@ -309,6 +309,12 @@ its title the first time Writing opens.
 - Over the PDF: the page in view (type a number to go there), zoom (fit width, fit page,
   50–300%, or Ctrl+scroll), download, and open in a new tab. The ▾ beside **Compile**: turn
   compiling as you type off or on, and **Clean build and compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix.
+- The side panel has three tabs. **Files**; **Outline**: the headings across every
+  file, in reading order (through `\input`), the one you're in marked, a click to go there;
+  **Search** (Ctrl+Shift+F): find in every file, with match case and regular expressions,
+  a click to go to the match.
+- A `\ref` whose `\label` is nowhere gets a wavy line, and is listed in Problems where the
+  `\ref` is (not where the log says).
 - **Drag and drop**: drag a file or folder onto a folder in Files (or the panel's empty
   space, for the top) to move it; drop files or whole folders from your computer there to
   add them. Drop a picture onto the source and it goes in as a figure, a `.tex` file as

@@ -598,13 +598,29 @@
         <div class="wr-body" id="wr-body" hidden>
           <div class="wr-side" id="wr-side">
             <div class="wr-side-h">
-              <span class="wr-side-title">Files</span>
+              <span class="wr-side-tabs" role="tablist" aria-label="Files, outline and search">
+                <button type="button" role="tab" id="wr-stab-files" aria-selected="true" aria-controls="wr-files">Files</button>
+                <button type="button" role="tab" id="wr-stab-outline" aria-selected="false" aria-controls="wr-outline">Outline</button>
+                <button type="button" role="tab" id="wr-stab-search" aria-selected="false" aria-controls="wr-search" title="Find in every file (Ctrl+Shift+F)">Search</button>
+              </span>
+              <button type="button" class="wr-side-btn" id="wr-files-hide" title="Hide the panel" aria-label="Hide the panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+            </div>
+            <div class="wr-side-tools" id="wr-side-tools">
               <button type="button" class="wr-side-btn" id="wr-new-file" title="New file" aria-label="New file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
               <button type="button" class="wr-side-btn" id="wr-new-folder" title="New folder" aria-label="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM12 10v6M9 13h6"/></svg></button>
               <button type="button" class="wr-side-btn" id="wr-add-picture" title="Upload a picture" aria-label="Upload a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg></button>
-              <button type="button" class="wr-side-btn" id="wr-files-hide" title="Hide the files" aria-label="Hide the files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
             </div>
             <nav class="wr-files" id="wr-files" aria-label="The manuscript's files"></nav>
+            <nav class="wr-outline" id="wr-outline" aria-label="The manuscript's sections" hidden></nav>
+            <div class="wr-search" id="wr-search" hidden>
+              <div class="wr-find">
+                <input type="search" id="wr-find-q" placeholder="Find in every file" aria-label="Find in every file" autocomplete="off" />
+                <button type="button" class="wr-find-opt" id="wr-find-case" aria-pressed="false" title="Match case" aria-label="Match case">Aa</button>
+                <button type="button" class="wr-find-opt" id="wr-find-re" aria-pressed="false" title="Regular expression" aria-label="Regular expression">.*</button>
+              </div>
+              <p class="wr-find-n" id="wr-find-n" aria-live="polite"></p>
+              <div class="wr-find-results" id="wr-find-results"></div>
+            </div>
           </div>
           <div class="wr-split" id="wr-split-files" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabindex="0">
             <button type="button" class="wr-split-tab" id="wr-tab-files" title="Hide the files" aria-label="Hide the files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
@@ -777,6 +793,7 @@
               <dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Writing: show the cursor's line in the PDF (or double-click the line)</dd>
               <dt><kbd>Ctrl</kbd> <kbd>Space</kbd></dt><dd>Writing: LaTeX suggestions where the cursor is</dd>
               <dt><kbd>Ctrl</kbd> <kbd>F</kbd></dt><dd>Writing: find in the source; <kbd>Alt</kbd> <kbd>G</kbd> goes to a line</dd>
+              <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd></dt><dd>Writing: find in every file of the manuscript</dd>
               <dt><kbd>Esc</kbd></dt><dd>Close a menu or dialog; stop drawing</dd>
             </dl>
           </section>

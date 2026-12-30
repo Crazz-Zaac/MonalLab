@@ -63,6 +63,13 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
     if (path === "/api/writing/history/restore") return ok({ restored: ["main.tex"], from: "x" });
     if (path === "/api/writing/settings") return ok({ tex: JSON.parse(opts.body).tex });
     if (path === "/api/writing/count") return ok({ total: 1234, body: 1000, abstract: 150, captions: 84, sections: [{ title: "Intro", words: 600 }, { title: "Method", words: 400 }] });
+    if (path === "/api/writing/outline") return ok({ labels: ["sec:intro"], missing: [{ key: "fig:gone", file: "main.tex", line: 4 }], outline: [
+      { level: 2, kind: "section", title: "Introduction", file: "main.tex", line: 3, starred: false },
+      { level: 2, kind: "section", title: "Method", file: "sections/method.tex", line: 1, starred: false },
+      { level: 3, kind: "subsection", title: "Data", file: "sections/method.tex", line: 2, starred: false }] });
+    if (path === "/api/writing/search") return ok({ more: false, matches: [
+      { file: "main.tex", line: 5, col: 4, end: 9, text: "The small model" },
+      { file: "sections/method.tex", line: 2, col: 0, end: 5, text: "small data" }] });
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -610,4 +617,37 @@ test("Spell check reads only the words: not commands, keys, labels, maths, comme
   assert.deepEqual(r.toks.map((t) => t.word), ["but", "tihs", "isn't"]);
   r = words("\\begin{tabular}{llc} Cell one \\\\ 100\\% sure \\usepackage{amsmath} GPT4o");
   assert.deepEqual(r.toks.map((t) => t.word), ["Cell", "one", "sure"]);
+});
+
+test("Outline and Search share the side panel with Files; \\\\refs without a \\\\label are listed and marked", async () => {
+  const compile = { ok: true, engine: "latexmk", log: "", cited: [], missing: [], errors: [], labels: ["sec:intro"],
+    warnings: [{ file: "main.tex", line: 4, message: "Reference `fig:gone' on page 1 undefined" }],
+    refs_missing: [{ key: "fig:gone", file: "main.tex", line: 4 }] };
+  const { h, raw } = await app({ compile, extra: { "sections/method.tex": "" } });
+  await go(h, "#/writing");
+  h.$("#wr-stab-outline").click();
+  await h.settle(10);
+  assert.equal(h.$("#wr-files").hasAttribute("hidden"), true);
+  assert.equal(h.$("#wr-side-tools").hasAttribute("hidden"), true, "the file buttons only with Files");
+  assert.deepEqual([...h.$$("#wr-outline .wr-ol")].map((b) => b.textContent), ["Introduction", "Methodmethod.tex", "Datamethod.tex"]);
+  let went = null;
+  h.lex("wr").editor.go = (l) => { went = l; };
+  h.$$("#wr-outline .wr-ol")[0].click();
+  await h.settle(5);
+  assert.equal(went, 3);
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  assert.deepEqual([...h.$$(".wr-prob")].map((b) => b.textContent), ["main.tex:4\\ref{fig:gone}: no \\label{fig:gone} anywhere"],
+    "said once, where the \\\\ref is");
+  h.$("#wr-stab-search").click();
+  h.$("#wr-find-q").value = "small";
+  await h.run("wrFind()");
+  await h.settle(5);
+  assert.ok(raw.includes("GET /api/writing/search?m=paper&q=small&case=false&regex=false"));
+  assert.equal(h.$("#wr-find-n").textContent, "2 matches in 2 files");
+  assert.deepEqual([...h.$$(".wr-find-file")].map((d) => d.textContent), ["main.tex", "sections/method.tex"]);
+  assert.equal(h.$(".wr-find-hit mark").textContent, "small");
+  h.$("#wr-find-case").click();
+  await h.settle(5);
+  assert.ok(raw.some((x) => x.includes("q=small&case=true&regex=false")));
 });

@@ -764,8 +764,10 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     pdf = out / "main.pdf"
     fresh = pdf.is_file() and (up_to_date or pdf.stat().st_mtime >= started - 1)
     ok = ok and not parsed["errors"] and fresh
+    refs = references(project)
     return {"ok": ok, "engine": label, **parsed, "log": log_text[-8000:], **bib,
-            "labels": labels_from_aux(out), "count": word_count(project)}
+            "labels": sorted(set(labels_from_aux(out)) | set(refs["labels"])),
+            "refs_missing": refs["missing"], "count": word_count(project)}
 
 
 # ---- word count -----------------------------------------------------------------
@@ -935,3 +937,103 @@ def zip_bytes(project: Any) -> bytes:
             if p.is_file() and not skip:
                 z.write(p, f"writing/{rel}")
     return buf.getvalue()
+
+
+# ---- outline, references, search (across the manuscript's files) -------------------
+_LEVEL = {"part": 0, "chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4,
+          "paragraph": 5}
+_HEAD = re.compile(r"\\(" + "|".join(_LEVEL) + r")(\*?)\s*(?:\[[^\]]*\])?\s*\{")
+_INCLUDE = re.compile(r"\\(?:input|include|subfile)\{([^}]+)\}")
+_LABEL = re.compile(r"\\label\{([^}]+)\}")
+_REF = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref|vref|nameref)\*?\{([^}]+)\}")
+
+
+def _no_comment(line: str) -> str:
+    return re.sub(r"(?<!\\)%.*", "", line)
+
+
+def _walk(project: Any, rel: str = MAIN, seen: set[str] | None = None, depth: int = 0):
+    """(file, line number, text) of the manuscript in reading order: main.tex with
+    its \\input and \\include files where they come, comments cut."""
+    seen = seen if seen is not None else set()
+    if rel in seen or depth > 6:
+        return
+    try:
+        text = read(project, rel)
+    except (KeyError, WritingError):
+        return
+    seen.add(rel)
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = _no_comment(raw)
+        last = 0
+        for m in _INCLUDE.finditer(line):
+            yield rel, n, line[last:m.start()]
+            name = m.group(1).strip()
+            target = name if name.endswith(".tex") else name + ".tex"
+            yield from _walk(project, target, seen, depth + 1)
+            last = m.end()
+        yield rel, n, line[last:]
+
+
+def outline(project: Any) -> list[dict[str, Any]]:
+    """The headings, in reading order across files: {level, title, file, line, starred}."""
+    out = []
+    for rel, n, line in _walk(project):
+        for m in _HEAD.finditer(line):
+            title, _ = _arg(line, m.end() - 1)
+            clean = re.sub(r"\\[A-Za-z]+\*?|[{}~$]", " ", title)
+            out.append({"level": _LEVEL[m.group(1)], "kind": m.group(1),
+                        "title": re.sub(r"\s+", " ", clean).strip() or "Untitled",
+                        "file": rel, "line": n, "starred": bool(m.group(2))})
+    return out[:1000]
+
+
+def references(project: Any) -> dict[str, Any]:
+    """Labels defined, and \\ref-s whose label is nowhere (with where they are)."""
+    labels: dict[str, dict[str, Any]] = {}
+    refs = []
+    files = [f["path"] for f in listing(project)["files"] if f["path"].endswith(".tex")]
+    for rel in files:  # every .tex file, \input or not: a label may live anywhere
+        try:
+            text = read(project, rel)
+        except (KeyError, WritingError):
+            continue
+        for n, raw in enumerate(text.split("\n"), 1):
+            line = _no_comment(raw)
+            for m in _LABEL.finditer(line):
+                labels.setdefault(m.group(1).strip(), {"file": rel, "line": n})
+            for m in _REF.finditer(line):
+                for key in m.group(1).split(","):  # \cref{a,b}
+                    if key.strip():
+                        refs.append({"key": key.strip(), "file": rel, "line": n})
+    missing = [r for r in refs if r["key"] not in labels]
+    return {"labels": sorted(labels), "missing": missing[:200]}
+
+
+def search(project: Any, q: str, case: bool = False, regex: bool = False,
+           limit: int = 500) -> dict[str, Any]:
+    """Every match in the manuscript's text files: {file, line, col, end, text}."""
+    if not q:
+        return {"matches": [], "more": False}
+    try:
+        pat = re.compile(q if regex else re.escape(q), 0 if case else re.IGNORECASE)
+    except re.error as e:
+        raise WritingError(f"not a regular expression: {e}") from e
+    out, more = [], False
+    for f in listing(project)["files"]:
+        if f["kind"] != "text":
+            continue
+        try:
+            text = read(project, f["path"])
+        except (KeyError, WritingError):
+            continue
+        for n, line in enumerate(text.split("\n"), 1):
+            for m in pat.finditer(line):
+                if m.end() == m.start():
+                    continue
+                if len(out) >= limit:
+                    more = True
+                    break
+                out.append({"file": f["path"], "line": n, "col": m.start(), "end": m.end(),
+                            "text": line[:300]})
+    return {"matches": out, "more": more}

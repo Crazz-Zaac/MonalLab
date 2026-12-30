@@ -1022,6 +1022,23 @@ def create_app(project: Project | None = None) -> FastAPI:
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    @app.get("/api/writing/outline")
+    def writing_outline(m: str = "") -> dict[str, Any]:
+        """The headings across the manuscript's files, and \\refs with no \\label."""
+        wr = _wr()
+        ms = _ms(m)
+        return {"outline": wr.outline(ms), **wr.references(ms)}
+
+    @app.get("/api/writing/search")
+    def writing_search(q: str, case: bool = False, regex: bool = False,
+                       m: str = "") -> dict[str, Any]:
+        """Find in every text file of the manuscript."""
+        wr = _wr()
+        try:
+            return wr.search(_ms(m), q, case, regex)
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
     @app.get("/api/writing/count")
     def writing_count(m: str = "") -> dict[str, Any]:
         """The manuscript's words: total, abstract, body, captions, per section."""
