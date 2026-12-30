@@ -320,6 +320,19 @@ its title the first time Writing opens.
 - **More**: **Export as zip** for Overleaf or a co-author, and **Start over…** with
   another template (the manuscript goes to the Trash). A template whose class your LaTeX
   lacks says which package to install.
+- **History** (a tab beside PDF, Problems and Log): versions of the manuscript's text,
+  kept on this computer in its hidden `.history/`: after a compile when the text changed
+  (at most every 5 minutes), before a restore, a delete or a rename, and when you **Save a
+  version…** with a name. Compare any version with now, line by line, and restore a file
+  or everything; a restore keeps what was there as a version first. Old versions thin out
+  to one a day; named ones stay.
+- **Compiler per manuscript** (Compile's ▾): the default, pdfLaTeX, XeLaTeX or LuaLaTeX.
+  An import that uses `fontspec`, `unicode-math` or `polyglossia` is set to XeLaTeX.
+- **Spell check**: the browser's own, in its language, on the words and not on LaTeX
+  (commands, environments, keys, maths, comments). More → Spell check turns it off.
+- **Word count** in the bar, with pages: the words of the text across `\input` files,
+  without commands, maths, comments or references. Click it for the abstract, body,
+  captions and each section (click a section to go to it).
 - Needs one of [Tectonic](https://tectonic-typesetting.github.io) (preferred; a single
   program that fetches packages as needed), or TeX Live's `latexmk` or `pdflatex` with
   `bibtex`. Without them you can still write, and compile later. The Docker image has

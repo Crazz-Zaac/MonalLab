@@ -2541,6 +2541,42 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .wr-log { margin: 0; padding: 8px; font-size: var(--fs-xs); white-space: pre-wrap; }
 .wr-logview { flex: 1; min-height: 0; overflow: auto; background: var(--panel); }
 .wr-logview[hidden] { display: none; }
+/* History: the versions above, the comparison with now below. */
+.wr-history { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.wr-history[hidden] { display: none; }
+.wr-hist-bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.wr-hist-note { font-size: var(--fs-xs); color: var(--muted); }
+.wr-hist-bar button, .wr-hist-head button { white-space: nowrap; flex: none; }
+.wr-hist-list { flex: 0 1 auto; max-height: 38%; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border-bottom: 1px solid var(--line); }
+.wr-hist-list:only-child, .wr-history .wr-hist-list:last-child { max-height: none; flex: 1; }
+.wr-hist-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px;
+  background: none; text-align: left; color: var(--text); font-size: var(--fs-s); }
+.wr-hist-item:hover { background: var(--panel-2); }
+.wr-hist-item[aria-pressed="true"] { background: color-mix(in srgb, var(--sel) 14%, transparent); }
+.wr-hist-what { font-weight: 600; }
+.wr-hist-what.named { color: var(--sel-text); }
+.wr-hist-when { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.wr-hist-files { grid-column: 1 / -1; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-hist-words { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.wr-hist-empty { padding: 20px 12px; color: var(--muted); font-size: var(--fs-s); }
+.wr-hist-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wr-hist-diff[hidden] { display: none; }
+.wr-hist-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.wr-hist-head select { max-width: 14rem; }
+.wr-hist-stat { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+.wr-diff { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-code); font-size: var(--fs-xs); line-height: 1.55; padding: 6px 0; }
+.wr-d { display: block; padding: 0 10px 0 26px; white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
+.wr-d::before { position: absolute; left: 10px; color: var(--muted); }
+.wr-d.add { background: color-mix(in srgb, var(--sel) 14%, transparent); }
+.wr-d.add::before { content: "+"; color: var(--sel-text); }
+.wr-d.del { background: color-mix(in srgb, var(--danger-text) 12%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger-text) 50%, transparent); }
+.wr-d.del::before { content: "−"; color: var(--danger-text); }
+.wr-d.same { color: var(--muted); }
+.wr-d.gap { color: var(--muted); font-style: italic; padding-top: 2px; padding-bottom: 2px; }
+/* Words and pages, beside the state. */
+.wr-count { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wr-count:hover, .wr-count[aria-expanded="true"] { background: var(--panel-2); color: var(--text); }
+.wr-count[hidden] { display: none; }
 .wr-pdf[hidden] { display: none; }
 /* PDF, Problems and Log: tabs over the compiled output; a badge says what went wrong. */
 .wr-ptabs { display: inline-flex; gap: 2px; margin-right: 8px; }
