@@ -23,14 +23,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Install pandoc
-        # A note's LaTeX and Word exports shell out to pandoc (storage/notes.py,
-        # pandoc_available). Without it those tests skip themselves, so the
-        # export paths would never run anywhere.
+      - name: Install pandoc and SyncTeX
+        # pandoc: a note's LaTeX and Word exports shell out to it
+        # (storage/notes.py, pandoc_available).
+        # texlive-binaries: synctex, which Writing's "Show in PDF" needs and
+        # Tectonic does not ship; without it those assertions skip themselves.
+        # It brings bibtex and kpsewhich as well, but neither pdflatex nor
+        # latexmk, so those two engine cases keep skipping.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc
+          sudo apt-get install -y --no-install-recommends pandoc texlive-binaries
           pandoc --version | head -1
+          synctex help | head -1
       # Writing (#223) compiles LaTeX with tectonic, and those tests skip
       # themselves without it. There is no apt package, so the official release
       # binary is pinned by version and verified by checksum.
