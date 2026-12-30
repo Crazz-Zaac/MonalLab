@@ -38,7 +38,9 @@ def test_a_manuscript_starts_from_a_template_and_keeps_its_files_inside(proj):
     assert "main.tex" in paths and "refs.bib" in paths
     main = c.get("/api/writing/file", params={"path": "main.tex"}).json()["text"]
     assert "\\title{Graphs and things}" in main and "\\bibliography{refs}" in main
-    assert c.post("/api/writing", json={"template": "article"}).status_code == 422, "never over one"
+    assert made["id"] == "graphs-and-things", "named for its title"
+    with pytest.raises(writing.WritingError):
+        writing.create(writing.Manuscript(proj, made["id"]), "article")  # never over one
     ok = c.put("/api/writing/file", json={"path": "sections/intro.tex", "text": "Hi"})
     assert ok.status_code == 200
     assert c.get("/api/writing/file", params={"path": "sections/intro.tex"}).json()["text"] == "Hi"
@@ -55,16 +57,17 @@ def test_a_manuscript_starts_from_a_template_and_keeps_its_files_inside(proj):
 
 
 def test_refs_bib_holds_the_cited_papers_from_the_library(proj):
-    writing.create(proj, "article", "T")
-    p = writing.folder(proj) / "main.tex"
+    ms = writing.Manuscript(proj, "t")
+    writing.create(ms, "article", "T")
+    p = writing.folder(ms) / "main.tex"
     p.write_text(p.read_text().replace(
         "Write here.", "As \\citet{kipf2017semi} and \\cite[p.~3]{he2016resnet, nope2020} show."
         "\n% \\cite{commented2019}\n"))
     lookup = {"kipf2017semi": "@article{kipf2017semi, title={GCN}}",
               "he2016resnet": "@inproceedings{he2016resnet, title={ResNet}}"}.get
-    out = writing.sync_bib(proj, lookup)
+    out = writing.sync_bib(ms, lookup)
     assert out == {"cited": ["kipf2017semi", "he2016resnet", "nope2020"], "missing": ["nope2020"]}
-    bib = (writing.folder(proj) / "refs.bib").read_text()
+    bib = (writing.folder(ms) / "refs.bib").read_text()
     assert "@article{kipf2017semi" in bib and "@inproceedings{he2016resnet" in bib
     assert "commented2019" not in bib
 
@@ -136,7 +139,7 @@ def test_files_and_folders_are_made_renamed_and_trashed_like_in_overleaf(proj):
     bad = c.post("/api/writing/rename", json={"src": "main.tex", "dst": "../x.tex"})
     assert bad.status_code == 400
     gone = c.delete("/api/writing/file", params={"path": "chapters"}).json()
-    assert gone["kind"] == "writing" and gone["title"] == "writing/chapters"
+    assert gone["kind"] == "writing" and gone["title"] == "paper/chapters"
     assert "chapters" not in c.get("/api/writing").json()["dirs"]
     c.post(f"/api/trash/{gone['entry']}/restore")
     assert c.get("/api/writing/file", params={"path": "chapters/intro.tex"}).json()["text"] == "Hi"
@@ -146,7 +149,7 @@ def test_starting_over_puts_the_whole_manuscript_in_the_trash(proj):
     c = TestClient(create_app(proj))
     c.post("/api/writing", json={"template": "ieee"})
     gone = c.delete("/api/writing").json()
-    assert gone["title"] == "The manuscript (writing/)"
+    assert gone["title"] == "The manuscript “Untitled”"
     assert c.get("/api/writing").json()["exists"] is False
     assert c.post("/api/writing", json={"template": "article"}).status_code == 200
     restore = c.post(f"/api/trash/{gone['entry']}/restore")
@@ -170,7 +173,7 @@ def test_a_missing_document_class_says_what_to_install(monkeypatch):
 
 def test_a_clean_build_throws_the_build_files_away_first(proj, monkeypatch):
     writing.create(proj, "article", "T")
-    build = writing.folder(proj) / writing.BUILD_DIR
+    build = writing.folder(writing.manuscript(proj)) / writing.BUILD_DIR
     build.mkdir()
     (build / "main.aux").write_text("\\relax broken")
     seen = []
@@ -179,3 +182,36 @@ def test_a_clean_build_throws_the_build_files_away_first(proj, monkeypatch):
     c = TestClient(create_app(proj))
     assert c.post("/api/writing/compile", params={"clean": "true"}).json() == {"ok": True}
     assert seen == [False], "gone before the compile"
+
+
+def test_a_project_has_as_many_manuscripts_as_you_start(proj):
+    c = TestClient(create_app(proj))
+    assert c.get("/api/writing").json()["manuscripts"] == []
+    a = c.post("/api/writing", json={"template": "article", "title": "Small models"}).json()
+    b = c.post("/api/writing", json={"template": "ieee", "title": "Small models"}).json()
+    assert (a["id"], b["id"]) == ("small-models", "small-models-2")
+    for mid, text in (("small-models", "A"), ("small-models-2", "B")):
+        c.put("/api/writing/file", params={"m": mid}, json={"path": "main.tex", "text": text})
+    read = lambda mid: c.get("/api/writing/file", params={"m": mid, "path": "main.tex"})  # noqa: E731
+    assert read("small-models").json()["text"] == "A"
+    listed = c.get("/api/writing", params={"m": "small-models-2"}).json()
+    assert listed["id"] == "small-models-2"
+    assert sorted(x["id"] for x in listed["manuscripts"]) == ["small-models", "small-models-2"]
+    assert c.get("/api/writing", params={"m": "nope"}).json()["exists"] is False
+    assert c.get("/api/writing/file", params={"m": "../x", "path": "main.tex"}).status_code == 404
+    gone = c.delete("/api/writing", params={"m": "small-models"}).json()
+    assert gone["manuscript"] == "small-models"
+    assert [x["id"] for x in c.get("/api/writing").json()["manuscripts"]] == ["small-models-2"]
+    assert c.post(f"/api/trash/{gone['entry']}/restore").status_code == 200
+    assert read("small-models").json()["text"] == "A"
+
+
+def test_a_manuscript_from_before_moves_into_a_folder_named_for_its_title(proj):
+    old = writing.root(proj)
+    (old / "figures").mkdir(parents=True)
+    (old / "main.tex").write_text("\\documentclass{article}\\title{Structured \\emph{LLM}}\n")
+    (old / "figures" / "a.png").write_bytes(b"x")
+    found = writing.manuscripts(proj)
+    assert [m["id"] for m in found] == ["structured-llm"]
+    assert (old / "structured-llm" / "figures" / "a.png").is_file()
+    assert not (old / "main.tex").exists()

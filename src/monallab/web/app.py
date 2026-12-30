@@ -905,14 +905,31 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         return lookup
 
+    def _ms(m: str = "") -> Any:
+        """The manuscript asked for (?m=its id), or the last edited one."""
+        try:
+            return _wr().manuscript(proj, m or None)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no manuscript {m}".strip()) from e
+
     @app.get("/api/writing")
-    def writing_listing() -> dict[str, Any]:
-        """The manuscript's files, whether it's been built, and the compiler found."""
+    def writing_listing(m: str = "") -> dict[str, Any]:
+        """The project's manuscripts, and one of them (?m=, else the last edited):
+        its files, whether it's been built, and the compiler found."""
         wr = _wr()
-        return {**wr.listing(proj), "engine_info": wr.engine()}
+        found = wr.manuscripts(proj)
+        try:
+            ms = wr.manuscript(proj, m or None)
+        except KeyError:
+            ms = None
+        base = wr.listing(ms) if ms is not None else {
+            **wr.listing(wr.Manuscript(proj, "none")), "exists": False, "id": "", "files": [],
+            "dirs": [], "pdf": False, "folder": str(wr.root(proj))}
+        return {**base, "manuscripts": found, "engine_info": wr.engine()}
 
     @app.post("/api/writing")
     def writing_create(body: WritingNewIn) -> dict[str, Any]:
+        """A new manuscript from a template, beside the others."""
         wr = _wr()
         try:
             return wr.create(proj, body.template or "article", body.title or "")
@@ -920,17 +937,17 @@ def create_app(project: Project | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/writing/file")
-    def writing_read(path: str) -> dict[str, Any]:
+    def writing_read(path: str, m: str = "") -> dict[str, Any]:
         try:
-            return {"path": path, "text": _wr().read(proj, path)}
+            return {"path": path, "text": _wr().read(_ms(m), path)}
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no file {path}") from e
 
     @app.put("/api/writing/file")
-    def writing_write(body: WritingFileIn) -> dict[str, Any]:
+    def writing_write(body: WritingFileIn, m: str = "") -> dict[str, Any]:
         wr = _wr()
         try:
-            wr.write(proj, body.path, body.text)
+            wr.write(_ms(m), body.path, body.text)
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a file name here: {body.path}") from e
         except wr.WritingError as e:
@@ -938,110 +955,111 @@ def create_app(project: Project | None = None) -> FastAPI:
         return {"path": body.path, "saved": True}
 
     @app.post("/api/writing/upload")
-    async def writing_upload(path: str, request: Request) -> dict[str, Any]:
+    async def writing_upload(path: str, request: Request, m: str = "") -> dict[str, Any]:
         """A picture (or a .sty, …) into the manuscript's folder."""
         wr = _wr()
         if int(request.headers.get("content-length") or 0) > wr.MAX_FILE:
             raise HTTPException(status_code=413, detail="a file here is at most 25 MB")
         try:
-            return {"path": wr.put_file(proj, path, await request.body())}
+            return {"path": wr.put_file(_ms(m), path, await request.body())}
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a file name here: {path}") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.delete("/api/writing/file")
-    def writing_remove(path: str) -> dict[str, Any]:
+    def writing_remove(path: str, m: str = "") -> dict[str, Any]:
         """A file or folder of the manuscript, to the trash, with Restore."""
         from ..core import trash as trash_mod
 
         wr = _wr()
         try:
-            return trash_mod.delete_writing(proj, path)
+            return trash_mod.delete_writing(_ms(m), path)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no file {path}") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.delete("/api/writing")
-    def writing_remove_all() -> dict[str, Any]:
-        """The whole manuscript to the trash: Writing starts over from a template."""
+    def writing_remove_all(m: str = "") -> dict[str, Any]:
+        """A whole manuscript to the trash, with Restore."""
         from ..core import trash as trash_mod
 
         try:
-            return trash_mod.delete_writing(proj, None)
+            return trash_mod.delete_writing(_ms(m), None)
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no manuscript here") from e
 
     @app.post("/api/writing/folder")
-    def writing_folder(path: str) -> dict[str, Any]:
+    def writing_folder(path: str, m: str = "") -> dict[str, Any]:
         wr = _wr()
         try:
-            return {"path": wr.make_folder(proj, path)}
+            return {"path": wr.make_folder(_ms(m), path)}
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a folder name here: {path}") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.post("/api/writing/rename")
-    def writing_rename(body: WritingRenameIn) -> dict[str, Any]:
+    def writing_rename(body: WritingRenameIn, m: str = "") -> dict[str, Any]:
         wr = _wr()
         try:
-            return {"path": wr.rename(proj, body.src, body.dst)}
+            return {"path": wr.rename(_ms(m), body.src, body.dst)}
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a name here: {e.args[0]}") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.post("/api/writing/compile")
-    def writing_compile(clean: bool = False) -> dict[str, Any]:
+    def writing_compile(clean: bool = False, m: str = "") -> dict[str, Any]:
         """refs.bib from the library, then the PDF, on this computer. ``clean``
         first throws away the build files (.aux, .bbl, …) a bad run can leave."""
         wr = _wr()
         try:
+            ms = _ms(m)
             if clean:
-                wr.clean_build(proj)
-            return wr.compile_pdf(proj, _bib_lookup())
+                wr.clean_build(ms)
+            return wr.compile_pdf(ms, _bib_lookup())
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no manuscript yet") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/writing/pdf")
-    def writing_pdf() -> FileResponse:
+    def writing_pdf(m: str = "") -> FileResponse:
         try:
-            p = _wr().pdf_path(proj)
+            p = _wr().pdf_path(_ms(m))
         except KeyError as e:
             raise HTTPException(status_code=404, detail="not compiled yet") from e
         return FileResponse(str(p), media_type="application/pdf",
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/api/writing/synctex/source")
-    def writing_to_source(page: int, x: float, y: float) -> dict[str, Any]:
+    def writing_to_source(page: int, x: float, y: float, m: str = "") -> dict[str, Any]:
         """The source line at a point of the PDF (points from the page's top left)."""
         wr = _wr()
         try:
-            return wr.to_source(proj, page, x, y)
+            return wr.to_source(_ms(m), page, x, y)
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no source line there") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/writing/synctex/pdf")
-    def writing_to_pdf(path: str, line: int) -> dict[str, Any]:
+    def writing_to_pdf(path: str, line: int, m: str = "") -> dict[str, Any]:
         wr = _wr()
         try:
-            return wr.to_pdf(proj, path, line)
+            return wr.to_pdf(_ms(m), path, line)
         except KeyError as e:
             raise HTTPException(status_code=404, detail="that line isn't in the PDF") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/writing/export")
-    def writing_export() -> Response:
+    def writing_export(m: str = "") -> Response:
         """The manuscript's folder as a zip (no build output), e.g. for Overleaf."""
         try:
-            data = _wr().zip_bytes(proj)
+            data = _wr().zip_bytes(_ms(m))
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no manuscript yet") from e
         return Response(data, media_type="application/zip",

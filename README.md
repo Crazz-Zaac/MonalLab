@@ -269,9 +269,12 @@ Markdown, one plain `.md` file each in `notes/` (in a project,
 
 ## Writing
 
-Each project can hold your own paper in LaTeX (Review → **Writing**): a plain LaTeX
-folder, `writing/` (in a project, `projects/<id>/writing/`), with the source on the left
-and the PDF on the right, **compiled on this computer**: nothing is sent anywhere.
+Each project can hold your own papers in LaTeX (Review → **Writing**), as many as you
+start (**New writing** under Writing in the menu): each a plain LaTeX folder,
+`writing/<name>/` (in a project, `projects/<id>/writing/<name>/`), with the source on
+the left and the PDF on the right, **compiled on this computer**: nothing is sent
+anywhere. A manuscript from before (`writing/main.tex`) moves into a folder named for
+its title the first time Writing opens.
 
 - Start from a template: a plain article, IEEE conference, ACM, Springer LNCS or a
   thesis chapter (the IEEE, ACM and LNCS classes come with a full TeX Live, or Tectonic
@@ -282,15 +285,15 @@ and the PDF on the right, **compiled on this computer**: nothing is sent anywher
   have are underlined. `refs.bib` is written from the library on every compile, with
   only the papers the text cites. **Cite…** and **Highlight…** (a highlight as a quote,
   cited with its page) put them in from a list.
-- **Show in PDF** (Ctrl+Enter) marks where the cursor's line is in the PDF, and clicking
+- **Show in PDF** (Ctrl+Enter, or double-click a line) marks where the line is in the PDF, and clicking
   the PDF goes to its line in the source (SyncTeX).
 - **Files**, **Source** and **PDF** (top right) show or hide each pane, as in Overleaf;
   drag the dividers between them to resize (double-click one to put it back), or click the
   green tab on a divider to hide the pane beside it and bring it back. The layout is
   remembered in this browser.
 - Over the PDF: the page in view (type a number to go there), zoom (fit width, fit page,
-  50–300%, or Ctrl+scroll), download, and open in a new tab. More → **Clean build and
-  compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix, and
+  50–300%, or Ctrl+scroll), download, and open in a new tab. The ▾ beside **Compile**: turn
+  compiling as you type off or on, and **Clean build and compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix, and
   **Show the raw log** under the problems shows the whole log.
 - The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
   pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
