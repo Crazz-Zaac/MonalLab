@@ -558,7 +558,15 @@
           <p class="wr-engine muted" id="wr-engine"></p>
         </div>
         <div class="wr-body" id="wr-body" hidden>
-          <nav class="wr-files" id="wr-files" aria-label="The manuscript's files"></nav>
+          <div class="wr-side">
+            <div class="wr-side-h">
+              <span class="wr-side-title">Files</span>
+              <button type="button" class="wr-side-btn" id="wr-new-file" title="New file" aria-label="New file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
+              <button type="button" class="wr-side-btn" id="wr-new-folder" title="New folder" aria-label="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM12 10v6M9 13h6"/></svg></button>
+              <button type="button" class="wr-side-btn" id="wr-add-picture" title="Upload a picture" aria-label="Upload a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg></button>
+            </div>
+            <nav class="wr-files" id="wr-files" aria-label="The manuscript's files"></nav>
+          </div>
           <div class="wr-src">
             <div class="wr-editor" id="wr-editor"></div>
             <div class="wr-problems" id="wr-problems" hidden></div>

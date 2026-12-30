@@ -284,8 +284,12 @@ and the PDF on the right, **compiled on this computer**: nothing is sent anywher
   cited with its page) put them in from a list.
 - **Show in PDF** (Ctrl+Enter) marks where the cursor's line is in the PDF, and clicking
   the PDF goes to its line in the source (SyncTeX).
-- **More**: other `.tex` files (`\input` them), pictures into `figures/`, and **Export as
-  zip** for Overleaf or a co-author.
+- The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
+  pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
+  deletes it (to the Trash). Clicking a picture puts it in the text as a figure.
+- **More**: **Export as zip** for Overleaf or a co-author, and **Start over…** with
+  another template (the manuscript goes to the Trash). A template whose class your LaTeX
+  lacks says which package to install.
 - Needs one of [Tectonic](https://tectonic-typesetting.github.io) (preferred; a single
   program that fetches packages as needed), or TeX Live's `latexmk` or `pdflatex` with
   `bibtex`. Without them you can still write, and compile later. The Docker image has

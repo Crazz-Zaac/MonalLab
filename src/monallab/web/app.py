@@ -465,6 +465,11 @@ class WritingNewIn(BaseModel):
     title: str | None = None
 
 
+class WritingRenameIn(BaseModel):
+    src: str
+    dst: str
+
+
 class WritingFileIn(BaseModel):
     path: str
     text: str
@@ -947,14 +952,46 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.delete("/api/writing/file")
     def writing_remove(path: str) -> dict[str, Any]:
+        """A file or folder of the manuscript, to the trash, with Restore."""
+        from ..core import trash as trash_mod
+
         wr = _wr()
         try:
-            wr.remove(proj, path)
+            return trash_mod.delete_writing(proj, path)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no file {path}") from e
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
-        return {"removed": path}
+
+    @app.delete("/api/writing")
+    def writing_remove_all() -> dict[str, Any]:
+        """The whole manuscript to the trash: Writing starts over from a template."""
+        from ..core import trash as trash_mod
+
+        try:
+            return trash_mod.delete_writing(proj, None)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no manuscript here") from e
+
+    @app.post("/api/writing/folder")
+    def writing_folder(path: str) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            return {"path": wr.make_folder(proj, path)}
+        except KeyError as e:
+            raise HTTPException(status_code=400, detail=f"not a folder name here: {path}") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.post("/api/writing/rename")
+    def writing_rename(body: WritingRenameIn) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            return {"path": wr.rename(proj, body.src, body.dst)}
+        except KeyError as e:
+            raise HTTPException(status_code=400, detail=f"not a name here: {e.args[0]}") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.post("/api/writing/compile")
     def writing_compile() -> dict[str, Any]:

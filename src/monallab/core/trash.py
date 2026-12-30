@@ -537,6 +537,53 @@ def _restore_note(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
     return {**m, "restored": [name]}
 
 
+def delete_writing(project: Any, rel: str | None = None) -> dict[str, Any]:
+    """Move a file or folder of the manuscript (#223), or the whole manuscript
+    when ``rel`` is None, to the trash, from the active project."""
+    from ..storage import writing
+
+    if rel is None:
+        src = writing.folder(project)
+        if not src.is_dir():
+            raise KeyError("writing")
+        title = "The manuscript (writing/)"
+    else:
+        src = writing.removable(project, rel)
+        title = f"writing/{rel}"
+    now = datetime.now(timezone.utc)
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", rel or "all")[:60]
+    entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-writing-{slug}"
+    manifest = {"entry": entry, "kind": "writing", "item_id": rel or "", "title": title,
+                "deleted_at": now.isoformat(), "files": [], "project": project.active}
+    dest = trash_root(project) / entry
+    dest.mkdir(parents=True)
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    if rel is None:
+        build = src / writing.BUILD_DIR
+        if build.is_dir():
+            shutil.rmtree(build)  # made again on the next compile
+    shutil.move(str(src), str(dest / "item"))
+    return manifest
+
+
+def _restore_writing(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]:
+    from ..storage import writing
+
+    rel = m.get("item_id") or ""
+    with project.using(m.get("project") or ""):
+        try:
+            dst = writing.path_of(project, rel) if rel else writing.folder(project)
+        except KeyError as e:
+            raise TrashError(f"not a path in writing/: {rel}") from e
+        if dst.exists():
+            raise RestoreConflict(f"writing/{rel} is there again" if rel
+                                  else "this project has a manuscript again")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(d / "item"), str(dst))
+    shutil.rmtree(d)
+    return {**m, "restored": [f"writing/{rel}" if rel else "writing/"]}
+
+
 def restore(project: Any, entry: str) -> dict[str, Any]:
     """Move an entry's files back where they were, and drop the entry.
 
@@ -554,6 +601,8 @@ def restore(project: Any, entry: str) -> dict[str, Any]:
         return _restore_project(project, d, m)
     if m.get("kind") == "note":
         return _restore_note(project, d, m)
+    if m.get("kind") == "writing":
+        return _restore_writing(project, d, m)
     literature = project.literature.resolve()
     pairs = []
     for f in m["files"]:
