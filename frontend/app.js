@@ -2865,12 +2865,21 @@ function renderWritingNav(list) {
   if (currentView === "writing" && wr.creating) nw.setAttribute("aria-current", "page"); else nw.removeAttribute("aria-current");
 }
 
+// A download from Writing, and a line saying what it is.
+function wrDownload(href, name, what) {
+  const a = document.createElement("a");
+  a.setAttribute("href", href);
+  a.setAttribute("download", name);
+  document.body.append(a); a.click(); a.remove();
+  setStatus(`Downloading ${name}: ${what}.`);
+}
+
 // A manuscript's menu, in the list under Writing.
 function wrMsMenu(button, m) {
   if (nbMenuOpen && nbMenuOpen.button === button) { closeNbMenu(); return; }
   const q = "m=" + encodeURIComponent(m.id);
   openNbMenu(button, [
-    { label: "Rename…", hint: "Its title; the address stays", fn: async () => {
+    { label: "Rename…", hint: "Its title, and its folder to match", fn: async () => {
       const t = await appPrompt({ title: "Rename the manuscript", label: "Title", value: m.title, ok: "Rename" });
       if (t != null && t !== m.title) await wrRenameManuscript(m.id, t);
     } },
@@ -2881,18 +2890,10 @@ function wrMsMenu(button, m) {
         location.hash = "#/writing/" + encodeURIComponent(r.id);
       } catch (e) { setStatus("Couldn't duplicate it: " + e.message, "error"); }
     } },
-    { label: "Export as zip", hint: "For Overleaf or a co-author", fn: () => {
-      const a = document.createElement("a");
-      a.setAttribute("href", `/api/writing/export?${q}`);
-      a.setAttribute("download", `${m.id}.zip`);
-      document.body.append(a); a.click(); a.remove();
-    } },
-    { label: "Download the PDF", hint: m.pdf ? "As last compiled" : "Not compiled yet", disabled: !m.pdf, fn: () => {
-      const a = document.createElement("a");
-      a.setAttribute("href", `/api/writing/pdf?${q}`);
-      a.setAttribute("download", `${m.title.replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || m.id}.pdf`);
-      document.body.append(a); a.click(); a.remove();
-    } },
+    { label: "Export as zip", hint: "For Overleaf or a co-author", fn: () =>
+      wrDownload(`/api/writing/export?${q}`, `${m.id}.zip`, `the source of “${m.title}”, without build files`) },
+    { label: "Download the PDF", hint: m.pdf ? "As last compiled" : "Not compiled yet", disabled: !m.pdf, fn: () =>
+      wrDownload(`/api/writing/pdf?${q}`, `${m.title.replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || m.id}.pdf`, "the PDF as last compiled") },
     { sep: true },
     { label: "Delete…", hint: "To the Trash, where you can restore it", danger: true, fn: async () => {
       if (!await appConfirm({ title: `Delete “${m.title}”?`, message: "The manuscript, every file of it, goes to the Trash, where you can restore it.",
@@ -2983,6 +2984,12 @@ async function wrRenameManuscript(mid, title) {
       wr.info.title = r.title;
       $("#wr-h").textContent = r.title;
       document.title = `${r.title} · ${projView.active ? projName() + " · " : ""}MonalLab`;
+      if (r.id && r.id !== wr.id) {
+        // Its folder, and so its address, follow the new title.
+        wr.id = r.id;
+        wr.info.id = r.id;
+        try { history.replaceState(null, "", "#/writing/" + encodeURIComponent(r.id)); } catch (e) { /* no history */ }
+      }
       if (wr.file === "main.tex") await wrOpen("main.tex"); // the editor shows the new \title
       wrEdited();
     }
@@ -3450,6 +3457,8 @@ async function wrCompileNow(opts = {}) {
   try {
     wr.result = await api(`/api/writing/compile?${wrM()}${opts.clean ? "&clean=true" : ""}`, { method: "POST" });
     if (wr.result && wr.result.labels) wr.labels = wr.result.labels;
+    const listed = (wr.list || []).find((m) => m.id === wr.id);
+    if (listed && wr.result && wr.result.ok && !listed.pdf) loadWritings(); // no stale "not compiled yet"
     wr.lastCompile = Date.now();
     const r = wr.result;
     const n = r.errors.length;
@@ -3972,6 +3981,7 @@ function wrPdfBar() {
   $("#wr-zoom").textContent = z === "width" ? "Fit width" : z === "page" ? "Fit page" : `${Math.round(z * 100)}%`;
   const name = ((wr.info && wr.info.title) || "main").replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || "main";
   $("#wr-pdf-download").setAttribute("download", name + ".pdf");
+  $("#wr-pdf-download").title = has ? `Download ${name}.pdf (${plural(wr.pages.length, "page")})` : "Download the PDF";
   $("#wr-pdf-download").setAttribute("href", `/api/writing/pdf?${wrM()}`);
   $("#wr-pdf-open").setAttribute("href", `/api/writing/pdf?${wrM()}`);
   wrPageInView();
@@ -4075,6 +4085,15 @@ async function wrToPdf(opts = {}) {
   } catch (e) { setStatus("That line isn't in the PDF yet: compile first."); }
 }
 
+// "~" before a citation right after a word ("as shown~\cite{…}"): LaTeX's
+// no-break space, so the reference never starts a line on its own.
+function wrTie() {
+  if (!wr.editor || wr.editor.kind !== "cm") return "";
+  const cm = wr.editor.cm, cur = cm.getCursor();
+  const prev = cm.getLine(cur.line).slice(0, cur.ch);
+  return /[A-Za-z0-9.,;:)\]}]$/.test(prev) ? "~" : "";
+}
+
 // A highlight as a quote, cited with its page.
 function wrQuote(h) {
   const body = (h.latex ? `$${h.latex}$` : (h.text || h.note || "").replace(/([#$%&_{}])/g, "\\$1")).trim();
@@ -4087,10 +4106,8 @@ function wrMoreMenu() {
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
   openNbMenu(b, [
     { label: "Export as zip", hint: "The folder, without build files: for Overleaf or a co-author", fn: () => {
-      const a = document.createElement("a");
-      a.setAttribute("href", `/api/writing/export?${wrM()}`);
-      a.setAttribute("download", `${wr.id || "writing"}.zip`);
-      document.body.append(a); a.click(); a.remove();
+      const files = (wr.info.files || []).length;
+      wrDownload(`/api/writing/export?${wrM()}`, `${wr.id || "writing"}.zip`, `${plural(files, "file")} of “${wr.info.title || wr.id}”, without build files`);
     } },
     { label: "Copy the folder's path", hint: wr.info.folder, fn: () => {
       if (navigator.clipboard) navigator.clipboard.writeText(wr.info.folder).then(() => setStatus("Path copied."), () => {});
@@ -4226,8 +4243,8 @@ $("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));
 $("#wr-add-picture").addEventListener("click", () => wrPickPicture(""));
 $("#wr-topdf").addEventListener("click", wrToPdf);
 $("#wr-more").addEventListener("click", wrMoreMenu);
-$("#wr-cite").addEventListener("click", () => openNbPick("cite", (p) => wr.editor.insert(`\\cite{${p.paper_id}}`)));
-$("#wr-quote").addEventListener("click", () => openNbPick("highlight", (h) => wr.editor.insert(wrQuote(h))));
+$("#wr-cite").addEventListener("click", () => openNbPick("cite", (p) => wr.editor.insert(wrTie() + `\\cite{${p.paper_id}}`)));
+$("#wr-quote").addEventListener("click", () => openNbPick("highlight", (h) => wrInsertBlock(wrQuote(h))));
 $("#wr-upload").addEventListener("change", async () => {
   const f = $("#wr-upload").files && $("#wr-upload").files[0];
   $("#wr-upload").value = "";
@@ -4654,6 +4671,10 @@ async function renderMatrixView() {
     for (const t of tagSuggestions()) dl.append(el("option", null, t));
   }
 
+  document.querySelectorAll("[data-export]").forEach((b) => {
+    b.disabled = !columns.length;
+    b.title = columns.length ? "" : "Add a column first";
+  });
   $("#mx-count").textContent = columns.length
     ? `${rows.length} paper${rows.length === 1 ? "" : "s"} × ${columns.length} column${columns.length === 1 ? "" : "s"}`
     : "";
@@ -4848,8 +4869,11 @@ function matrixCell(row, col) {
 }
 
 function exportMatrix(fmt) {
+  const d = mxView.data;
+  if (!d || !d.columns.length) { setStatus("Add a column first: the table has nothing to export yet.", "error"); return; }
   // A plain navigation: the endpoint sets Content-Disposition.
   window.location.href = `/api/matrix/export?format=${encodeURIComponent(fmt)}`;
+  setStatus(`Downloading the synthesis table as ${{ csv: "CSV", md: "Markdown", tex: "LaTeX" }[fmt] || fmt}: ${plural(d.rows.length, "paper")} × ${plural(d.columns.length, "column")}.`);
 }
 
 // ---- Matrix charts (#107) --------------------------------------------------------
@@ -15002,7 +15026,7 @@ function syncThemePicker() {
 // as Reindex live here rather than in the top bar.
 
 const cmdk = { open: false, q: "", scope: "all", items: [], active: 0, back: null, hls: null };
-const CMDK_SCOPES = [["all", "All"], ["papers", "Papers"], ["hls", "Highlights"], ["actions", "Actions"]];
+const CMDK_SCOPES = [["all", "All"], ["papers", "Papers"], ["hls", "Highlights"], ["writing", "Notes & writing"], ["actions", "Actions"]];
 
 // ---- Keyboard shortcuts (#178) ----------------------------------------------------
 let keysReturnFocus = null;
@@ -15051,6 +15075,10 @@ function cmdkActions(q, actionsOnly) {
     { label: "Go to the topic map", run: go("#/map") },
     { label: "Go to the synthesis table", run: go("#/matrix") },
     { label: "Go to the argument map", run: go("#/claims") },
+    { label: "Go to Notes", run: go("#/notes") },
+    { label: "New note…", run: () => { location.hash = "#/notes"; setTimeout(() => $("#nb-new").click(), 0); } },
+    { label: "Go to Writing", run: go("#/writing") },
+    { label: "New writing (a template or a .zip)", run: go("#/writing/new") },
     { label: "Open Visualization (browse)", run: () => { location.hash = "#/visualization/browse"; } },
     { label: "Export the library as BibTeX", run: () => $("#papers-exportbib").click() },
     { label: "Add a paper (OpenAlex, PDF or BibTeX)…", run: () => { location.hash = "#/papers"; openAddPaper(); } },
@@ -15119,6 +15147,17 @@ function cmdkResults() {
       run: () => { location.hash = paperHref(h); },
     }))]);
   }
+  if (!actionsOnly && (cmdk.scope === "all" || cmdk.scope === "writing")) {
+    // The project's manuscripts and notes, by title; the last edited first.
+    const ms = (wr.list || []).filter((m) => hasAll((m.title + " " + m.id).toLowerCase()))
+      .map((m) => ({ kind: "action", icon: "writing", title: m.title, words, sub: "Writing" + (m.pdf ? "" : ", not compiled yet"),
+        run: () => { location.hash = "#/writing/" + encodeURIComponent(m.id); } }));
+    const ns = (nb.notes || []).filter((n) => hasAll((n.title + " " + n.name).toLowerCase()))
+      .map((n) => ({ kind: "action", icon: "note", title: n.title, words, sub: n.kind === "ink" ? "Handwritten note" : "Note",
+        run: () => { location.hash = "#/notes/" + encodeURIComponent(n.name); } }));
+    const both = [...ms, ...ns];
+    groups.push(["Notes and writing", cmdk.scope === "writing" || words.length ? both.slice(0, 8) : both.slice(0, 3)]);
+  }
   if (cmdk.scope === "all" || cmdk.scope === "actions") {
     const acts = cmdkActions(q, actionsOnly).filter((a) => a.always || hasAll(a.label.toLowerCase() + " " + (a.hint || "").toLowerCase()));
     groups.push(["Actions", acts.map((a) => ({ kind: "action", icon: a.icon || "action", title: a.label, words: a.always ? [] : words, hint: a.hint || "", run: a.run }))]);
@@ -15141,7 +15180,7 @@ function renderCmdk() {
   const groups = cmdkResults();
   cmdk.items = [];
   for (const [name, items] of groups) {
-    const gid = "cmdk-g-" + name.toLowerCase();
+    const gid = "cmdk-g-" + name.toLowerCase().replace(/[^a-z]+/g, "-");
     const grp = el("div");
     grp.setAttribute("role", "group");
     grp.setAttribute("aria-labelledby", gid);

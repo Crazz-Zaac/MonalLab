@@ -484,3 +484,43 @@ test("Dropped on the source: a picture as a figure, a .tex as \\input, on lines 
   ta.dispatchEvent(plain);
   assert.equal(plain.defaultPrevented, false, "dragged text: the editor's own drop");
 });
+
+test("QA: Ctrl+K finds manuscripts and notes; the shortcuts list has Writing's keys; exports say what they download", async () => {
+  const { h } = await app({ list: [{ id: "untitled", title: "Fisrt paper", pdf: true }, { id: "second-paper", title: "Second paper", pdf: false }] });
+  await go(h, "#/writing");
+  await h.run("loadWritings()");
+  h.lex("nb").notes = [{ name: "first-draft", title: "First draft", kind: "md" }];
+  h.lex("cmdk").q = "paper";
+  const groups = h.run("cmdkResults()");
+  const g = groups.find(([name]) => name === "Notes and writing");
+  assert.deepEqual(Array.from(g[1], (i) => i.title), ["Fisrt paper", "Second paper"], "found by title, whatever the address");
+  g[1][0].run();
+  assert.equal(h.win.location.hash, "#/writing/untitled");
+  h.lex("cmdk").q = "draft";
+  assert.deepEqual(Array.from(h.run("cmdkResults()").find(([n]) => n === "Notes and writing")[1], (i) => i.title), ["First draft"]);
+  h.lex("cmdk").q = ">writing";
+  assert.ok(h.run("cmdkResults()").find(([n]) => n === "Actions")[1].some((i) => i.title === "New writing (a template or a .zip)"));
+  const keys = [...h.$$("#view-settings .st-keys dd")].map((d) => d.textContent).join(" | ");
+  assert.match(keys, /Writing: compile now/);
+  assert.match(keys, /notes, manuscripts/);
+  await go(h, "#/writing/untitled");
+  h.$("#nav-writing-list .nav-ms-more").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Export as zip")).click();
+  assert.equal(h.$("#status").textContent, "Downloading untitled.zip: the source of “Fisrt paper”, without build files.");
+});
+
+test("QA: a \\\\cite after a word gets a tie; a quoted highlight goes on lines of its own", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  h.lex("wr").editor.kind = "cm";
+  const lines = ["As shown", "More."];
+  let cur = { line: 0, ch: 8 }, out = "";
+  h.lex("wr").editor.cm = { getCursor: () => cur, getLine: (i) => lines[i], setCursor: (c) => { cur = c; }, replaceRange() {} };
+  h.lex("wr").editor.insert = (t) => { out += t; };
+  assert.equal(h.run("wrTie()"), "~");
+  cur = { line: 0, ch: 3 };
+  assert.equal(h.run("wrTie()"), "", "after a space: no tie");
+  cur = { line: 0, ch: 4 };
+  h.run(`wrInsertBlock("\\\\begin{quote}x\\\\end{quote}\\n")`);
+  assert.deepEqual(JSON.parse(JSON.stringify([cur, out])), [{ line: 0, ch: 8 }, "\n\\begin{quote}x\\end{quote}"], "after the line, not inside the sentence");
+});
