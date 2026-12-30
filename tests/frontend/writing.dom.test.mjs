@@ -205,22 +205,65 @@ test("A class this LaTeX lacks says what to install, and offers another template
 
 const shown = (h) => ["#wr-side", "#wr-src", "#wr-preview", "#wr-split-files", "#wr-split-main"].map((s) => !h.$(s).hasAttribute("hidden"));
 
+const edges = (h) => ["#wr-split-files", "#wr-split-main"].map((s) => h.$(s).classList.contains("edge"));
+const tabs = (h) => ["#wr-tab-files", "#wr-tab-pdf"].map((s) => h.$(s).getAttribute("aria-label"));
+
 test("Files, source and PDF are each shown or hidden, one of source and PDF always stays", async () => {
   const { h } = await app();
   await go(h, "#/writing");
   assert.deepEqual(shown(h), [true, true, true, true, true]);
+  assert.deepEqual(tabs(h), ["Hide the files", "Hide the PDF"]);
   h.$("#wr-pane-files").click();
-  assert.deepEqual(shown(h), [false, true, true, false, true]);
+  assert.deepEqual(shown(h).slice(0, 3), [false, true, true]);
+  assert.deepEqual(edges(h), [true, false], "the divider stays as an edge, its tab to bring the files back");
+  assert.deepEqual(tabs(h), ["Show the files", "Hide the PDF"]);
   assert.equal(h.$("#wr-pane-files").getAttribute("aria-pressed"), "false");
-  h.$("#wr-pane-pdf").click();
-  assert.deepEqual(shown(h), [false, true, false, false, false], "the source alone, full width");
+  h.$("#wr-tab-pdf").click();
+  assert.deepEqual(shown(h).slice(0, 3), [false, true, false], "the source alone, full width");
+  assert.deepEqual(tabs(h), ["Show the files", "Show the PDF"]);
+  h.$("#wr-tab-pdf").click();
+  assert.deepEqual(shown(h).slice(0, 3), [false, true, true], "the tab brings the PDF back");
   h.$("#wr-pane-src").click();
-  assert.deepEqual(shown(h), [false, false, true, false, false], "hiding the last one shows the other");
-  h.$("#wr-pane-files").click();
-  assert.deepEqual(shown(h), [true, false, true, true, false]);
+  assert.deepEqual(tabs(h)[1], "Show the source");
+  h.$("#wr-pane-pdf").click();
+  assert.deepEqual(shown(h).slice(0, 3), [false, true, false], "hiding the last one shows the other");
+  h.$("#wr-tab-files").click();
+  assert.deepEqual(shown(h).slice(0, 3), [true, true, false]);
   h.$("#wr-files-hide").click();
   assert.equal(h.$("#wr-side").hasAttribute("hidden"), true, "the Files panel's own « hides it");
-  assert.match(h.ctx.localStorage.getItem("monallab.writing.layout"), /"files":false,"src":false,"pdf":true/, "kept for next time");
+  assert.match(h.ctx.localStorage.getItem("monallab.writing.layout"), /"files":false,"src":true,"pdf":false/, "kept for next time");
+});
+
+test("The PDF bar: zoom steps and fits, the page box, a clean rebuild", async () => {
+  const { h, sent } = await app();
+  await go(h, "#/writing");
+  assert.equal(h.$("#wr-pdfbar").classList.contains("off"), true, "nothing to zoom before a PDF");
+  assert.equal(h.$("#wr-zoom").textContent, "Fit width");
+  h.lex("wr").pages = [{ num: 1, scale: 2, wrap: h.$("#wr-pdf") }];
+  await h.run("wrZoomBy(1)");
+  assert.equal(h.$("#wr-zoom").textContent, "200%", "from fit width (150% now) up a step");
+  await h.run("wrZoomBy(-1)");
+  assert.equal(h.$("#wr-zoom").textContent, "150%");
+  h.$("#wr-zoom").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Fit page")).click();
+  assert.equal(h.$("#wr-zoom").textContent, "Fit page");
+  assert.equal(h.ctx.localStorage.getItem("monallab.writing.zoom"), "page");
+  h.$("#wr-more").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Clean build")).click();
+  await h.settle(10);
+  assert.ok(sent.includes("POST /api/writing/compile?clean=true"));
+});
+
+test("The raw log is a click away under the problems", async () => {
+  const compile = { ok: false, engine: "latexmk", log: "This is pdfTeX… the whole log", cited: [], missing: [], warnings: [],
+    errors: [{ file: "main.tex", line: 2, message: "Undefined control sequence." }] };
+  const { h } = await app({ compile });
+  await go(h, "#/writing");
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  h.$(".wr-prob-raw").click();
+  assert.equal(h.$("#wr-problems .wr-log").textContent, "This is pdfTeX… the whole log");
+  assert.equal(h.$(".wr-prob-raw").textContent, "Hide the raw log");
 });
 
 test("The dividers resize with the keyboard, and double-click puts them back", async () => {

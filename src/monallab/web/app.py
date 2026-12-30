@@ -994,10 +994,13 @@ def create_app(project: Project | None = None) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.post("/api/writing/compile")
-    def writing_compile() -> dict[str, Any]:
-        """refs.bib from the library, then the PDF, on this computer."""
+    def writing_compile(clean: bool = False) -> dict[str, Any]:
+        """refs.bib from the library, then the PDF, on this computer. ``clean``
+        first throws away the build files (.aux, .bbl, …) a bad run can leave."""
         wr = _wr()
         try:
+            if clean:
+                wr.clean_build(proj)
             return wr.compile_pdf(proj, _bib_lookup())
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no manuscript yet") from e

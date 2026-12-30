@@ -166,3 +166,16 @@ def test_a_missing_document_class_says_what_to_install(monkeypatch):
     monkeypatch.setattr(writing.shutil, "which", lambda n: None)
     assert writing.class_available("IEEEtran", "latexmk") is True, "can't tell: let it try"
     assert writing.class_available("IEEEtran", "tectonic") is True
+
+
+def test_a_clean_build_throws_the_build_files_away_first(proj, monkeypatch):
+    writing.create(proj, "article", "T")
+    build = writing.folder(proj) / writing.BUILD_DIR
+    build.mkdir()
+    (build / "main.aux").write_text("\\relax broken")
+    seen = []
+    monkeypatch.setattr(writing, "compile_pdf",
+                        lambda p, lookup: seen.append(build.exists()) or {"ok": True})
+    c = TestClient(create_app(proj))
+    assert c.post("/api/writing/compile", params={"clean": "true"}).json() == {"ok": True}
+    assert seen == [False], "gone before the compile"
