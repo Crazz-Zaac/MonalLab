@@ -465,6 +465,10 @@ class WritingNewIn(BaseModel):
     title: str | None = None
 
 
+class WritingTitleIn(BaseModel):
+    title: str
+
+
 class WritingRenameIn(BaseModel):
     src: str
     dst: str
@@ -935,6 +939,20 @@ def create_app(project: Project | None = None) -> FastAPI:
             return wr.create(proj, body.template or "article", body.title or "")
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.post("/api/writing/title")
+    def writing_title(body: WritingTitleIn, m: str = "") -> dict[str, Any]:
+        """Rename a manuscript (its \\title); its address stays."""
+        wr = _wr()
+        try:
+            return {"title": wr.set_title(_ms(m), body.title)}
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.post("/api/writing/duplicate")
+    def writing_duplicate(m: str = "") -> dict[str, Any]:
+        """A copy of a manuscript, beside it."""
+        return {"id": _wr().duplicate(_ms(m))}
 
     @app.get("/api/writing/file")
     def writing_read(path: str, m: str = "") -> dict[str, Any]:

@@ -555,6 +555,7 @@
       <section id="view-writing" class="view wr-view" aria-labelledby="wr-h" hidden>
         <div class="wr-bar" id="wr-bar">
           <h1 id="wr-h">Writing</h1>
+          <input type="text" class="wr-h-edit" id="wr-h-edit" aria-label="The manuscript's title" hidden />
           <span class="wr-file" id="wr-file"></span>
           <span class="wr-state" id="wr-state" aria-live="polite"></span>
           <span class="spacer"></span>
@@ -601,23 +602,31 @@
           </div>
           <div class="wr-src" id="wr-src">
             <div class="wr-editor" id="wr-editor"></div>
-            <div class="wr-problems" id="wr-problems" hidden></div>
           </div>
           <div class="wr-split" id="wr-split-main" role="separator" aria-orientation="vertical" aria-label="Source and PDF widths (double-click: half each)" tabindex="0">
             <button type="button" class="wr-split-tab" id="wr-tab-pdf" title="Hide the PDF" aria-label="Hide the PDF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"/></svg></button>
           </div>
           <div class="wr-preview" id="wr-preview">
             <div class="wr-pdfbar off" id="wr-pdfbar" role="toolbar" aria-label="The PDF">
-              <span class="wr-pg"><input type="text" id="wr-pg-in" inputmode="numeric" aria-label="Page" value="–" /><span id="wr-pg-n">/ –</span></span>
+              <span class="wr-ptabs" role="tablist" aria-label="Compiled output">
+                <button type="button" role="tab" id="wr-ptab-pdf" aria-selected="true" aria-controls="wr-pdf">PDF</button>
+                <button type="button" role="tab" id="wr-ptab-problems" aria-selected="false" aria-controls="wr-problems">Problems<span class="wr-badge" id="wr-badge" hidden></span></button>
+                <button type="button" role="tab" id="wr-ptab-log" aria-selected="false" aria-controls="wr-logview">Log</button>
+              </span>
+              <span class="wr-pdf-only wr-pg"><input type="text" id="wr-pg-in" inputmode="numeric" aria-label="Page" value="–" /><span id="wr-pg-n">/ –</span></span>
               <span class="spacer"></span>
+              <span class="wr-pdf-only wr-pdf-tools">
               <button type="button" class="wr-pdf-btn" id="wr-zoom-out" title="Zoom out (Ctrl+scroll)" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
               <button type="button" class="wr-zoom" id="wr-zoom" aria-haspopup="menu" aria-expanded="false" title="Zoom">Fit width</button>
               <button type="button" class="wr-pdf-btn" id="wr-zoom-in" title="Zoom in (Ctrl+scroll)" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
               <span class="wr-pdfbar-sep" aria-hidden="true"></span>
               <a class="wr-pdf-btn" id="wr-pdf-download" href="/api/writing/pdf" download="main.pdf" title="Download the PDF" aria-label="Download the PDF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg></a>
               <a class="wr-pdf-btn" id="wr-pdf-open" href="/api/writing/pdf" target="_blank" rel="noopener" title="Open the PDF in a new tab" aria-label="Open the PDF in a new tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></a>
+              </span>
             </div>
-            <div class="wr-pdf" id="wr-pdf" aria-label="The compiled PDF (click to go to its source)"></div>
+            <div class="wr-pdf" id="wr-pdf" role="tabpanel" aria-label="The compiled PDF (click to go to its source)"></div>
+            <div class="wr-problems" id="wr-problems" role="tabpanel" aria-label="Problems" hidden></div>
+            <div class="wr-logview" id="wr-logview" role="tabpanel" aria-label="The compile log" hidden><pre class="wr-log" id="wr-log"></pre></div>
           </div>
         </div>
         <input type="file" id="wr-upload" hidden />

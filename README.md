@@ -291,10 +291,14 @@ its title the first time Writing opens.
   drag the dividers between them to resize (double-click one to put it back), or click the
   green tab on a divider to hide the pane beside it and bring it back. The layout is
   remembered in this browser.
+- **PDF**, **Problems** and **Log** are tabs over the output: Problems lists errors and
+  undefined citations (click one to go to its line) with a badge, red for errors and amber
+  for warnings; when there's no PDF it opens by itself. Log has the whole compile log.
+- Click a manuscript's title to rename it; its ⋮ in the menu renames, duplicates, exports,
+  downloads the PDF or deletes it.
 - Over the PDF: the page in view (type a number to go there), zoom (fit width, fit page,
   50–300%, or Ctrl+scroll), download, and open in a new tab. The ▾ beside **Compile**: turn
-  compiling as you type off or on, and **Clean build and compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix, and
-  **Show the raw log** under the problems shows the whole log.
+  compiling as you type off or on, and **Clean build and compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix.
 - The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
   pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
   deletes it (to the Trash). Clicking a picture puts it in the text as a figure.
