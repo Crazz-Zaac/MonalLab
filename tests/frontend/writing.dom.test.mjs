@@ -53,6 +53,7 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
       mss.unshift({ id: "structured-llm", title: "Structured LLM", pdf: false });
       return ok({ id: "structured-llm", files_in: 4, skipped: 2, notes: ["refs added to \\bibliography{…} in main.tex, so papers from your library can be cited"] });
     }
+    if (path === "/api/writing/upload") { const p = decodeURIComponent(url.split("path=")[1]); db[p] = ""; return ok({ path: p }); }
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -430,4 +431,56 @@ test("LaTeX suggestions: commands with their braces, environments with their \\e
   assert.equal(await h.run(`wrHintsFor("plain words", false)`), null, "nothing in plain text");
   assert.equal(await h.run(`wrHintsFor("\\\\cdot", false)`), null, "nothing once typed in full");
   assert.equal(await h.run(`wrOpenEnv("\\\\begin{figure}\\\\begin{tabular}{ll}a\\\\end{tabular}")`), "figure");
+});
+
+
+// A drag's data as the browser hands it over: types, getData, and files.
+const dragData = (data = {}, files = []) => ({
+  types: [...Object.keys(data), ...(files.length ? ["Files"] : [])],
+  getData: (t) => data[t] || "", setData() {}, files, items: [], dropEffect: "", effectAllowed: "",
+});
+const INTERNAL = "application/x-monallab-writing";
+
+test("Drag a file onto a folder (or the top) to move it; drop files from the computer to add them", async () => {
+  const { h, raw, sent } = await app({ extra: { "figures/plot.png": "", "notes.tex": "" }, dirs: ["figures", "sections"] });
+  await go(h, "#/writing");
+  const row = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name));
+  assert.equal(row("notes.tex").getAttribute("draggable"), "true");
+  assert.equal(row("refs.bib").hasAttribute("draggable"), false, "the library's refs.bib stays put");
+  const target = row("▾sections").querySelector(".wr-f");
+  const over = h.makeEvent("dragover", { target, dataTransfer: dragData({ [INTERNAL]: "x" }) });
+  h.$("#wr-files").dispatchEvent(over);
+  assert.equal(over.defaultPrevented, true);
+  assert.equal(row("▾sections").classList.contains("drop-in"), true, "where it would land is marked");
+  const drop = (t, dt) => { h.$("#wr-files").dispatchEvent(h.makeEvent("drop", { target: t, dataTransfer: dt })); return h.settle(10); };
+  await drop(target, dragData({ [INTERNAL]: JSON.stringify({ path: "notes.tex", kind: "text" }) }));
+  assert.ok(sent.includes('POST /api/writing/rename {"src":"notes.tex","dst":"sections/notes.tex"}'));
+  await drop(h.$("#wr-files"), dragData({ [INTERNAL]: JSON.stringify({ path: "figures/plot.png", kind: "picture" }) }));
+  assert.ok(sent.includes('POST /api/writing/rename {"src":"figures/plot.png","dst":"plot.png"}'), "the empty space is the top");
+  await drop(target, dragData({ [INTERNAL]: JSON.stringify({ path: "sections", kind: "folder" }) }));
+  assert.ok(!sent.some((x) => x.includes('"dst":"sections/sections"')), "a folder never into itself");
+  await drop(target, dragData({}, [{ name: "My Plot (final).png" }, { name: "intro.tex" }]));
+  assert.ok(raw.some((x) => x.startsWith("POST /api/writing/upload?m=paper&path=sections%2FMy-Plot-final-.png")), "a name LaTeX reads");
+  assert.ok(raw.some((x) => x.startsWith("POST /api/writing/upload?m=paper&path=sections%2Fintro.tex")));
+  assert.match(h.$("#status").textContent, /^2 files added to sections\//);
+});
+
+test("Dropped on the source: a picture as a figure, a .tex as \\input, on lines of their own", async () => {
+  const { h, raw } = await app({ extra: { "figures/plot.png": "", "sections/intro.tex": "" } });
+  await go(h, "#/writing");
+  const ta = h.$("#view-writing .wr-plain");
+  ta.value = "";
+  const drop = (dt) => { ta.dispatchEvent(h.makeEvent("drop", { dataTransfer: dt })); return h.settle(10); };
+  await drop(dragData({ [INTERNAL]: JSON.stringify({ path: "figures/plot.png", kind: "picture" }) }));
+  assert.match(ta.value, /\\includegraphics\[width=\\linewidth\]\{figures\/plot.png\}/);
+  ta.value = "";
+  await drop(dragData({ [INTERNAL]: JSON.stringify({ path: "sections/intro.tex", kind: "text" }) }));
+  assert.equal(ta.value, "\\input{sections/intro}\n");
+  ta.value = "";
+  await drop(dragData({}, [{ name: "loss curve.png" }]));
+  assert.ok(raw.some((x) => x.startsWith("POST /api/writing/upload?m=paper&path=figures%2Floss-curve.png")), "pictures from the computer go to figures/");
+  assert.match(ta.value, /\{figures\/loss-curve.png\}/);
+  const plain = h.makeEvent("drop", { dataTransfer: dragData({ "text/plain": "words" }) });
+  ta.dispatchEvent(plain);
+  assert.equal(plain.defaultPrevented, false, "dragged text: the editor's own drop");
 });

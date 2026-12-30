@@ -2781,6 +2781,13 @@ function wrMakeEditor(host) {
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
         "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrHint(c, true), "Ctrl-F": "findPersistent",
         "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
+    // Drops from the Files panel or the computer: placed where they're dropped.
+    cm.on("dragover", (c, e) => { if (wrDragHas(e.dataTransfer, WR_DRAG)) e.preventDefault(); });
+    cm.on("drop", (c, e) => {
+      if (!wrDragHas(e.dataTransfer, WR_DRAG) && !wrDragHas(e.dataTransfer, "Files")) return;
+      e.preventDefault(); // CodeMirror leaves it to us
+      wrDropOnSource(e, c.coordsChar({ left: e.clientX, top: e.clientY }, "window"));
+    });
     // Double-click a line: its place in the PDF (the word stays selected).
     cm.on("dblclick", () => setTimeout(() => wrToPdf({ quiet: true }), 0));
     // Typing (auto-closed braces too, which aren't "input") may open the \cite list.
@@ -2804,6 +2811,8 @@ function wrMakeEditor(host) {
   ta.setAttribute("aria-label", "LaTeX source");
   ta.addEventListener("input", wrEdited);
   ta.addEventListener("dblclick", () => wrToPdf({ quiet: true }));
+  ta.addEventListener("dragover", (e) => { if (wrDragHas(e.dataTransfer, WR_DRAG) || wrDragHas(e.dataTransfer, "Files")) e.preventDefault(); });
+  ta.addEventListener("drop", (e) => { wrDropOnSource(e, null); });
   ta.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); wrCompileNow(); }
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); wrToPdf(); }
@@ -3137,7 +3146,9 @@ function wrRenderFiles() {
     // Folders first, then files, main.tex at the top of its folder.
     for (const [name, sub] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
       const open = !wr.closed.has(sub.path);
-      const { b, more } = row(depth, "wr-dir" + (open ? " open" : ""), name, "folder");
+      const { r: dr, b, more } = row(depth, "wr-dir" + (open ? " open" : ""), name, "folder");
+      wrDraggable(dr, sub.path, "folder");
+      dr.dataset.dir = sub.path;
       b.setAttribute("aria-expanded", String(open));
       b.prepend(el("span", "wr-caret", open ? "▾" : "▸"));
       b.addEventListener("click", () => { if (open) wr.closed.add(sub.path); else wr.closed.delete(sub.path); wrRenderFiles(); });
@@ -3151,6 +3162,7 @@ function wrRenderFiles() {
     for (const f of files) {
       const { r, b, more } = row(depth, "wr-file-row" + (f.path === wr.file ? " current" : ""), f.name, f.kind);
       r.dataset.path = f.path;
+      if (!f.generated) wrDraggable(r, f.path, f.kind);
       if (f.path === wr.file) b.setAttribute("aria-current", "true");
       if (f.generated) { b.title = "Written from the library on every compile"; b.append(el("span", "wr-f-tag", "auto")); }
       more.setAttribute("aria-label", `More for ${f.path}`);
@@ -3183,8 +3195,186 @@ function wrRowMenu(button, item) {
 function wrInsertPicture(path) {
   if (!/\.tex$/.test(wr.file)) { setStatus("Open a .tex file to put the picture in."); return; }
   const label = path.replace(/^.*\//, "").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9-]+/g, "-");
-  wr.editor.insert(`\\begin{figure}[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{${path}}\n  \\caption{}\n  \\label{fig:${label}}\n\\end{figure}\n`);
+  wrInsertBlock(`\\begin{figure}[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{${path}}\n  \\caption{}\n  \\label{fig:${label}}\n\\end{figure}\n`);
 }
+
+// A block (a figure, an \input) on lines of its own, never in the middle of a sentence.
+function wrInsertBlock(text) {
+  if (wr.editor && wr.editor.kind === "cm") {
+    const cm = wr.editor.cm, cur = cm.getCursor(), line = cm.getLine(cur.line);
+    const before = line.slice(0, cur.ch);
+    if (line.trim()) {
+      // In a sentence: after its line, so the sentence stays whole.
+      cm.setCursor({ line: cur.line, ch: line.length });
+      wr.editor.insert("\n" + text.replace(/\n$/, ""));
+      return;
+    }
+    if (before) cm.replaceRange("", { line: cur.line, ch: 0 }, cur); // no stray indent
+    wr.editor.insert(text);
+    return;
+  }
+  wr.editor.insert(text);
+}
+
+// ---- drag and drop ------------------------------------------------------------
+// In the Files panel: a file or folder dragged onto a folder (or the panel's empty
+// space, the top) moves there; files dragged in from the computer (a folder too)
+// are uploaded there. Onto the source: a picture goes in as a figure and a .tex
+// file as \input, where it's dropped; pictures from the computer go to figures/.
+const WR_DRAG = "application/x-monallab-writing";
+function wrDraggable(row, path, kind) {
+  row.setAttribute("draggable", "true");
+  row.addEventListener("dragstart", (e) => {
+    if (!e.dataTransfer) return;
+    e.dataTransfer.setData(WR_DRAG, JSON.stringify({ path, kind }));
+    e.dataTransfer.setData("text/plain", path);
+    e.dataTransfer.effectAllowed = "copyMove";
+    row.classList.add("dragging");
+  });
+  row.addEventListener("dragend", () => { row.classList.remove("dragging"); wrDropMark(null); });
+}
+
+function wrDragged(dt) {
+  if (!dt) return null;
+  try { const v = dt.getData(WR_DRAG); return v ? JSON.parse(v) : null; } catch (e) { return null; }
+}
+const wrDragHas = (dt, type) => !!(dt && dt.types && [...dt.types].includes(type));
+
+// The folder a drop in the panel lands in: the folder row's, a file's folder, or the top.
+function wrDropDir(target) {
+  const row = target && target.closest ? target.closest(".wr-row") : null;
+  if (!row) return "";
+  if (row.classList.contains("wr-dir")) return row.dataset.dir || "";
+  const p = row.dataset.path || "";
+  return p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+}
+
+function wrDropMark(dir) {
+  const box = $("#wr-files");
+  box.classList.toggle("drop-top", dir === "");
+  box.querySelectorAll(".wr-row.drop-in").forEach((r) => r.classList.remove("drop-in"));
+  if (dir) { const r = [...box.querySelectorAll(".wr-dir")].find((x) => x.dataset.dir === dir); if (r) r.classList.add("drop-in"); }
+}
+
+async function wrMoveTo(path, dir) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dst = dir ? `${dir}/${name}` : name;
+  if (dst === path) return;
+  if (dir === path || dir.startsWith(path + "/")) { setStatus("A folder can't go inside itself.", "error"); return; }
+  if (path === "refs.bib") return;
+  try {
+    await wrSaveNow();
+    await api(`/api/writing/rename?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ src: path, dst }) });
+    if (wr.file === path) wr.file = dst;
+    else if (wr.file.startsWith(path + "/")) wr.file = dst + wr.file.slice(path.length);
+    $("#wr-file").textContent = wr.file;
+    if (dir) wr.closed.delete(dir);
+    await wrRefreshFiles();
+    setStatus(`${name} moved to ${dir ? dir + "/" : "the top"}.${/\.(tex|png|jpe?g|pdf|eps)$/i.test(name) ? " Change any \\input or \\includegraphics that names it." : ""}`);
+  } catch (e) { setStatus("Couldn't move it: " + e.message, "error"); }
+}
+
+// A name LaTeX reads without trouble: pictures and sources lose spaces and odd characters.
+const wrSafeName = (n) => (n || "file").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "") || "file";
+
+async function wrUploadOne(file, path) {
+  const r = await fetch(`/api/writing/upload?${wrM()}&path=${encodeURIComponent(path)}`, { method: "POST", body: file });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(out.detail || `the server said ${r.status}`);
+  return out.path;
+}
+
+// Files (with the folders they came in) from the computer, into a folder here.
+async function wrUploadAll(entries, dir) {
+  const done = [], failed = [];
+  for (const { file, rel } of entries) {
+    const parts = rel.split("/").filter(Boolean).map(wrSafeName);
+    const path = [dir, ...parts].filter(Boolean).join("/");
+    try { done.push(await wrUploadOne(file, path)); } catch (e) { failed.push(`${rel} (${e.message})`); }
+  }
+  if (dir) wr.closed.delete(dir);
+  await wrRefreshFiles();
+  if (done.length) setStatus(`${plural(done.length, "file")} added to ${dir ? dir + "/" : "the top"}${failed.length ? `; not added: ${failed.join(", ")}` : "."}`,
+    failed.length ? "error" : undefined);
+  else if (failed.length) setStatus("Couldn't add them: " + failed.join(", "), "error");
+  return done;
+}
+
+// What was dropped from the computer: files, and the files inside dropped folders.
+async function wrDroppedFiles(dt) {
+  const items = dt.items ? [...dt.items] : [];
+  const entries = items.map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+  if (!entries.length) return [...(dt.files || [])].map((file) => ({ file, rel: file.name }));
+  const out = [];
+  const walk = async (entry, prefix) => {
+    if (out.length > 500) return;
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      if (!/^\./.test(file.name)) out.push({ file, rel: prefix + file.name });
+    } else if (entry.isDirectory && !/^\./.test(entry.name)) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, prefix + entry.name + "/");
+      }
+    }
+  };
+  for (const e of entries) await walk(e, "");
+  return out;
+}
+
+async function wrDropOnFiles(e) {
+  e.preventDefault();
+  const dir = wrDropDir(e.target);
+  wrDropMark(null);
+  const moved = wrDragged(e.dataTransfer);
+  if (moved) { await wrMoveTo(moved.path, dir); return; }
+  if (wrDragHas(e.dataTransfer, "Files")) await wrUploadAll(await wrDroppedFiles(e.dataTransfer), dir);
+}
+
+// Dropped on the source, at the place it's dropped.
+async function wrDropOnSource(e, at) {
+  const dt = e.dataTransfer;
+  const moved = wrDragged(dt);
+  if (!moved && !wrDragHas(dt, "Files")) return false; // text: the editor's own drop
+  e.preventDefault();
+  if (!/\.tex$/.test(wr.file)) { setStatus("Open a .tex file to drop into."); return true; }
+  if (at && wr.editor.kind === "cm") { wr.editor.cm.focus(); wr.editor.cm.setCursor(at); }
+  const put = (path, kind) => {
+    if (kind === "picture" || /\.(png|jpe?g|pdf|eps)$/i.test(path)) wrInsertPicture(path);
+    else if (/\.tex$/.test(path)) wrInsertBlock(`\\input{${path.replace(/\.tex$/, "")}}\n`);
+    else if (/\.bib$/.test(path)) setStatus(`${path} is a bibliography: name it in \\bibliography{…}.`);
+    else wr.editor.insert(path);
+  };
+  if (moved) { if (moved.kind !== "folder") put(moved.path, moved.kind); return true; }
+  const files = await wrDroppedFiles(dt);
+  const pics = files.filter((f) => /\.(png|jpe?g|pdf|eps|svg)$/i.test(f.rel));
+  const rest = files.filter((f) => !pics.includes(f));
+  const added = [...(pics.length ? await wrUploadAll(pics.map((f) => ({ ...f, rel: f.rel.split("/").pop() })), "figures") : []),
+    ...(rest.length ? await wrUploadAll(rest, "") : [])];
+  if (at && wr.editor.kind === "cm") wr.editor.cm.setCursor(at);
+  for (const p of added) put(p, "");
+  return true;
+}
+
+function wrInitDrops() {
+  const box = $("#wr-files");
+  box.addEventListener("dragover", (e) => {
+    const dt = e.dataTransfer;
+    if (!wrDragHas(dt, WR_DRAG) && !wrDragHas(dt, "Files")) return;
+    e.preventDefault();
+    if (dt) dt.dropEffect = wrDragHas(dt, WR_DRAG) ? "move" : "copy";
+    wrDropMark(wrDropDir(e.target));
+  });
+  box.addEventListener("dragleave", (e) => { if (e.target === box) wrDropMark(null); });
+  box.addEventListener("drop", wrDropOnFiles);
+  // Anywhere else on the page, a stray file mustn't replace MonalLab with itself.
+  $("#wr-body").addEventListener("dragover", (e) => { if (wrDragHas(e.dataTransfer, "Files")) e.preventDefault(); });
+  $("#wr-body").addEventListener("drop", (e) => { if (wrDragHas(e.dataTransfer, "Files")) e.preventDefault(); });
+}
+wrInitDrops();
 
 function wrPickPicture(dir) {
   wr.uploadDir = dir;
@@ -4042,7 +4232,7 @@ $("#wr-upload").addEventListener("change", async () => {
   const f = $("#wr-upload").files && $("#wr-upload").files[0];
   $("#wr-upload").value = "";
   if (!f) return;
-  const name = (f.name || "picture").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+/, "") || "picture";
+  const name = wrSafeName((f.name || "picture").toLowerCase());
   const dir = wr.uploadDir == null ? "figures" : wr.uploadDir;
   wr.uploadDir = null;
   try {

@@ -309,6 +309,11 @@ its title the first time Writing opens.
 - Over the PDF: the page in view (type a number to go there), zoom (fit width, fit page,
   50–300%, or Ctrl+scroll), download, and open in a new tab. The ▾ beside **Compile**: turn
   compiling as you type off or on, and **Clean build and compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix.
+- **Drag and drop**: drag a file or folder onto a folder in Files (or the panel's empty
+  space, for the top) to move it; drop files or whole folders from your computer there to
+  add them. Drop a picture onto the source and it goes in as a figure, a `.tex` file as
+  `\input`, where you drop it; pictures from your computer land in `figures/`. A
+  figure never goes into the middle of a sentence: it follows the line.
 - The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
   pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
   deletes it (to the Trash). Clicking a picture puts it in the text as a figure.
