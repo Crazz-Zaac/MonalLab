@@ -543,6 +543,11 @@
           <span class="wr-state" id="wr-state" aria-live="polite"></span>
           <span class="spacer"></span>
           <span class="wr-acts" id="wr-acts" hidden>
+            <span class="wr-panes" role="group" aria-label="Show panes">
+              <button type="button" id="wr-pane-files" aria-pressed="true" title="Show or hide the files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM9 4v16"/></svg><span>Files</span></button>
+              <button type="button" id="wr-pane-src" aria-pressed="true" title="Show or hide the source"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg><span>Source</span></button>
+              <button type="button" id="wr-pane-pdf" aria-pressed="true" title="Show or hide the PDF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg><span>PDF</span></button>
+            </span>
             <button type="button" id="wr-cite" title="Insert \cite{key} for a paper from the library">Cite…</button>
             <button type="button" id="wr-quote" title="A highlight as a quote, cited with its page">Highlight…</button>
             <button type="button" id="wr-topdf" title="Where the cursor's line is in the PDF (Ctrl+Enter)">Show in PDF</button>
@@ -558,19 +563,22 @@
           <p class="wr-engine muted" id="wr-engine"></p>
         </div>
         <div class="wr-body" id="wr-body" hidden>
-          <div class="wr-side">
+          <div class="wr-side" id="wr-side">
             <div class="wr-side-h">
               <span class="wr-side-title">Files</span>
               <button type="button" class="wr-side-btn" id="wr-new-file" title="New file" aria-label="New file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6"/></svg></button>
               <button type="button" class="wr-side-btn" id="wr-new-folder" title="New folder" aria-label="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM12 10v6M9 13h6"/></svg></button>
               <button type="button" class="wr-side-btn" id="wr-add-picture" title="Upload a picture" aria-label="Upload a picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg></button>
+              <button type="button" class="wr-side-btn" id="wr-files-hide" title="Hide the files" aria-label="Hide the files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
             </div>
             <nav class="wr-files" id="wr-files" aria-label="The manuscript's files"></nav>
           </div>
-          <div class="wr-src">
+          <div class="wr-split" id="wr-split-files" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabindex="0"></div>
+          <div class="wr-src" id="wr-src">
             <div class="wr-editor" id="wr-editor"></div>
             <div class="wr-problems" id="wr-problems" hidden></div>
           </div>
+          <div class="wr-split" id="wr-split-main" role="separator" aria-orientation="vertical" aria-label="Source and PDF widths (double-click: half each)" tabindex="0"></div>
           <div class="wr-preview" id="wr-preview">
             <div class="wr-pdf" id="wr-pdf" aria-label="The compiled PDF (click to go to its source)"></div>
           </div>
