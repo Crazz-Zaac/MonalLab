@@ -679,6 +679,7 @@ function parseRoute() {
     };
   }
   if (parts[0] === "vision") return { view: "vision", id: parts[1] || null, params };
+  if (parts[0] === "writing") return { view: "writing", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (parts[0] === "notes" || parts[0] === "notebook") return { view: "notes", id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   if (EXP_VIEWS.has(parts[0])) return { view: parts[0], id: parts[1] ? decodeURIComponent(parts[1]) : null, params };
   // Home and Papers are one page now: #/home (and anything unknown) lands there.
@@ -2780,6 +2781,8 @@ function wrMakeEditor(host) {
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
         "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrCiteHint(c, true), "Ctrl-F": "findPersistent",
         "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
+    // Double-click a line: its place in the PDF (the word stays selected).
+    cm.on("dblclick", () => setTimeout(() => wrToPdf({ quiet: true }), 0));
     // Typing (auto-closed braces too, which aren't "input") may open the \cite list.
     cm.on("change", (c, ch) => {
       if (ch.origin === "setValue") return;
@@ -2800,6 +2803,7 @@ function wrMakeEditor(host) {
   ta.setAttribute("spellcheck", "false");
   ta.setAttribute("aria-label", "LaTeX source");
   ta.addEventListener("input", wrEdited);
+  ta.addEventListener("dblclick", () => wrToPdf({ quiet: true }));
   ta.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); wrCompileNow(); }
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); wrToPdf(); }
@@ -2826,25 +2830,66 @@ function wrMakeEditor(host) {
   };
 }
 
+// The manuscripts under Writing in the menu: a line each, the open one marked.
+function renderWritingNav(list) {
+  wr.list = list || [];
+  const box = $("#nav-writing-list");
+  box.textContent = "";
+  for (const m of wr.list) {
+    const a = el("a", "navlink nav-sub nav-note nav-ms");
+    a.setAttribute("href", "#/writing/" + encodeURIComponent(m.id));
+    if (currentView === "writing" && m.id === wr.id && !wr.creating) a.setAttribute("aria-current", "page");
+    a.title = `${m.title}${m.pdf ? "" : " (not compiled yet)"}`;
+    a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", m.title));
+    box.append(a);
+  }
+  $("#nav-writing").textContent = wr.list.length > 1 ? String(wr.list.length) : "";
+  const nw = $("#nav-writing-new");
+  if (currentView === "writing" && wr.creating) nw.setAttribute("aria-current", "page"); else nw.removeAttribute("aria-current");
+}
+
+async function loadWritings() {
+  try { renderWritingNav((await api("/api/writing?m=")).manuscripts); } catch (e) { /* comes with the page */ }
+}
+
+// Another manuscript (or project): its own files and PDF, from the top.
+async function wrReset() {
+  if (wr.saveTimer) await wrSaveNow();
+  wr.file = "main.tex"; wr.result = null; wr.pages = []; wr.dirty = false;
+  if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
+  wr.pdf = null;
+  $("#wr-pdf").textContent = "";
+  $("#wr-problems").textContent = "";
+  $("#wr-problems").setAttribute("hidden", "");
+}
+
 async function renderWritingView() {
   const pid = projView.active ? projCur().id : "";
-  if (wr.proj !== pid) {
-    // Another project: its own manuscript, from the top.
-    if (wr.saveTimer) await wrSaveNow();
-    wr.proj = pid; wr.file = "main.tex"; wr.result = null; wr.pages = []; wr.dirty = false;
-    if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
-    wr.pdf = null;
-    $("#wr-pdf").textContent = "";
+  const want = parseRoute().id;
+  wr.creating = want === "new";
+  if (wr.proj !== pid) { await wrReset(); wr.proj = pid; wr.id = ""; }
+  let info;
+  try { info = await api(`/api/writing?m=${encodeURIComponent(wr.creating ? "" : want || wr.id || "")}`); }
+  catch (e) { setStatus("Couldn't open Writing: " + e.message, "error"); return; }
+  if (want && !wr.creating && info.id !== want) {
+    // Asked for one that isn't there (deleted, or another project's).
+    info = await api("/api/writing?m=");
+    if (info.id) { location.replace("#/writing/" + encodeURIComponent(info.id)); return; }
   }
-  try { wr.info = await api("/api/writing"); } catch (e) { setStatus("Couldn't open Writing: " + e.message, "error"); return; }
-  const has = wr.info.exists;
+  if (!wr.creating && info.exists && info.id !== wr.id) { await wrReset(); wr.id = info.id; }
+  wr.info = info;
+  renderWritingNav(info.manuscripts);
+  const has = info.exists && !wr.creating;
   const show = (sel, on) => { if (on) $(sel).removeAttribute("hidden"); else $(sel).setAttribute("hidden", ""); };
   show("#wr-empty", !has);
   show("#wr-body", has);
   show("#wr-acts", has);
-  $("#wr-h").textContent = has ? `Writing · ${projName()}` : "Writing";
+  show("#wr-cancel", !has && info.manuscripts.length > 0);
+  $("#wr-empty-h").textContent = info.manuscripts.length ? "A new manuscript" : "Write your paper here";
+  $("#wr-h").textContent = has ? (info.title || info.id) : "Writing";
+  document.title = `${has ? (info.title || info.id) : "Writing"} · ${projView.active ? projName() + " · " : ""}MonalLab`;
   wrEngineLine();
-  if (!has) { wrRenderTemplates(); $("#wr-file").textContent = ""; $("#wr-state").textContent = ""; return; }
+  if (!has) { $("#wr-new-title").value = ""; wrRenderTemplates(); $("#wr-file").textContent = ""; $("#wr-state").textContent = ""; return; }
   wr.keys = new Set(lib.papers.map((p) => p.paper_id));
   if (!nb.all) { try { await nbPapers(); } catch (e) { /* the project's papers will do */ } }
   if (nb.all) for (const id of nb.all.keys()) wr.keys.add(id);
@@ -2885,10 +2930,11 @@ function wrRenderTemplates() {
     }
     b.addEventListener("click", async () => {
       try {
-        await api("/api/writing", { method: "POST", headers: { "Content-Type": "application/json" },
+        const made = await api("/api/writing", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ template: t.id, title: $("#wr-new-title").value.trim() }) });
-        wr.file = "main.tex";
-        await renderWritingView();
+        await wrReset();
+        wr.id = made.id;
+        location.hash = "#/writing/" + encodeURIComponent(made.id);
       } catch (e) { setStatus("Couldn't start the manuscript: " + e.message, "error"); }
     });
     box.append(b);
@@ -3006,13 +3052,13 @@ function wrPickPicture(dir) {
 }
 
 async function wrRefreshFiles() {
-  wr.info = await api("/api/writing");
+  wr.info = await api(`/api/writing?${wrM()}`);
   wrRenderFiles();
 }
 
 async function wrOpen(path) {
   try {
-    const r = await api(`/api/writing/file?path=${encodeURIComponent(path)}`);
+    const r = await api(`/api/writing/file?${wrM()}&path=${encodeURIComponent(path)}`);
     wr.file = path;
     wr.text = r.text;
     wr.editor.set(r.text);
@@ -3039,7 +3085,7 @@ function wrEdited() {
     wrMarkKeys();
     // Compile a moment after you stop typing.
     clearTimeout(wr.compileTimer);
-    wr.compileTimer = setTimeout(wrCompileNow, 900);
+    if (wr.auto !== false) wr.compileTimer = setTimeout(() => wrCompileNow(), 900);
   }, 600);
 }
 
@@ -3050,7 +3096,7 @@ async function wrSaveNow() {
   const text = wr.editor.get();
   const file = wr.file;
   try {
-    await api("/api/writing/file", { method: "PUT", headers: { "Content-Type": "application/json" },
+    await api(`/api/writing/file?${wrM()}`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: file, text }) });
     if (wr.file === file && wr.editor.get() === text) wr.dirty = false;
     wr.text = text;
@@ -3072,7 +3118,7 @@ async function wrCompileNow(opts = {}) {
   wr.compiling = true;
   wrState("Compiling…");
   try {
-    wr.result = await api(`/api/writing/compile${opts.clean ? "?clean=true" : ""}`, { method: "POST" });
+    wr.result = await api(`/api/writing/compile?${wrM()}${opts.clean ? "&clean=true" : ""}`, { method: "POST" });
     wr.lastCompile = Date.now();
     const r = wr.result;
     const n = r.errors.length;
@@ -3195,6 +3241,8 @@ function wrCiteHint(cm, forced) {
 // ---- the three panes: files, source and PDF, each shown or hidden, the dividers
 // dragged (Overleaf's layout). Kept for the next visit in this browser.
 const WR_LAYOUT_KEY = "monallab.writing.layout";
+// Which manuscript a request is about: ?m=<its id>.
+const wrM = () => "m=" + encodeURIComponent(wr.id || "");
 const WR_FILES_MIN = 150, WR_FILES_MAX = 480, WR_PANE_MIN = 0.15;
 function wrLoadLayout() {
   let saved = null;
@@ -3324,7 +3372,7 @@ window.addEventListener("resize", () => { if (currentView === "writing") wrRefit
 const WR_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 async function wrShowPdf() {
   let doc;
-  try { doc = await pdfjsLib.getDocument({ url: `/api/writing/pdf?t=${Date.now()}` }).promise; }
+  try { doc = await pdfjsLib.getDocument({ url: `/api/writing/pdf?${wrM()}&t=${Date.now()}` }).promise; }
   catch (e) { return; }
   if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
   wr.pdf = doc;
@@ -3392,6 +3440,8 @@ function wrPdfBar() {
   $("#wr-zoom").textContent = z === "width" ? "Fit width" : z === "page" ? "Fit page" : `${Math.round(z * 100)}%`;
   const name = ((wr.info && wr.info.title) || "main").replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || "main";
   $("#wr-pdf-download").setAttribute("download", name + ".pdf");
+  $("#wr-pdf-download").setAttribute("href", `/api/writing/pdf?${wrM()}`);
+  $("#wr-pdf-open").setAttribute("href", `/api/writing/pdf?${wrM()}`);
   wrPageInView();
 }
 
@@ -3463,20 +3513,23 @@ $("#wr-pg-in").addEventListener("blur", () => wrPageInView());
 async function wrToSource(page, x, y) {
   if (!wr.info.engine_info || !wr.info.engine_info.synctex) return;
   try {
-    const r = await api(`/api/writing/synctex/source?page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`);
+    const r = await api(`/api/writing/synctex/source?${wrM()}&page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`);
     if (!wr.layout.src) wrTogglePane("src");
     if (r.file !== wr.file && wr.info.files.some((f) => f.path === r.file)) await wrSwitch(r.file);
     wr.editor.go(r.line);
   } catch (e) { /* nothing there */ }
 }
 
-async function wrToPdf() {
+async function wrToPdf(opts = {}) {
+  // A double-click (quiet) only shows the place when the PDF is there to show it.
+  const quiet = opts && opts.quiet === true;
+  if (quiet && (!wr.layout.pdf || !wr.pages.length || !(wr.info.engine_info && wr.info.engine_info.synctex))) return;
   if (!wr.layout.pdf) { wrTogglePane("pdf"); await new Promise((r) => setTimeout(r, 260)); }
   if (!wr.pages.length) { setStatus("Compile first: there's no PDF yet."); return; }
   if (!wr.info.engine_info || !wr.info.engine_info.synctex) { setStatus("Jumping to the PDF needs SyncTeX (it comes with TeX Live)."); return; }
   await wrSaveNow();
   try {
-    const r = await api(`/api/writing/synctex/pdf?path=${encodeURIComponent(wr.file)}&line=${wr.editor.line()}`);
+    const r = await api(`/api/writing/synctex/pdf?${wrM()}&path=${encodeURIComponent(wr.file)}&line=${wr.editor.line()}`);
     const p = wr.pages[r.page - 1];
     if (!p) return;
     p.wrap.querySelectorAll(".wr-spot").forEach((n) => n.remove());
@@ -3501,20 +3554,20 @@ function wrMoreMenu() {
   const b = $("#wr-more");
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
   openNbMenu(b, [
-    { label: "Clean build and compile", hint: "Throws away .aux, .bbl and the like first: for errors that stay after a fix",
-      fn: () => wrCompileNow({ clean: true }) },
-    { sep: true },
     { label: "Export as zip", hint: "The folder, without build files: for Overleaf or a co-author", fn: () => {
       const a = document.createElement("a");
-      a.setAttribute("href", "/api/writing/export");
-      a.setAttribute("download", "writing.zip");
+      a.setAttribute("href", `/api/writing/export?${wrM()}`);
+      a.setAttribute("download", `${wr.id || "writing"}.zip`);
       document.body.append(a); a.click(); a.remove();
     } },
     { label: "Copy the folder's path", hint: wr.info.folder, fn: () => {
       if (navigator.clipboard) navigator.clipboard.writeText(wr.info.folder).then(() => setStatus("Path copied."), () => {});
     } },
     { sep: true },
+    { label: "New writing…", hint: "Another manuscript beside this one", fn: () => { location.hash = "#/writing/new"; } },
+    { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
+    { label: "Delete this manuscript…", hint: "To the Trash, where you can restore it", fn: wrDeleteThis, danger: true },
   ]);
 }
 
@@ -3525,7 +3578,7 @@ async function wrNewFile(dir = "") {
   const file = (dir ? dir + "/" : "") + (/\.(tex|bib|sty|cls|bst|txt|md)$/.test(clean) ? clean : clean + ".tex");
   if (wr.info.files.some((f) => f.path === file)) { setStatus(`${file} is there already.`, "error"); return; }
   try {
-    await api("/api/writing/file", { method: "PUT", headers: { "Content-Type": "application/json" },
+    await api(`/api/writing/file?${wrM()}`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: file, text: "" }) });
     await wrSaveNow();
     if (dir) wr.closed.delete(dir);
@@ -3540,7 +3593,7 @@ async function wrNewFolder(dir = "") {
   if (name == null) return;
   const path = (dir ? dir + "/" : "") + name.trim().replace(/^\/+|\/+$/g, "");
   try {
-    await api(`/api/writing/folder?path=${encodeURIComponent(path)}`, { method: "POST" });
+    await api(`/api/writing/folder?${wrM()}&path=${encodeURIComponent(path)}`, { method: "POST" });
     if (dir) wr.closed.delete(dir);
     await wrRefreshFiles();
   } catch (e) { setStatus("Couldn't make the folder: " + e.message, "error"); }
@@ -3553,7 +3606,7 @@ async function wrRename(path) {
   if (dst === path) return;
   try {
     await wrSaveNow();
-    await api("/api/writing/rename", { method: "POST", headers: { "Content-Type": "application/json" },
+    await api(`/api/writing/rename?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ src: path, dst }) });
     // The open file moved with it?
     if (wr.file === path) wr.file = dst;
@@ -3572,9 +3625,9 @@ async function wrDelete(path, folder = false) {
   const open = wr.file === path || wr.file.startsWith(path + "/");
   try {
     if (open) { wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null; }
-    await api(`/api/writing/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    await api(`/api/writing/file?${wrM()}&path=${encodeURIComponent(path)}`, { method: "DELETE" });
     setStatus(`${path} is in the Trash.`);
-    if (main) { wr.file = "main.tex"; wr.result = null; await renderWritingView(); return; }
+    if (main) { await wrReset(); wr.id = ""; await renderWritingView(); return; }
     await wrRefreshFiles();
     if (open) await wrOpen("main.tex");
   } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); }
@@ -3583,21 +3636,59 @@ async function wrDelete(path, folder = false) {
 // Everything to the Trash, and a template to start from again.
 async function wrStartOver() {
   if (!await appConfirm({ title: "Start over with another template?",
-    message: "The whole manuscript (every file in writing/) goes to the Trash, where you can restore it.",
+    message: `“${wr.info.title || wr.id}” (every file of it) goes to the Trash, where you can restore it.`,
     ok: "Start over", danger: true })) return;
-  try {
-    wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null;
-    await api("/api/writing", { method: "DELETE" });
-    wr.file = "main.tex"; wr.result = null; wr.pages = [];
-    if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
-    wr.pdf = null;
-    $("#wr-pdf").textContent = "";
-    setStatus("The manuscript is in the Trash. Pick a template to start again.");
-    await renderWritingView();
-  } catch (e) { setStatus("Couldn't start over: " + e.message, "error"); }
+  if (await wrDeleteManuscript()) location.hash = "#/writing/new";
 }
 
-$("#wr-compile").addEventListener("click", wrCompileNow);
+async function wrDeleteThis() {
+  if (!await appConfirm({ title: `Delete “${wr.info.title || wr.id}”?`,
+    message: "The manuscript, every file of it, goes to the Trash, where you can restore it.",
+    ok: "Delete", danger: true })) return;
+  if (await wrDeleteManuscript()) {
+    const next = (wr.list || []).find((m) => m.id !== wr.id);
+    wr.id = "";
+    location.hash = next ? "#/writing/" + encodeURIComponent(next.id) : "#/writing/new";
+  }
+}
+
+async function wrDeleteManuscript() {
+  try {
+    wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null;
+    await api(`/api/writing?${wrM()}`, { method: "DELETE" });
+    setStatus(`“${wr.info.title || wr.id}” is in the Trash.`);
+    await wrReset();
+    return true;
+  } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); return false; }
+}
+
+$("#wr-compile").addEventListener("click", () => wrCompileNow());
+$("#wr-compile-menu").addEventListener("click", () => {
+  const b = $("#wr-compile-menu");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: wr.auto ? "✓ Compile as you type" : "Compile as you type",
+      hint: wr.auto ? "On: a moment after you stop typing" : "Off: only on Compile or Ctrl+S",
+      fn: () => { wr.auto = !wr.auto; try { localStorage.setItem("monallab.writing.auto", wr.auto ? "1" : "0"); } catch (e) { /* storage blocked */ } } },
+    { sep: true },
+    { label: "Clean build and compile", hint: "Without the old .aux, .bbl…: for an error that stays after its fix",
+      fn: () => wrCompileNow({ clean: true }) },
+  ]);
+});
+$("#wr-figure").addEventListener("click", () => wrPickPicture("figures"));
+$("#nav-writing-fold").addEventListener("click", () => {
+  const g = $("#nav-writing-group"), open = !g.hasAttribute("hidden");
+  if (open) g.setAttribute("hidden", ""); else g.removeAttribute("hidden");
+  $("#nav-writing-fold").setAttribute("aria-expanded", String(!open));
+  try { localStorage.setItem("monallab.nav.writingFolded", open ? "1" : ""); } catch (e) { /* storage blocked */ }
+});
+try {
+  if (localStorage.getItem("monallab.nav.writingFolded") === "1") {
+    $("#nav-writing-group").setAttribute("hidden", "");
+    $("#nav-writing-fold").setAttribute("aria-expanded", "false");
+  }
+  wr.auto = localStorage.getItem("monallab.writing.auto") !== "0";
+} catch (e) { wr.auto = true; }
 $("#wr-new-file").addEventListener("click", () => wrNewFile(""));
 $("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));
 $("#wr-add-picture").addEventListener("click", () => wrPickPicture(""));
@@ -3613,7 +3704,7 @@ $("#wr-upload").addEventListener("change", async () => {
   const dir = wr.uploadDir == null ? "figures" : wr.uploadDir;
   wr.uploadDir = null;
   try {
-    const r = await fetch(`/api/writing/upload?path=${encodeURIComponent((dir ? dir + "/" : "") + name)}`, { method: "POST", body: f });
+    const r = await fetch(`/api/writing/upload?${wrM()}&path=${encodeURIComponent((dir ? dir + "/" : "") + name)}`, { method: "POST", body: f });
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     const out = await r.json();
     if (dir) wr.closed.delete(dir);
@@ -15820,7 +15911,7 @@ if (observesPages()) {
 window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.message, "error")); });
 loadTagVocab(); // tag suggestions; failure is non-fatal
 // Which project this is (failure leaves the whole library), then its notes, under Notes.
-loadProjects().then(() => loadNotes()).catch(() => { /* the notes come with the Notes view */ });
+loadProjects().then(() => { loadWritings(); return loadNotes(); }).catch(() => { /* the notes come with the Notes view */ });
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())

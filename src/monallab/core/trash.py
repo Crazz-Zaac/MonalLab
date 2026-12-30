@@ -546,14 +546,15 @@ def delete_writing(project: Any, rel: str | None = None) -> dict[str, Any]:
         src = writing.folder(project)
         if not src.is_dir():
             raise KeyError("writing")
-        title = "The manuscript (writing/)"
+        title = f"The manuscript “{writing.title_of(src) or getattr(project, 'writing_id', '')}”"
     else:
         src = writing.removable(project, rel)
-        title = f"writing/{rel}"
+        title = f"{getattr(project, 'writing_id', 'writing')}/{rel}"
     now = datetime.now(timezone.utc)
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", rel or "all")[:60]
     entry = f"{now.strftime('%Y%m%dT%H%M%S%fZ')}-writing-{slug}"
     manifest = {"entry": entry, "kind": "writing", "item_id": rel or "", "title": title,
+                "manuscript": getattr(project, "writing_id", ""),
                 "deleted_at": now.isoformat(), "files": [], "project": project.active}
     dest = trash_root(project) / entry
     dest.mkdir(parents=True)
@@ -572,12 +573,14 @@ def _restore_writing(project: Any, d: Path, m: dict[str, Any]) -> dict[str, Any]
     rel = m.get("item_id") or ""
     with project.using(m.get("project") or ""):
         try:
-            dst = writing.path_of(project, rel) if rel else writing.folder(project)
+            # An entry from before there could be several manuscripts has none.
+            ms = writing.Manuscript(project, m["manuscript"]) if m.get("manuscript") else project
+            dst = writing.path_of(ms, rel) if rel else writing.folder(ms)
         except KeyError as e:
             raise TrashError(f"not a path in writing/: {rel}") from e
         if dst.exists():
-            raise RestoreConflict(f"writing/{rel} is there again" if rel
-                                  else "this project has a manuscript again")
+            raise RestoreConflict(f"{rel} is there again" if rel
+                                  else "a manuscript of that name is there again")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(d / "item"), str(dst))
     shutil.rmtree(d)

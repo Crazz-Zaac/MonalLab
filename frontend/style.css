@@ -2088,7 +2088,7 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 /* Notes is a parent: its notes and New note sit in a group under it, on a guide
    line from its icon, and fold away with the chevron. */
 .nav-parent { position: relative; }
-.nav-parent > .navlink { padding-right: 34px; }
+.nav .nav-parent > .navlink { padding-right: 34px; } /* the count clear of the chevron */
 .nav-fold { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-grid; place-items: center;
   width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .nav-fold:hover { background: var(--panel-2); color: var(--text); }
@@ -2099,11 +2099,12 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 .nav-group[hidden] { display: none; }
 .nav .nav-group .nav-sub { padding-left: 10px; }
 :root[data-nav="rail"] .nav-fold, :root[data-nav="rail"] .nav-group { display: none; }
-:root[data-nav="rail"] .nav-parent > .navlink { padding-right: 10px; }
+:root[data-nav="rail"] .nav .nav-parent > .navlink { padding-right: 0; }
 /* Notes under Notes: one line each, a mark for the kind. */
 .nav-notes { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
 .nav-notes:empty { display: none; }
 .nav-note { display: flex; align-items: center; gap: 8px; }
+.nav-ms { display: flex; align-items: center; gap: 8px; }
 .nav-note[aria-current="page"] { color: var(--text); background: var(--panel-2); }
 .nav-note-ic { flex: none; width: 12px; height: 12px; background: currentColor; opacity: .7;
   -webkit-mask: var(--ic) center / contain no-repeat; mask: var(--ic) center / contain no-repeat;
@@ -2405,7 +2406,7 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-state { font-size: var(--fs-s); color: var(--muted); }
 .wr-state.bad { color: var(--danger-text); font-weight: 600; }
 .wr-acts { display: inline-flex; gap: 8px; margin-left: auto; }
-.wr-acts button { white-space: nowrap; }
+.wr-acts > button, .wr-acts > span > button { white-space: nowrap; }
 .wr-acts[hidden] { display: none; }
 .wr-empty:not([hidden]) { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 760px; padding: 40px; }
 .wr-empty h2 { margin: 0; font-family: var(--font-read); font-size: var(--fs-title); color: var(--text); }
@@ -2434,12 +2435,31 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-split:hover, .wr-split:focus-visible, .wr-split.dragging { background: var(--sel); outline: none; }
 .wr-body.dragging { cursor: col-resize; user-select: none; }
 .wr-body.dragging .wr-pdf, .wr-body.dragging .wr-editor { pointer-events: none; }
-.wr-panes { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-right: 4px; }
-.wr-panes button { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 0; background: none; color: var(--muted); padding: 0 10px; min-height: 30px; }
-.wr-panes button + button { border-left: 1px solid var(--line); }
-.wr-panes button[aria-pressed="true"] { background: color-mix(in srgb, var(--sel) 16%, transparent); color: var(--text); }
-.wr-panes button:hover { color: var(--text); }
-.wr-panes svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* The bar's controls: groups of joined buttons, each an icon and a word. The
+   pane toggles show which are on with a tint and a dot; Insert's are plain. */
+.wr-acts { align-items: center; }
+.wr-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.wr-seg > button, .wr-ghost, .wr-split-btn > button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 11px;
+  border: 0; border-radius: 0; background: none; color: var(--text); font-size: var(--fs-s); font-weight: 500; white-space: nowrap; }
+.wr-seg button + button { border-left: 1px solid var(--line); }
+.wr-seg button:hover, .wr-ghost:hover { background: var(--panel-2); }
+.wr-seg svg, .wr-ghost svg, .wr-split-btn > button svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wr-panes button { color: var(--muted); }
+.wr-panes button[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--sel) 12%, transparent); }
+.wr-panes button[aria-pressed="true"] svg { color: var(--sel-text); }
+.wr-ghost { border-radius: 8px; color: var(--muted); }
+.wr-ghost:hover { color: var(--text); }
+.wr-more { padding: 0 8px; }
+.wr-more svg { stroke-width: 3; }
+.wr-split-btn { position: relative; display: inline-flex; border-radius: 8px; }
+.wr-split-btn > button:first-child { border-radius: 8px 0 0 8px; }
+.wr-split-btn > button:last-of-type { border-radius: 0 8px 8px 0; }
+.wr-split-btn > button { background: var(--sel); color: var(--on-sel); font-weight: 600; }
+.wr-split-btn > button:hover { background: var(--sel-text); }
+.wr-split-btn > button svg { fill: currentColor; }
+#wr-compile-menu { padding: 0 7px; border-left: 1px solid color-mix(in srgb, var(--on-sel) 25%, transparent); }
+#wr-compile-menu svg { fill: none; stroke-width: 2.2; }
+.wr-cancel { font-size: var(--fs-s); color: var(--sel-text); }
 .wr-side-h { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px 12px; border-bottom: 1px solid var(--line); }
 .wr-side-title { flex: 1; font-size: var(--fs-s); font-weight: 600; color: var(--muted); }
 .wr-side-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
@@ -2519,4 +2539,4 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-spot { position: absolute; border-radius: 4px; background: color-mix(in srgb, var(--mark) 45%, transparent); outline: 2px solid var(--warn); pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) { .wr-spot { animation: wr-spot 2.5s ease-out forwards; } }
 @keyframes wr-spot { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
-@media (max-width: 1100px) { .wr-panes button span { display: none; } }
+@media (max-width: 1280px) { .wr-seg button span, .wr-ghost span { display: none; } .wr-seg button, .wr-ghost { padding: 0 9px; } }

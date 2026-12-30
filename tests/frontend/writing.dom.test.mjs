@@ -17,33 +17,46 @@ const PAPERS = [
 const HLS = [{ paper_id: "kipf2017semi", title: "Semi-supervised GCN", id: "h_1", text: "Scales linearly in the edges & nodes.", page: 3, kind: "text" }];
 const TEMPLATES = [{ id: "article", name: "Article", hint: "A plain LaTeX article" }, { id: "ieee", name: "IEEE conference", hint: "IEEEtran", available: false, needs: "ieeetran" }];
 
-async function app({ exists = true, engine = "latexmk", compile = null, extra = {}, dirs = [] } = {}) {
+async function app({ exists = true, engine = "latexmk", compile = null, extra = {}, dirs = [],
+  list = [{ id: "paper", title: "Small models", pdf: false }] } = {}) {
   const h = load();
   await h.settle(5);
   h.ctx.location = h.win.location;
-  const sent = [];
+  const sent = [], raw = [];
   const db = { "main.tex": "\\documentclass{article}\n\\begin{document}\nHello \\cite{kipf2017semi}.\n\\end{document}\n", "refs.bib": "" };
   Object.assign(db, extra);
-  let made = exists;
+  const mss = exists ? list.slice() : [];
   h.ctx.fetch = (url, opts = {}) => {
     const m = opts.method || "GET";
-    sent.push(`${m} ${url}${typeof opts.body === "string" ? " " + opts.body : ""}`);
-    if (url === "/api/writing" && m === "GET") {
-      return ok({ exists: made, folder: "/lib/writing", pdf: false, engine, templates: TEMPLATES,
-        engine_info: { name: engine, synctex: !!engine }, dirs: made ? dirs : [],
-        files: made ? Object.keys(db).map((p) => ({ path: p, kind: /\.png$/.test(p) ? "picture" : "text", size: 1, generated: p === "refs.bib" })) : [] });
+    raw.push(`${m} ${url}`);
+    // Which manuscript (?m=) is checked in raw; sent reads as before without it.
+    const bare = url.replace(/([?&])m=[^&]*(&|$)/, (x, a, b) => (b ? a : ""));
+    sent.push(`${m} ${bare}${typeof opts.body === "string" ? " " + opts.body : ""}`);
+    const path = url.split("?")[0];
+    const want = decodeURIComponent((url.match(/[?&]m=([^&]*)/) || [, ""])[1]);
+    if (path === "/api/writing" && m === "GET") {
+      const cur = mss.find((x) => x.id === want) || mss[0];
+      return ok({ exists: !!cur, id: cur ? cur.id : "", title: cur ? cur.title : "", manuscripts: mss.slice(),
+        folder: "/lib/writing", pdf: false, engine, templates: TEMPLATES,
+        engine_info: { name: engine, synctex: !!engine }, dirs: cur ? dirs : [],
+        files: cur ? Object.keys(db).map((p) => ({ path: p, kind: /\.png$/.test(p) ? "picture" : "text", size: 1, generated: p === "refs.bib" })) : [] });
     }
-    if (url === "/api/writing" && m === "POST") { made = true; return ok({ created: true }); }
-    if (url === "/api/writing" && m === "DELETE") { made = false; return ok({ kind: "writing" }); }
-    if (url.startsWith("/api/writing/folder")) return ok({ path: decodeURIComponent(url.split("path=")[1]) });
-    if (url === "/api/writing/rename") return ok({ path: JSON.parse(opts.body).dst });
-    if (url.startsWith("/api/writing/file")) {
+    if (path === "/api/writing" && m === "POST") {
+      const t = JSON.parse(opts.body).title || "Untitled";
+      const id = t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      mss.unshift({ id, title: t, pdf: false });
+      return ok({ exists: true, id });
+    }
+    if (path === "/api/writing" && m === "DELETE") { mss.splice(mss.findIndex((x) => x.id === want), 1); return ok({ kind: "writing" }); }
+    if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
+    if (path === "/api/writing/rename") return ok({ path: JSON.parse(opts.body).dst });
+    if (path === "/api/writing/file") {
       if (m === "PUT") { const b = JSON.parse(opts.body); db[b.path] = b.text; return ok({ saved: true }); }
       if (m === "DELETE") { delete db[decodeURIComponent(url.split("path=")[1])]; return ok({ kind: "writing" }); }
       const p = decodeURIComponent(url.split("path=")[1]);
       return ok({ path: p, text: db[p] });
     }
-    if (url === "/api/writing/compile") return ok(compile || { ok: true, engine, errors: [], warnings: [], log: "", cited: [], missing: [] });
+    if (path === "/api/writing/compile") return ok(compile || { ok: true, engine, errors: [], warnings: [], log: "", cited: [], missing: [] });
     if (url === "/api/papers?scope=all" || url === "/api/papers") return ok(PAPERS);
     if (url === "/api/highlights") return ok(HLS);
     if (url === "/api/projects") return ok({ active: "", library: { papers: 1 }, projects: [] });
@@ -52,7 +65,7 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
   h.ctx.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error("no pdf here")) }) };
   await h.run("wr.loaded = Promise.resolve(false)"); // no CodeMirror here: the text box
   await h.run("refreshLibrary()");
-  return { h, sent, db };
+  return { h, sent, raw, db, mss };
 }
 async function go(h, hash) {
   h.win.location.hash = hash;
@@ -73,7 +86,10 @@ test("Writing starts from a template, with the compiler found named", async () =
   h.$$(".wr-template")[1].click();
   await h.settle(10);
   assert.ok(sent.includes('POST /api/writing {"template":"ieee","title":"Small models"}'));
+  assert.equal(h.win.location.hash, "#/writing/small-models", "the new one opens, at its own address");
+  await go(h, h.win.location.hash);
   assert.equal(h.$("#wr-body").hasAttribute("hidden"), false, "the manuscript opens");
+  assert.equal(h.$("#nav-writing-list a").textContent, "Small models", "listed under Writing");
   assert.equal(h.$("#view-writing .wr-plain").value.startsWith("\\documentclass"), true);
 });
 
@@ -155,7 +171,7 @@ test("The files are a tree, folders first and folding, like Overleaf's", async (
   assert.deepEqual(rows(h), ["▾figures⋯", "plot.png⋯", "▸sections⋯", "main.tex⋯", "refs.bibauto"]);
   h.$$("#wr-files .wr-file-row .wr-f").find((b) => b.textContent.startsWith("plot")).click();
   assert.match(h.$("#view-writing .wr-plain").value, /\\includegraphics\[width=\\linewidth\]\{figures\/plot.png\}/, "a picture goes in as a figure");
-  assert.equal(h.document.title, "Writing · MonalLab");
+  assert.equal(h.document.title, "Small models · MonalLab", "the tab names the manuscript");
 });
 
 test("A row's menu renames, deletes to the Trash, and adds into its folder", async () => {
@@ -188,6 +204,8 @@ test("Deleting main.tex, or Start over, goes back to the templates", async () =>
   [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Start over")).click();
   await h.settle(10);
   assert.ok(sent.includes("DELETE /api/writing"));
+  assert.equal(h.win.location.hash, "#/writing/new");
+  await go(h, h.win.location.hash);
   assert.equal(h.$("#wr-empty").hasAttribute("hidden"), false, "pick a template again");
 });
 
@@ -248,7 +266,7 @@ test("The PDF bar: zoom steps and fits, the page box, a clean rebuild", async ()
   [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Fit page")).click();
   assert.equal(h.$("#wr-zoom").textContent, "Fit page");
   assert.equal(h.ctx.localStorage.getItem("monallab.writing.zoom"), "page");
-  h.$("#wr-more").click();
+  h.$("#wr-compile-menu").click();
   [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Clean build")).click();
   await h.settle(10);
   assert.ok(sent.includes("POST /api/writing/compile?clean=true"));
@@ -280,4 +298,40 @@ test("The dividers resize with the keyboard, and double-click puts them back", a
   for (let i = 0; i < 30; i++) files.dispatchEvent(h.makeEvent("keydown", { key: "ArrowRight" }));
   assert.equal(files.getAttribute("aria-valuenow"), "480", "no wider than 480px");
   assert.match(h.$("#wr-side").getAttribute("style"), /flex: 0 0 480px/);
+});
+
+
+test("A project has several manuscripts: New writing, each at its own address, ?m= on every request", async () => {
+  const { h, raw } = await app({ list: [{ id: "paper", title: "Small models", pdf: true }, { id: "thesis", title: "My thesis", pdf: false }] });
+  await go(h, "#/writing/thesis");
+  assert.deepEqual([...h.$$("#nav-writing-list a")].map((a) => a.textContent), ["Small models", "My thesis"]);
+  assert.equal(h.$('#nav-writing-list a[aria-current="page"]').textContent, "My thesis");
+  assert.equal(h.$("#nav-writing").textContent, "2");
+  assert.equal(h.$("#wr-h").textContent, "My thesis");
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/compile?m=thesis"), "the request names the manuscript");
+  assert.ok(raw.some((r) => r.startsWith("GET /api/writing/file?m=thesis&path=main.tex")));
+  await go(h, "#/writing/new");
+  assert.equal(h.$("#wr-empty").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-empty-h").textContent, "A new manuscript");
+  assert.equal(h.$("#wr-cancel").hasAttribute("hidden"), false, "a way back to the others");
+  assert.equal(h.$("#nav-writing-new").getAttribute("aria-current"), "page");
+  h.$("#nav-writing-fold").click();
+  assert.equal(h.$("#nav-writing-group").hasAttribute("hidden"), true, "the list folds like Notes'");
+});
+
+test("Double-clicking a line shows its place in the PDF; the compile menu turns compiling as you type off", async () => {
+  const { h, raw } = await app();
+  await go(h, "#/writing");
+  h.lex("wr").pages = [{ num: 1, scale: 1, wrap: h.$("#wr-pdf") }];
+  h.$("#view-writing .wr-plain").dispatchEvent(h.makeEvent("dblclick"));
+  await h.settle(10);
+  assert.ok(raw.some((r) => r.startsWith("GET /api/writing/synctex/pdf?m=paper&path=main.tex&line=")));
+  h.$("#wr-compile-menu").click();
+  const items = [...h.$$(".nb-menu .nb-menu-item")];
+  assert.match(items[0].textContent, /^✓ Compile as you type/);
+  items[0].click();
+  assert.equal(h.lex("wr").auto, false);
+  assert.equal(h.ctx.localStorage.getItem("monallab.writing.auto"), "0");
 });

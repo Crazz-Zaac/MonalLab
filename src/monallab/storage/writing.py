@@ -77,8 +77,95 @@ def template_text(kind: str, title: str) -> str:
             f"\\bibliographystyle{{{t['style']}}}\n\\bibliography{{refs}}\n\n\\end{{document}}\n")
 
 
-def folder(project: Any) -> Path:
+def root(project: Any) -> Path:
+    """writing/: one folder in it per manuscript."""
     return project.workspace / WRITING_DIR
+
+
+def folder(project: Any) -> Path:
+    """The manuscript's own folder: ``project`` is a :class:`Manuscript`."""
+    return getattr(project, "writing_dir", None) or root(project)
+
+
+_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+
+
+class Manuscript:
+    """One manuscript of a project, writing/<id>/: the project, with its folder.
+    Everything else (the workspace, the trash, the active project) is the project's."""
+
+    def __init__(self, project: Any, mid: str) -> None:
+        if not _ID.match(mid or ""):
+            raise KeyError(mid)
+        self._project = project
+        self.writing_id = mid
+        self.writing_dir = root(project) / mid
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._project, name)
+
+
+def title_of(d: Path) -> str:
+    """The \\title{…} of a manuscript's main.tex, as plain text."""
+    try:
+        text = (d / MAIN).read_text(encoding="utf-8", errors="replace")[:20000]
+    except OSError:
+        return ""
+    m = re.search(r"\\title(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", text)
+    if not m:
+        return ""
+    t = re.sub(r"\\[a-zA-Z]+\*?", " ", m.group(1))
+    return re.sub(r"\s+", " ", t.replace("{", "").replace("}", "").replace("~", " ")).strip()
+
+
+def new_id(project: Any, title: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40].strip("-") or "paper"
+    mid, n = base, 2
+    while (root(project) / mid).exists():
+        mid, n = f"{base}-{n}", n + 1
+    return mid
+
+
+def migrate(project: Any) -> None:
+    """A manuscript from before there could be several (writing/main.tex) moves
+    into a folder of its own, writing/<its title>/, with everything beside it."""
+    r = root(project)
+    if not (r / MAIN).is_file():
+        return
+    mid = new_id(project, title_of(r))
+    dest = r / mid
+    dest.mkdir()
+    for p in list(r.iterdir()):
+        if p != dest:
+            p.rename(dest / p.name)
+
+
+def manuscripts(project: Any) -> list[dict[str, Any]]:
+    """The project's manuscripts, the last edited first."""
+    migrate(project)
+    r = root(project)
+    out = []
+    for d in sorted(r.iterdir()) if r.is_dir() else []:
+        if d.is_dir() and _ID.match(d.name) and (d / MAIN).is_file():
+            edited = max((p.stat().st_mtime for p in d.rglob("*.tex")
+                          if BUILD_DIR not in p.parts), default=0)
+            out.append({"id": d.name, "title": title_of(d) or d.name, "edited": edited,
+                        "pdf": (d / BUILD_DIR / "main.pdf").is_file()})
+    return sorted(out, key=lambda m: -m["edited"])
+
+
+def manuscript(project: Any, mid: str | None = None) -> Manuscript:
+    """A manuscript by its id, or the last edited one; KeyError when there's none."""
+    if mid:
+        migrate(project)
+        ms = Manuscript(project, mid)
+        if not exists(ms):
+            raise KeyError(mid)
+        return ms
+    found = manuscripts(project)
+    if not found:
+        raise KeyError("no manuscript")
+    return Manuscript(project, found[0]["id"])
 
 
 def exists(project: Any) -> bool:
@@ -86,9 +173,13 @@ def exists(project: Any) -> bool:
 
 
 def create(project: Any, kind: str = "article", title: str = "") -> dict[str, Any]:
-    """Start the manuscript from a template; never over one that exists."""
+    """Start a manuscript from a template; never over one that exists. Given the
+    project itself, a new manuscript is made beside the others, named for its title."""
+    if not hasattr(project, "writing_dir"):
+        migrate(project)
+        project = Manuscript(project, new_id(project, title))
     if exists(project):
-        raise WritingError("this project has a manuscript already")
+        raise WritingError("there is a manuscript here already")
     if kind not in TEMPLATES:
         raise WritingError(f"no template {kind}")
     d = folder(project)
@@ -130,7 +221,9 @@ def listing(project: Any) -> dict[str, Any]:
                           "generated": rel == BIB})
     pdf = d / BUILD_DIR / "main.pdf"
     eng = engine()["name"]
-    return {"exists": exists(project), "folder": str(d), "files": files, "dirs": dirs,
+    return {"exists": exists(project), "id": getattr(project, "writing_id", ""),
+            "title": title_of(d) if exists(project) else "",
+            "folder": str(d), "files": files, "dirs": dirs,
             "pdf": pdf.is_file(), "engine": eng,
             "templates": [{"id": k, "name": v["name"], "hint": v["hint"],
                            "needs": CLASS_PACKAGE.get(v.get("cls", ""), ""),
