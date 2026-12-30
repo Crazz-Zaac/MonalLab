@@ -215,3 +215,18 @@ test("a new note is named in the app's dialog and opened", async () => {
   assert.equal(h.win.location.hash, "#/notes/methods-draft");
   assert.equal(db["methods-draft"], "# Methods draft\n\n");
 });
+
+test("The notes and New note are a group under Notes, folding away with its chevron", async () => {
+  const { h } = await app();
+  await go(h, "#/notes");
+  assert.equal(h.$("#nav-notes-group #nav-notes-list a").textContent, "Related work", "inside Notes' group");
+  assert.equal(h.$("#nav-notes-group #nb-new").textContent.trim(), "New note");
+  const fold = h.$("#nav-notes-fold");
+  assert.equal(fold.getAttribute("aria-expanded"), "true");
+  fold.click();
+  assert.equal(h.$("#nav-notes-group").hasAttribute("hidden"), true);
+  assert.equal(fold.getAttribute("aria-expanded"), "false");
+  assert.equal(h.ctx.localStorage.getItem("monallab.nav.notesFolded"), "1", "kept folded next time");
+  fold.click();
+  assert.equal(h.$("#nav-notes-group").hasAttribute("hidden"), false);
+});
