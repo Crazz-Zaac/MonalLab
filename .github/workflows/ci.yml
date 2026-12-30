@@ -31,6 +31,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pandoc
           pandoc --version | head -1
+      # Writing (#223) compiles LaTeX with tectonic, and those tests skip
+      # themselves without it. There is no apt package, so the official release
+      # binary is pinned by version and verified by checksum.
+      - name: Install Tectonic
+        env:
+          TECTONIC_VERSION: "0.17.0"
+          TECTONIC_SHA256: "1a715688baf591e650c8aeb160ae934e181685eecbb38b317de30b269ac5d606"
+        run: |
+          url="https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${TECTONIC_VERSION}/tectonic-${TECTONIC_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "$url" -o /tmp/tectonic.tar.gz
+          echo "${TECTONIC_SHA256}  /tmp/tectonic.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/tectonic.tar.gz -C /usr/local/bin tectonic
+          tectonic --version
+      # Tectonic fetches the TeX files it needs on first use. Keeping them makes
+      # the job faster and less dependent on that download succeeding.
+      - name: Keep Tectonic's TeX bundle between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tectonic
+          key: tectonic-bundle-${{ runner.os }}-0.17.0
       - name: Run tests
         # Tests needing a live Ollama server are marked `requires_ollama`
         # and skipped here; the schema + seed tests are stdlib-only.
