@@ -1,0 +1,137 @@
+/**
+ * Writing (#223) through the real index.html: start a manuscript from a
+ * template, edit main.tex (a plain text box stands in for CodeMirror here),
+ * save and compile, problems linked to their lines, unknown keys named, and
+ * \cite and quoted highlights put in from the library.
+ *
+ * Assertions compare strings, numbers and booleans only, never elements.
+ */
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { load } from "./harness.mjs";
+
+const ok = (json) => Promise.resolve({ ok: true, status: 200, statusText: "OK", json: () => Promise.resolve(json) });
+const PAPERS = [
+  { paper_id: "kipf2017semi", title: "Semi-supervised GCN", authors: ["Thomas N. Kipf", "Max Welling"], year: 2017, has_pdf: true, n_highlights: 1 },
+];
+const HLS = [{ paper_id: "kipf2017semi", title: "Semi-supervised GCN", id: "h_1", text: "Scales linearly in the edges & nodes.", page: 3, kind: "text" }];
+const TEMPLATES = [{ id: "article", name: "Article", hint: "A plain LaTeX article" }, { id: "ieee", name: "IEEE conference", hint: "IEEEtran" }];
+
+async function app({ exists = true, engine = "latexmk", compile = null } = {}) {
+  const h = load();
+  await h.settle(5);
+  h.ctx.location = h.win.location;
+  const sent = [];
+  const db = { "main.tex": "\\documentclass{article}\n\\begin{document}\nHello \\cite{kipf2017semi}.\n\\end{document}\n", "refs.bib": "" };
+  let made = exists;
+  h.ctx.fetch = (url, opts = {}) => {
+    const m = opts.method || "GET";
+    sent.push(`${m} ${url}${typeof opts.body === "string" ? " " + opts.body : ""}`);
+    if (url === "/api/writing" && m === "GET") {
+      return ok({ exists: made, folder: "/lib/writing", pdf: false, engine, templates: TEMPLATES,
+        engine_info: { name: engine, synctex: !!engine },
+        files: made ? Object.keys(db).map((p) => ({ path: p, kind: "text", size: 1, generated: p === "refs.bib" })) : [] });
+    }
+    if (url === "/api/writing" && m === "POST") { made = true; return ok({ created: true }); }
+    if (url.startsWith("/api/writing/file")) {
+      if (m === "PUT") { const b = JSON.parse(opts.body); db[b.path] = b.text; return ok({ saved: true }); }
+      const p = decodeURIComponent(url.split("path=")[1]);
+      return ok({ path: p, text: db[p] });
+    }
+    if (url === "/api/writing/compile") return ok(compile || { ok: true, engine, errors: [], warnings: [], log: "", cited: [], missing: [] });
+    if (url === "/api/papers?scope=all" || url === "/api/papers") return ok(PAPERS);
+    if (url === "/api/highlights") return ok(HLS);
+    if (url === "/api/projects") return ok({ active: "", library: { papers: 1 }, projects: [] });
+    return ok([]);
+  };
+  h.ctx.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error("no pdf here")) }) };
+  await h.run("wr.loaded = Promise.resolve(false)"); // no CodeMirror here: the text box
+  await h.run("refreshLibrary()");
+  return { h, sent, db };
+}
+async function go(h, hash) {
+  h.win.location.hash = hash;
+  await h.run("route()");
+  await h.settle(10);
+}
+
+test("Writing starts from a template, with the compiler found named", async () => {
+  const { h, sent } = await app({ exists: false });
+  await go(h, "#/writing");
+  assert.equal(h.$("#wr-empty").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-body").hasAttribute("hidden"), true);
+  assert.equal(h.$("#wr-acts").hasAttribute("hidden"), true, "nothing to compile yet");
+  assert.deepEqual([...h.$$(".wr-template-h")].map((n) => n.textContent), ["Article", "IEEE conference"]);
+  assert.match(h.$("#wr-engine").textContent, /latexmk, with SyncTeX/);
+  h.$("#wr-new-title").value = "Small models";
+  h.$$(".wr-template")[1].click();
+  await h.settle(10);
+  assert.ok(sent.includes('POST /api/writing {"template":"ieee","title":"Small models"}'));
+  assert.equal(h.$("#wr-body").hasAttribute("hidden"), false, "the manuscript opens");
+  assert.equal(h.$("#view-writing .wr-plain").value.startsWith("\\documentclass"), true);
+});
+
+test("Without LaTeX it says what to install, and still lets you write", async () => {
+  const { h } = await app({ exists: false, engine: null });
+  await go(h, "#/writing");
+  assert.match(h.$("#wr-engine").textContent, /No LaTeX found on this computer: install Tectonic/);
+});
+
+test("Edits are saved, compiled, and problems go to their line", async () => {
+  const compile = { ok: false, engine: "latexmk", log: "", cited: ["kipf2017semi", "nokey"], missing: ["nokey"],
+    errors: [{ file: "main.tex", line: 3, message: "Undefined control sequence." }],
+    warnings: [{ file: "main.tex", line: 3, message: "Citation `nokey' on page 1 undefined" }] };
+  const { h, sent, db } = await app({ compile });
+  await go(h, "#/writing");
+  assert.deepEqual([...h.$$("#wr-files .wr-f")].map((n) => n.textContent), ["main.tex", "refs.bibauto"]);
+  assert.equal(h.$("#wr-file").textContent, "main.tex");
+  const ta = h.$("#view-writing .wr-plain");
+  ta.value = ta.value.replace("Hello", "Hello \\oops");
+  ta.dispatchEvent(h.makeEvent("input"));
+  assert.equal(h.$("#wr-state").textContent, "Editing…");
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  assert.match(db["main.tex"], /Hello \\oops/, "saved before compiling");
+  assert.ok(sent.lastIndexOf("POST /api/writing/compile") > sent.findIndex((s) => s.startsWith("PUT /api/writing/file")));
+  assert.equal(h.$("#wr-state").textContent, "1 error");
+  assert.equal(h.$("#wr-state").classList.contains("bad"), true);
+  const probs = [...h.$$(".wr-prob")];
+  assert.deepEqual(probs.map((b) => b.textContent), [
+    "main.tex:3Undefined control sequence.",
+    "main.tex:3Citation `nokey' on page 1 undefined: it isn't in your library",
+  ], "the unknown key is said once, on its warning");
+  assert.equal(probs[0].classList.contains("bad"), true);
+  let went = 0;
+  h.lex("wr").editor.go = (line) => { went = line; };
+  probs[0].click();
+  await h.settle(3);
+  assert.equal(went, 3);
+});
+
+test("A clean compile says so, and names keys the library lacks", async () => {
+  const { h } = await app({ compile: { ok: true, engine: "latexmk", log: "", errors: [], warnings: [], cited: ["x"], missing: ["x"] } });
+  await go(h, "#/writing");
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  assert.equal(h.$("#wr-state").textContent, "Compiled · 1 key not in the library");
+  assert.equal(h.$(".wr-prob").textContent, "refs\\cite{x}: not in the library");
+});
+
+test("Cite… and Highlight… put the library into the source", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  const ta = h.$("#view-writing .wr-plain");
+  ta.value = "";
+  h.$("#wr-cite").click();
+  await h.settle(5);
+  h.$("#nb-pick-list button").click();
+  await h.settle(3);
+  assert.equal(ta.value, "\\cite{kipf2017semi}");
+  ta.value = "";
+  h.$("#wr-quote").click();
+  await h.settle(5);
+  h.$("#nb-pick-list button").click();
+  await h.settle(3);
+  assert.equal(ta.value, "\\begin{quote}\nScales linearly in the edges \\& nodes.~\\cite[p.~3]{kipf2017semi}\n\\end{quote}\n");
+  assert.equal(h.lex("nbPick").onPick, null, "Notes' own picker is left as it was");
+});

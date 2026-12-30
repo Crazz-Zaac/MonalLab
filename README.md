@@ -267,6 +267,30 @@ Markdown, one plain `.md` file each in `notes/` (in a project,
   `notes/<name>.ink.json`, a plain JSON of strokes, text and pictures; exports to PDF
   (its pages, A4) or JSON.
 
+## Writing
+
+Each project can hold your own paper in LaTeX (Review → **Writing**): a plain LaTeX
+folder, `writing/` (in a project, `projects/<id>/writing/`), with the source on the left
+and the PDF on the right, **compiled on this computer**: nothing is sent anywhere.
+
+- Start from a template: a plain article, IEEE conference, ACM, Springer LNCS or a
+  thesis chapter (the IEEE, ACM and LNCS classes come with a full TeX Live, or Tectonic
+  fetches them).
+- It recompiles a moment after you stop typing (or **Compile**, Ctrl+S). Errors and
+  undefined citations are listed under the source; click one to go to its line.
+- `\cite{` suggests the library's papers (Ctrl+Space too), and keys the library doesn't
+  have are underlined. `refs.bib` is written from the library on every compile, with
+  only the papers the text cites. **Cite…** and **Highlight…** (a highlight as a quote,
+  cited with its page) put them in from a list.
+- **Show in PDF** (Ctrl+Enter) marks where the cursor's line is in the PDF, and clicking
+  the PDF goes to its line in the source (SyncTeX).
+- **More**: other `.tex` files (`\input` them), pictures into `figures/`, and **Export as
+  zip** for Overleaf or a co-author.
+- Needs one of [Tectonic](https://tectonic-typesetting.github.io) (preferred; a single
+  program that fetches packages as needed), or TeX Live's `latexmk` or `pdflatex` with
+  `bibtex`. Without them you can still write, and compile later. The Docker image has
+  no LaTeX (it would add gigabytes), so in Docker, Writing edits but doesn't compile.
+
 ## Experiments
 
 Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)
@@ -421,6 +445,7 @@ frontend/              # web UI, served by `monal serve` (not bundled in the whe
   assets/              #   MonalLab logos
   vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
   vendor/katex/        #   KaTeX (MIT), renders equation highlights offline
+  vendor/codemirror/   #   CodeMirror 5 (MIT), Writing's LaTeX editor, loaded on first use
   vision/index.html    #   Visualization: plots, images, videos, shown in the app at #/visualization/
 tests/
   test_schema.py       # round-trips the sidecar format

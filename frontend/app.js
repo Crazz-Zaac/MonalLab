@@ -654,7 +654,7 @@ function syncResumeLink() {
 // ---- Router -----------------------------------------------------------------
 // #/home · #/papers?show=&has= · #/highlights?q=&paper= · #/matrix · #/paper/<id>?page=N
 
-const VIEWS = ["papers", "highlights", "map", "matrix", "claims", "notes", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
+const VIEWS = ["papers", "highlights", "map", "matrix", "claims", "notes", "writing", "experiments", "datasets", "visualization", "trash", "settings", "reader"];
 // Views of the Experiments space (#158); the rest are Literature.
 const EXP_VIEWS = new Set(["experiments", "datasets", "visualization"]);
 let currentView = null;
@@ -694,6 +694,7 @@ function parseRoute() {
 function showView(view) {
   narrowState.navOpen = false; // a page chosen from the menu laid over it folds it
   if (currentView === "reader" && view !== "reader") readerScrollTop = $("#pages").scrollTop;
+  if (currentView === "writing" && view !== "writing" && wr.saveTimer) wrSaveNow();
   const wasHidden = currentView !== "reader";
   currentView = view;
   for (const v of VIEWS) $("#view-" + v).hidden = v !== view;
@@ -804,6 +805,7 @@ function renderCurrentView() {
   else if (currentView === "map") renderMapView();
   else if (currentView === "claims") renderClaimsView();
   else if (currentView === "notes") renderNotesView();
+  else if (currentView === "writing") renderWritingView();
   else if (currentView === "experiments") renderExperimentsView();
   else if (currentView === "datasets") renderDatasetsView();
   else if (currentView === "trash") renderTrashView();
@@ -1742,10 +1744,13 @@ function snapshotBlock(src) {
 }
 
 // ---- the picker: a paper to cite, a highlight to quote ----
-const nbPick = { mode: "cite", items: [] };
+const nbPick = { mode: "cite", items: [], onPick: null };
 
-async function openNbPick(mode) {
+// onPick(value): what to do with the paper or highlight picked (Writing's
+// \cite, say); without it, it goes into the open note.
+async function openNbPick(mode, onPick = null) {
   nbPick.mode = mode;
+  nbPick.onPick = onPick;
   $("#nb-pick-title").textContent = mode === "cite" ? "Cite a paper" : "Insert a highlight";
   if (mode === "cite") nbPick.items = lib.papers.map((p) => ({ key: p.paper_id, label: p.title || p.paper_id,
     meta: `${citeLine(shortAuthors(p.authors || []), p.year)} · @${p.paper_id}`, value: p }));
@@ -1774,6 +1779,9 @@ function renderNbPick() {
     b.append(el("span", "nb-pick-meta", it.meta));
     b.addEventListener("click", () => {
       closeNbPick();
+      const onPick = nbPick.onPick;
+      nbPick.onPick = null;
+      if (onPick) { onPick(it.value); return; }
       if (nbPick.mode === "cite") nbInsert(`[@${it.value.paper_id}]`);
       else if (nb.kind === "ink") inkNoteAdd(inkHighlightItem(it.value));
       else nbInsert(nbHighlightBlock(it.value), true);
@@ -2720,6 +2728,477 @@ $("#nb-ink-file").addEventListener("change", async () => {
     if (src) inkNoteAdd(await inkImageItem(src));
   } catch (e) { setStatus("Couldn't put the picture on the page: " + e.message, "error"); }
 });
+
+// ---- Writing (#223): your own paper in LaTeX ------------------------------------
+// The project's manuscript (writing/main.tex and its files) in an editor, the
+// PDF compiled on this computer beside it, errors linked to their lines, and
+// \cite{ completed from the library. CodeMirror (MIT) loads on first use; a
+// plain text box stands in where it can't.
+const wr = { info: null, file: "main.tex", text: "", dirty: false, saveTimer: null, compileTimer: null,
+  compiling: false, again: false, result: null, cm: null, pdf: null, scale: 1, pages: [], keys: new Set(),
+  marks: [], loaded: null, lastCompile: 0, proj: null };
+
+function loadCodeMirror() {
+  if (typeof CodeMirror !== "undefined") return Promise.resolve(true);
+  if (wr.loaded) return wr.loaded;
+  wr.loaded = new Promise((resolve) => {
+    try {
+      const css = document.createElement("link");
+      css.setAttribute("rel", "stylesheet");
+      css.setAttribute("href", "vendor/codemirror/codemirror.css");
+      document.head.append(css);
+      const js = document.createElement("script");
+      js.setAttribute("src", "vendor/codemirror/codemirror.js");
+      js.onload = () => resolve(true);
+      js.onerror = () => resolve(false);
+      document.head.append(js);
+      setTimeout(() => resolve(false), 8000); // the text box will do
+
+    } catch (e) { resolve(false); }
+  });
+  return wr.loaded;
+}
+
+// The editor: CodeMirror when it loaded, else a text box with the same few calls.
+function wrMakeEditor(host) {
+  host.textContent = "";
+  if (typeof CodeMirror !== "undefined") {
+    const cm = CodeMirror(host, { mode: "stex", lineNumbers: true, lineWrapping: true, matchBrackets: true,
+      autoCloseBrackets: "{}[]()", styleActiveLine: true, indentUnit: 2, tabSize: 2,
+      extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
+        "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrCiteHint(c, true), "Ctrl-F": "findPersistent",
+        "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
+    // Typing (auto-closed braces too, which aren't "input") may open the \cite list.
+    cm.on("change", (c, ch) => {
+      if (ch.origin === "setValue") return;
+      wrEdited();
+      if (ch.origin && ch.origin[0] === "+" && !(c.state.completionActive)) wrCiteHint(c, false);
+    });
+    return {
+      kind: "cm", cm,
+      get: () => cm.getValue(),
+      set: (t) => { cm.setValue(t); cm.clearHistory(); },
+      line: () => cm.getCursor().line + 1,
+      go: (line) => { cm.focus(); cm.setCursor({ line: Math.max(0, line - 1), ch: 0 }); cm.scrollIntoView(null, 120); },
+      insert: (t) => { cm.replaceSelection(t); cm.focus(); },
+      refresh: () => cm.refresh(),
+    };
+  }
+  const ta = el("textarea", "wr-plain");
+  ta.setAttribute("spellcheck", "false");
+  ta.setAttribute("aria-label", "LaTeX source");
+  ta.addEventListener("input", wrEdited);
+  ta.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); wrCompileNow(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); wrToPdf(); }
+  });
+  host.append(ta);
+  const lineOf = () => (ta.value.slice(0, ta.selectionStart || 0).match(/\n/g) || []).length + 1;
+  return {
+    kind: "plain", ta,
+    get: () => ta.value,
+    set: (t) => { ta.value = t; },
+    line: lineOf,
+    go: (line) => {
+      const lines = ta.value.split("\n");
+      const at = lines.slice(0, Math.max(0, line - 1)).join("\n").length + (line > 1 ? 1 : 0);
+      ta.focus();
+      try { ta.setSelectionRange(at, at); } catch (e) { /* not in this DOM */ }
+    },
+    insert: (t) => {
+      const a = ta.selectionStart || 0, b = ta.selectionEnd || a;
+      ta.value = ta.value.slice(0, a) + t + ta.value.slice(b);
+      wrEdited();
+    },
+    refresh: () => {},
+  };
+}
+
+async function renderWritingView() {
+  const pid = projView.active ? projCur().id : "";
+  if (wr.proj !== pid) {
+    // Another project: its own manuscript, from the top.
+    if (wr.saveTimer) await wrSaveNow();
+    wr.proj = pid; wr.file = "main.tex"; wr.result = null; wr.pages = []; wr.dirty = false;
+    if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
+    wr.pdf = null;
+    $("#wr-pdf").textContent = "";
+  }
+  try { wr.info = await api("/api/writing"); } catch (e) { setStatus("Couldn't open Writing: " + e.message, "error"); return; }
+  const has = wr.info.exists;
+  const show = (sel, on) => { if (on) $(sel).removeAttribute("hidden"); else $(sel).setAttribute("hidden", ""); };
+  show("#wr-empty", !has);
+  show("#wr-body", has);
+  show("#wr-acts", has);
+  $("#wr-h").textContent = has ? `Writing · ${projName()}` : "Writing";
+  wrEngineLine();
+  if (!has) { wrRenderTemplates(); $("#wr-file").textContent = ""; $("#wr-state").textContent = ""; return; }
+  wr.keys = new Set(lib.papers.map((p) => p.paper_id));
+  if (!nb.all) { try { await nbPapers(); } catch (e) { /* the project's papers will do */ } }
+  if (nb.all) for (const id of nb.all.keys()) wr.keys.add(id);
+  wrRenderFiles();
+  if (!wr.editor) {
+    await loadCodeMirror();
+    wr.editor = wrMakeEditor($("#wr-editor"));
+  }
+  if (!wr.info.files.some((f) => f.path === wr.file)) wr.file = "main.tex";
+  if (!wr.dirty) await wrOpen(wr.file);
+  wr.editor.refresh();
+  if (wr.info.pdf && !wr.pdf) wrShowPdf();
+  else if (!wr.info.pdf && !wr.compiling && wr.info.engine) wrCompileNow();
+}
+
+function wrEngineLine() {
+  const e = wr.info && wr.info.engine_info;
+  const line = $("#wr-engine");
+  if (!e || !e.name) {
+    line.textContent = "No LaTeX found on this computer: install Tectonic (tectonic-typesetting.github.io; it fetches "
+      + "packages as needed) or TeX Live, then reload. You can write now and compile later.";
+  } else {
+    line.textContent = `Compiled here with ${e.name}${e.synctex ? ", with SyncTeX to jump between source and PDF" : ""}.`;
+  }
+}
+
+function wrRenderTemplates() {
+  const box = $("#wr-templates");
+  box.textContent = "";
+  for (const t of wr.info.templates) {
+    const b = el("button", "wr-template");
+    b.type = "button";
+    b.append(el("span", "wr-template-h", t.name), el("span", "wr-template-p", t.hint));
+    b.addEventListener("click", async () => {
+      try {
+        await api("/api/writing", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ template: t.id, title: $("#wr-new-title").value.trim() }) });
+        wr.file = "main.tex";
+        await renderWritingView();
+      } catch (e) { setStatus("Couldn't start the manuscript: " + e.message, "error"); }
+    });
+    box.append(b);
+  }
+}
+
+function wrRenderFiles() {
+  const box = $("#wr-files");
+  box.textContent = "";
+  const sec = (title) => box.append(el("div", "wr-files-h", title));
+  const item = (f) => {
+    const a = el("button", "wr-f wr-f-" + f.kind + (f.path === wr.file ? " current" : ""));
+    a.type = "button";
+    a.textContent = f.path;
+    if (f.generated) { a.title = "Written from the library on every compile"; a.append(el("span", "wr-f-tag", "auto")); }
+    if (f.path === wr.file) a.setAttribute("aria-current", "true");
+    if (f.kind === "text") a.addEventListener("click", () => wrSwitch(f.path));
+    else { a.disabled = f.kind !== "text"; a.title = "A picture: \\includegraphics{" + f.path + "}"; }
+    box.append(a);
+  };
+  const files = wr.info.files;
+  sec("Source");
+  files.filter((f) => f.kind === "text").forEach(item);
+  const pics = files.filter((f) => f.kind !== "text");
+  if (pics.length) { sec("Pictures"); pics.forEach(item); }
+}
+
+async function wrOpen(path) {
+  try {
+    const r = await api(`/api/writing/file?path=${encodeURIComponent(path)}`);
+    wr.file = path;
+    wr.text = r.text;
+    wr.editor.set(r.text);
+    wr.dirty = false;
+    $("#wr-file").textContent = path;
+    wrRenderFiles();
+    wrMarkKeys();
+    wrShowProblems();
+  } catch (e) { setStatus(`Couldn't open ${path}: ${e.message}`, "error"); }
+}
+
+async function wrSwitch(path) {
+  if (path === wr.file) return;
+  await wrSaveNow();
+  await wrOpen(path);
+}
+
+function wrEdited() {
+  wr.dirty = true;
+  wrState("Editing…");
+  clearTimeout(wr.saveTimer);
+  wr.saveTimer = setTimeout(async () => {
+    await wrSaveNow();
+    wrMarkKeys();
+    // Compile a moment after you stop typing.
+    clearTimeout(wr.compileTimer);
+    wr.compileTimer = setTimeout(wrCompileNow, 900);
+  }, 600);
+}
+
+async function wrSaveNow() {
+  clearTimeout(wr.saveTimer);
+  wr.saveTimer = null;
+  if (!wr.dirty || !wr.editor) return;
+  const text = wr.editor.get();
+  const file = wr.file;
+  try {
+    await api("/api/writing/file", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: file, text }) });
+    if (wr.file === file && wr.editor.get() === text) wr.dirty = false;
+    wr.text = text;
+  } catch (e) { wrState("Not saved: " + e.message, true); }
+}
+
+function wrState(text, bad = false) {
+  const s = $("#wr-state");
+  s.textContent = text;
+  s.classList.toggle("bad", !!bad);
+}
+
+async function wrCompileNow() {
+  clearTimeout(wr.compileTimer);
+  if (!wr.info || !wr.info.exists) return;
+  if (wr.compiling) { wr.again = true; return; }
+  await wrSaveNow();
+  if (!wr.info.engine) { wrState("No LaTeX on this computer: see the note in Writing's start page", true); return; }
+  wr.compiling = true;
+  wrState("Compiling…");
+  try {
+    wr.result = await api("/api/writing/compile", { method: "POST" });
+    wr.lastCompile = Date.now();
+    const r = wr.result;
+    const n = r.errors.length;
+    if (r.ok) wrState(r.missing.length ? `Compiled · ${plural(r.missing.length, "key")} not in the library` : "Compiled");
+    else wrState(n ? plural(n, "error") : "Didn't compile: see the log", true);
+    if (r.ok) await wrShowPdf();
+  } catch (e) {
+    wr.result = null;
+    wrState("Couldn't compile: " + e.message, true);
+  }
+  wr.compiling = false;
+  wrShowProblems();
+  wrMarkKeys();
+  if (wr.again) { wr.again = false; wrCompileNow(); }
+}
+
+// Errors (and undefined citations) under the editor, each going to its line.
+function wrShowProblems() {
+  const box = $("#wr-problems");
+  box.textContent = "";
+  const r = wr.result;
+  if (!r) { box.setAttribute("hidden", ""); return; }
+  const unknown = (w) => (r.missing || []).find((k) => w.message.includes("`" + k + "'"));
+  const items = [...r.errors.map((e) => ({ ...e, bad: true })),
+    ...r.warnings.map((w) => ({ ...w, bad: false, message: unknown(w) ? `${w.message}: it isn't in your library` : w.message }))];
+  const warned = (k) => r.warnings.some((w) => w.message.includes("`" + k + "'"));
+  for (const k of (r.missing || []).filter((k) => !warned(k))) items.push({ file: null, line: null, bad: false, message: `\\cite{${k}}: not in the library` });
+  if (!items.length && r.ok) { box.setAttribute("hidden", ""); return; }
+  box.removeAttribute("hidden");
+  if (!items.length) {
+    const pre = el("pre", "wr-log", (r.log || "").slice(-2000));
+    box.append(el("div", "wr-prob-h", "It didn't compile; the end of the log:"), pre);
+    return;
+  }
+  for (const it of items.slice(0, 30)) {
+    const b = el("button", "wr-prob" + (it.bad ? " bad" : ""));
+    b.type = "button";
+    b.append(el("span", "wr-prob-where", it.file ? `${it.file}${it.line ? ":" + it.line : ""}` : "refs"),
+      el("span", "wr-prob-msg", it.message));
+    b.disabled = !it.line;
+    b.addEventListener("click", async () => {
+      if (it.file && it.file !== wr.file && wr.info.files.some((f) => f.path === it.file)) await wrSwitch(it.file);
+      if (it.line) wr.editor.go(it.line);
+    });
+    box.append(b);
+  }
+}
+
+// \cite{…} keys not in the library: underlined.
+function wrMarkKeys() {
+  if (!wr.editor || wr.editor.kind !== "cm") return;
+  const cm = wr.editor.cm;
+  for (const m of wr.marks) m.clear();
+  wr.marks = [];
+  const re = /\\(?:[a-zA-Z]*cite[a-zA-Z]*|nocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]*)\}/g;
+  cm.eachLine((lh) => {
+    const text = lh.text;
+    const ln = cm.getLineNumber(lh);
+    const cut = text.search(/(?<!\\)%/);
+    let m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      if (cut >= 0 && m.index > cut) break;
+      let at = m.index + m[0].indexOf("{") + 1;
+      for (const part of m[1].split(",")) {
+        const key = part.trim();
+        const start = at + part.indexOf(key);
+        if (key && !wr.keys.has(key)) {
+          wr.marks.push(cm.markText({ line: ln, ch: start }, { line: ln, ch: start + key.length },
+            { className: "wr-badkey", attributes: { title: `${key} isn't in your library` } }));
+        }
+        at += part.length + 1;
+      }
+    }
+  });
+}
+
+// Typing \cite{ (or after a comma inside one) offers the library's papers.
+function wrCiteHint(cm, forced) {
+  const cur = cm.getCursor();
+  const before = cm.getLine(cur.line).slice(0, cur.ch);
+  const m = before.match(/\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[[^\]]*\]){0,2}\{(?:[^}]*,\s*)?([^,}\s]*)$/);
+  if (!m) return;
+  if (!forced && !/[{,\w:.-]$/.test(before)) return;
+  const q = m[1].toLowerCase();
+  const papers = nb.all ? [...nb.all.values()] : lib.papers;
+  const list = papers.map((p) => ({ p, hay: `${p.paper_id} ${p.title || ""} ${(p.authors || []).join(" ")} ${p.year || ""}`.toLowerCase() }))
+    .filter((x) => !q || x.hay.includes(q)).slice(0, 40)
+    .map(({ p }) => ({ text: p.paper_id, displayText: `${p.paper_id} · ${(p.title || "").slice(0, 70)} (${p.year || "n.d."})` }));
+  if (!list.length) return;
+  cm.showHint({ completeSingle: false, hint: () => ({ list, from: { line: cur.line, ch: cur.ch - m[1].length }, to: cur }) });
+}
+
+// ---- the PDF beside the source ----
+async function wrShowPdf() {
+  const box = $("#wr-pdf");
+  const keep = box.scrollHeight ? box.scrollTop / box.scrollHeight : 0;
+  let doc;
+  try { doc = await pdfjsLib.getDocument({ url: `/api/writing/pdf?t=${Date.now()}` }).promise; }
+  catch (e) { return; }
+  if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
+  wr.pdf = doc;
+  const width = Math.max(300, (box.clientWidth || 600) - 28);
+  const frag = document.createDocumentFragment();
+  const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const vp1 = page.getViewport({ scale: 1 });
+    const scale = width / vp1.width;
+    const vp = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width;
+    canvas.height = vp.height;
+    canvas.setAttribute("style", `width: ${Math.round(vp1.width * scale)}px; height: ${Math.round(vp1.height * scale)}px`);
+    const wrap = el("div", "wr-page");
+    wrap.dataset.page = String(i);
+    wrap.append(canvas);
+    frag.append(wrap);
+    pages.push({ num: i, wrap, scale });
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+  }
+  box.textContent = "";
+  box.append(frag);
+  wr.pages = pages;
+  box.scrollTop = keep * box.scrollHeight;
+  for (const p of pages) {
+    p.wrap.addEventListener("click", (e) => {
+      const r = p.wrap.getBoundingClientRect();
+      wrToSource(p.num, (e.clientX - r.left) / p.scale, (e.clientY - r.top) / p.scale);
+    });
+  }
+}
+
+async function wrToSource(page, x, y) {
+  if (!wr.info.engine_info || !wr.info.engine_info.synctex) return;
+  try {
+    const r = await api(`/api/writing/synctex/source?page=${page}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`);
+    if (r.file !== wr.file && wr.info.files.some((f) => f.path === r.file)) await wrSwitch(r.file);
+    wr.editor.go(r.line);
+  } catch (e) { /* nothing there */ }
+}
+
+async function wrToPdf() {
+  if (!wr.pages.length) { setStatus("Compile first: there's no PDF yet."); return; }
+  if (!wr.info.engine_info || !wr.info.engine_info.synctex) { setStatus("Jumping to the PDF needs SyncTeX (it comes with TeX Live)."); return; }
+  await wrSaveNow();
+  try {
+    const r = await api(`/api/writing/synctex/pdf?path=${encodeURIComponent(wr.file)}&line=${wr.editor.line()}`);
+    const p = wr.pages[r.page - 1];
+    if (!p) return;
+    p.wrap.querySelectorAll(".wr-spot").forEach((n) => n.remove());
+    const spot = el("span", "wr-spot");
+    spot.setAttribute("style", `left: ${Math.max(0, r.x * p.scale - 4)}px; top: ${Math.max(0, (r.y - r.h) * p.scale - 4)}px; `
+      + `width: ${Math.max(40, r.w * p.scale + 8)}px; height: ${Math.max(14, r.h * p.scale + 8)}px`);
+    p.wrap.append(spot);
+    const box = $("#wr-pdf");
+    box.scrollTop = p.wrap.offsetTop + (r.y - r.h) * p.scale - box.clientHeight / 3;
+    setTimeout(() => spot.remove(), 2500);
+  } catch (e) { setStatus("That line isn't in the PDF yet: compile first."); }
+}
+
+// A highlight as a quote, cited with its page.
+function wrQuote(h) {
+  const body = (h.latex ? `$${h.latex}$` : (h.text || h.note || "").replace(/([#$%&_{}])/g, "\\$1")).trim();
+  const page = h.page ? `[p.~${h.page}]` : "";
+  return `\\begin{quote}\n${body}~\\cite${page}{${h.paper_id}}\n\\end{quote}\n`;
+}
+
+function wrMoreMenu() {
+  const b = $("#wr-more");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: "New file…", hint: "Another .tex file, e.g. sections/method.tex; \\input it from main.tex", fn: wrNewFile },
+    { label: "Add a picture…", hint: "Into figures/, for \\includegraphics", fn: () => $("#wr-upload").click() },
+    { sep: true },
+    { label: "Export as zip", hint: "The folder, without build files: for Overleaf or a co-author", fn: () => {
+      const a = document.createElement("a");
+      a.setAttribute("href", "/api/writing/export");
+      a.setAttribute("download", "writing.zip");
+      document.body.append(a); a.click(); a.remove();
+    } },
+    { label: "Copy the folder's path", hint: wr.info.folder, fn: () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(wr.info.folder).then(() => setStatus("Path copied."), () => {});
+    } },
+    { sep: true },
+    { label: wr.file === "main.tex" || wr.file === "refs.bib" ? "Delete this file" : `Delete ${wr.file}`,
+      hint: wr.file === "main.tex" || wr.file === "refs.bib" ? "main.tex and refs.bib stay" : "From the folder; not into the trash",
+      fn: wrDeleteFile, danger: true, disabled: wr.file === "main.tex" || wr.file === "refs.bib" },
+  ]);
+}
+
+async function wrNewFile() {
+  const name = await appPrompt({ title: "New file", label: "Path in the manuscript's folder", value: "sections/", ok: "Create" });
+  if (name == null) return;
+  const path = name.trim().replace(/^\/+/, "");
+  const file = /\.(tex|bib|sty|cls|bst|txt|md)$/.test(path) ? path : path + ".tex";
+  try {
+    await api("/api/writing/file", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: file, text: "" }) });
+    await wrSaveNow();
+    wr.info = await api("/api/writing");
+    await wrOpen(file);
+    setStatus(`${file} made: \\input{${file.replace(/\.tex$/, "")}} puts it in the paper.`);
+  } catch (e) { setStatus("Couldn't make it: " + e.message, "error"); }
+}
+
+async function wrDeleteFile() {
+  const file = wr.file;
+  if (!await appConfirm({ title: `Delete ${file}?`, message: "It goes from the manuscript's folder for good.", ok: "Delete", danger: true })) return;
+  try {
+    await api(`/api/writing/file?path=${encodeURIComponent(file)}`, { method: "DELETE" });
+    wr.dirty = false;
+    wr.info = await api("/api/writing");
+    await wrOpen("main.tex");
+  } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); }
+}
+
+$("#wr-compile").addEventListener("click", wrCompileNow);
+$("#wr-topdf").addEventListener("click", wrToPdf);
+$("#wr-more").addEventListener("click", wrMoreMenu);
+$("#wr-cite").addEventListener("click", () => openNbPick("cite", (p) => wr.editor.insert(`\\cite{${p.paper_id}}`)));
+$("#wr-quote").addEventListener("click", () => openNbPick("highlight", (h) => wr.editor.insert(wrQuote(h))));
+$("#wr-upload").addEventListener("change", async () => {
+  const f = $("#wr-upload").files && $("#wr-upload").files[0];
+  $("#wr-upload").value = "";
+  if (!f) return;
+  const name = (f.name || "picture").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+/, "") || "picture";
+  try {
+    const r = await fetch(`/api/writing/upload?path=${encodeURIComponent("figures/" + name)}`, { method: "POST", body: f });
+    if (!r.ok) throw new Error(`the server said ${r.status}`);
+    const out = await r.json();
+    wr.info = await api("/api/writing");
+    wrRenderFiles();
+    wr.editor.insert(`\\begin{figure}[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{${out.path}}\n  \\caption{}\n  \\label{fig:${name.replace(/\.[^.]+$/, "")}}\n\\end{figure}\n`);
+  } catch (e) { setStatus("Couldn't add the picture: " + e.message, "error"); }
+});
+window.addEventListener("beforeunload", () => { if (wr.saveTimer) wrSaveNow(); });
 
 // ---- The app's own dialogs ----------------------------------------------------
 // confirm() and prompt() in the app's look, in place of the browser's ("127.0.0.1

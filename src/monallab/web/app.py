@@ -458,6 +458,18 @@ def _projects() -> Any:
     return projects
 
 
+class WritingNewIn(BaseModel):
+    """A new manuscript: a template and its title."""
+
+    template: str | None = None
+    title: str | None = None
+
+
+class WritingFileIn(BaseModel):
+    path: str
+    text: str
+
+
 class NoteIn(BaseModel):
     """A new note (its title; ``kind`` "ink" for a handwritten one), or a
     note's text, or a handwritten note's pages."""
@@ -865,6 +877,136 @@ def create_app(project: Project | None = None) -> FastAPI:
         from ..storage import notes
 
         return notes
+
+    # --- Writing (#223): the project's manuscript in LaTeX --------------------------
+
+    def _wr() -> Any:
+        from ..storage import writing
+
+        return writing
+
+    def _bib_lookup() -> Any:
+        from ..storage import bibtex
+
+        lib = _paper_map(proj)
+
+        def lookup(key: str) -> str | None:
+            if key not in lib:
+                return None
+            try:
+                return bibtex.to_bibtex(load_sidecar(lib[key][0]))
+            except Exception:  # noqa: BLE001 - a broken sidecar is a missing entry
+                return None
+
+        return lookup
+
+    @app.get("/api/writing")
+    def writing_listing() -> dict[str, Any]:
+        """The manuscript's files, whether it's been built, and the compiler found."""
+        wr = _wr()
+        return {**wr.listing(proj), "engine_info": wr.engine()}
+
+    @app.post("/api/writing")
+    def writing_create(body: WritingNewIn) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            return wr.create(proj, body.template or "article", body.title or "")
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/file")
+    def writing_read(path: str) -> dict[str, Any]:
+        try:
+            return {"path": path, "text": _wr().read(proj, path)}
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no file {path}") from e
+
+    @app.put("/api/writing/file")
+    def writing_write(body: WritingFileIn) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            wr.write(proj, body.path, body.text)
+        except KeyError as e:
+            raise HTTPException(status_code=400, detail=f"not a file name here: {body.path}") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        return {"path": body.path, "saved": True}
+
+    @app.post("/api/writing/upload")
+    async def writing_upload(path: str, request: Request) -> dict[str, Any]:
+        """A picture (or a .sty, …) into the manuscript's folder."""
+        wr = _wr()
+        if int(request.headers.get("content-length") or 0) > wr.MAX_FILE:
+            raise HTTPException(status_code=413, detail="a file here is at most 25 MB")
+        try:
+            return {"path": wr.put_file(proj, path, await request.body())}
+        except KeyError as e:
+            raise HTTPException(status_code=400, detail=f"not a file name here: {path}") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.delete("/api/writing/file")
+    def writing_remove(path: str) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            wr.remove(proj, path)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no file {path}") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        return {"removed": path}
+
+    @app.post("/api/writing/compile")
+    def writing_compile() -> dict[str, Any]:
+        """refs.bib from the library, then the PDF, on this computer."""
+        wr = _wr()
+        try:
+            return wr.compile_pdf(proj, _bib_lookup())
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no manuscript yet") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/pdf")
+    def writing_pdf() -> FileResponse:
+        try:
+            p = _wr().pdf_path(proj)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="not compiled yet") from e
+        return FileResponse(str(p), media_type="application/pdf",
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/writing/synctex/source")
+    def writing_to_source(page: int, x: float, y: float) -> dict[str, Any]:
+        """The source line at a point of the PDF (points from the page's top left)."""
+        wr = _wr()
+        try:
+            return wr.to_source(proj, page, x, y)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no source line there") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/synctex/pdf")
+    def writing_to_pdf(path: str, line: int) -> dict[str, Any]:
+        wr = _wr()
+        try:
+            return wr.to_pdf(proj, path, line)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="that line isn't in the PDF") from e
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/export")
+    def writing_export() -> Response:
+        """The manuscript's folder as a zip (no build output), e.g. for Overleaf."""
+        try:
+            data = _wr().zip_bytes(proj)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no manuscript yet") from e
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="writing.zip"'})
+
 
     @app.get("/api/notes")
     def list_notes() -> dict[str, Any]:

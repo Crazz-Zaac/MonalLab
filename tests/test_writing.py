@@ -1,0 +1,119 @@
+"""Writing (#223): the project's manuscript in LaTeX, compiled on this computer."""
+
+from __future__ import annotations
+
+import io
+import shutil
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from monallab.core.project import Project
+from monallab.schemas import Paper, save_sidecar
+from monallab.storage import writing
+from monallab.web import create_app
+
+HAS_TEX = shutil.which("pdflatex") is not None or shutil.which("tectonic") is not None
+
+
+@pytest.fixture
+def proj(tmp_path):
+    p = Project(tmp_path)
+    p.init()
+    for pid, title in (("kipf2017semi", "Semi-supervised classification with graph networks"),
+                       ("he2016resnet", "Deep residual learning")):
+        save_sidecar(Paper(paper_id=pid, title=title, authors=["Thomas Kipf", "Max Welling"],
+                           year=2017, venue="ICLR"), p.open_access / f"{pid}.json")
+    return p
+
+
+def test_a_manuscript_starts_from_a_template_and_keeps_its_files_inside(proj):
+    c = TestClient(create_app(proj))
+    assert c.get("/api/writing").json()["exists"] is False
+    made = c.post("/api/writing",
+                  json={"template": "article", "title": "Graphs {and} \\things"}).json()
+    assert made["exists"] is True
+    paths = [f["path"] for f in made["files"]]
+    assert "main.tex" in paths and "refs.bib" in paths
+    main = c.get("/api/writing/file", params={"path": "main.tex"}).json()["text"]
+    assert "\\title{Graphs and things}" in main and "\\bibliography{refs}" in main
+    assert c.post("/api/writing", json={"template": "article"}).status_code == 422, "never over one"
+    ok = c.put("/api/writing/file", json={"path": "sections/intro.tex", "text": "Hi"})
+    assert ok.status_code == 200
+    assert c.get("/api/writing/file", params={"path": "sections/intro.tex"}).json()["text"] == "Hi"
+    for bad in ("../x.tex", "/etc/passwd", ".build/main.log", "a/../../b.tex"):
+        assert c.put("/api/writing/file", json={"path": bad, "text": "x"}).status_code == 400, bad
+    assert c.put("/api/writing/file", json={"path": "refs.bib", "text": "x"}).status_code == 422
+    assert c.put("/api/writing/file", json={"path": "fig.png", "text": "x"}).status_code == 422
+    assert c.post("/api/writing/upload", params={"path": "figures/plot.png"},
+                  content=b"\x89PNG").json() == {"path": "figures/plot.png"}
+    assert c.delete("/api/writing/file", params={"path": "main.tex"}).status_code == 422
+    assert c.delete("/api/writing/file", params={"path": "sections/intro.tex"}).status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(c.get("/api/writing/export").content))
+    assert {"writing/main.tex", "writing/refs.bib", "writing/figures/plot.png"} <= set(z.namelist())
+
+
+def test_refs_bib_holds_the_cited_papers_from_the_library(proj):
+    writing.create(proj, "article", "T")
+    p = writing.folder(proj) / "main.tex"
+    p.write_text(p.read_text().replace(
+        "Write here.", "As \\citet{kipf2017semi} and \\cite[p.~3]{he2016resnet, nope2020} show."
+        "\n% \\cite{commented2019}\n"))
+    lookup = {"kipf2017semi": "@article{kipf2017semi, title={GCN}}",
+              "he2016resnet": "@inproceedings{he2016resnet, title={ResNet}}"}.get
+    out = writing.sync_bib(proj, lookup)
+    assert out == {"cited": ["kipf2017semi", "he2016resnet", "nope2020"], "missing": ["nope2020"]}
+    bib = (writing.folder(proj) / "refs.bib").read_text()
+    assert "@article{kipf2017semi" in bib and "@inproceedings{he2016resnet" in bib
+    assert "commented2019" not in bib
+
+
+def test_the_log_gives_errors_with_their_file_and_line():
+    log = ("(./main.tex (./sections/intro.tex\n! Undefined control sequence.\n"
+           "l.7 \\foo\n  \n)\nLaTeX Warning: Citation `x' on page 1 undefined on input line 12.\n"
+           "error: ./main.tex:9: Missing $ inserted\n"
+           "! ==> Fatal error occurred, no output PDF file produced!\n"
+           "Package natbib Warning: Citation `a-rather-long-key-name' on page 1 undefined on inp\n"
+           "ut line 31.\n")
+    out = writing.parse_log(log)
+    assert out["errors"] == [
+        {"file": "sections/intro.tex", "line": 7, "message": "Undefined control sequence."},
+        {"file": "main.tex", "line": 9, "message": "Missing $ inserted"}]
+    assert out["warnings"][0]["line"] == 12
+    assert out["warnings"][1]["line"] == 31, "a line number wrapped onto the next line"
+
+
+@pytest.mark.skipif(not HAS_TEX, reason="no LaTeX on this machine")
+@pytest.mark.parametrize("prefer", ["latexmk", "pdflatex"])
+def test_it_compiles_here_with_citations_and_finds_its_way_back(proj, monkeypatch, prefer):
+    if not shutil.which(prefer):
+        pytest.skip(f"no {prefer}")
+    real = shutil.which
+    skip = {"tectonic", "latexmk"} - {prefer}
+    monkeypatch.setattr(writing.shutil, "which", lambda n: None if n in skip else real(n))
+    c = TestClient(create_app(proj))
+    c.post("/api/writing", json={"template": "article", "title": "Draft"})
+    text = c.get("/api/writing/file", params={"path": "main.tex"}).json()["text"]
+    cite_line = "Graph networks~\\cite{kipf2017semi} help."
+    text = text.replace("Write here.", cite_line + "\n\nSecond paragraph.")
+    c.put("/api/writing/file", json={"path": "main.tex", "text": text})
+    out = c.post("/api/writing/compile").json()
+    assert out["ok"] is True, out.get("errors") or out.get("log", "")[-800:]
+    assert out["cited"] == ["kipf2017semi"] and out["missing"] == []
+    pdf = c.get("/api/writing/pdf")
+    assert pdf.content.startswith(b"%PDF") and pdf.headers["cache-control"] == "no-store"
+    if shutil.which("synctex"):
+        line = text.splitlines().index("Second paragraph.") + 1
+        where = c.get("/api/writing/synctex/pdf", params={"path": "main.tex", "line": line}).json()
+        assert where["page"] == 1
+        back = c.get("/api/writing/synctex/source",
+                     params={"page": 1, "x": where["x"] + 2, "y": where["y"] - 2}).json()
+        assert back["file"] == "main.tex" and abs(back["line"] - line) <= 1
+    # An error comes back with its line.
+    c.put("/api/writing/file",
+          json={"path": "main.tex", "text": text.replace("help.", "help \\oops.")})
+    bad = c.post("/api/writing/compile").json()
+    assert bad["ok"] is False
+    assert bad["errors"][0]["line"] == text.splitlines().index(cite_line) + 1
+    assert "Undefined control sequence" in bad["errors"][0]["message"]
