@@ -2908,6 +2908,44 @@ async function loadWritings() {
   try { renderWritingNav((await api("/api/writing?m=")).manuscripts); } catch (e) { /* comes with the page */ }
 }
 
+// Import a .zip as a new manuscript: picked, or dropped on the new-manuscript page.
+async function wrImportZip(file) {
+  if (!file) return;
+  if (!/\.zip$/i.test(file.name || "") && file.type !== "application/zip") { setStatus("That isn't a .zip file.", "error"); return; }
+  const box = $("#wr-import-drop");
+  box.classList.add("busy");
+  setStatus(`Importing ${file.name}…`);
+  try {
+    const q = `title=${encodeURIComponent($("#wr-new-title").value.trim())}&filename=${encodeURIComponent(file.name || "")}`;
+    const res = await fetch(`/api/writing/import?${q}`, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.detail || `the server said ${res.status}`);
+    await wrReset();
+    wr.id = out.id;
+    const said = [`Imported ${plural(out.files_in || 0, "file")}${out.skipped ? ` (${plural(out.skipped, "build file")} left out)` : ""}`, ...(out.notes || [])];
+    setStatus(said.join(". ") + ".");
+    location.hash = "#/writing/" + encodeURIComponent(out.id);
+  } catch (e) {
+    setStatus("Couldn't import it: " + e.message, "error");
+  } finally { box.classList.remove("busy"); }
+}
+$("#wr-import").addEventListener("click", () => $("#wr-import-file").click());
+$("#wr-import-file").addEventListener("change", () => {
+  const f = $("#wr-import-file").files && $("#wr-import-file").files[0];
+  $("#wr-import-file").value = "";
+  wrImportZip(f);
+});
+for (const ev of ["dragenter", "dragover"]) {
+  $("#wr-empty").addEventListener(ev, (e) => { e.preventDefault(); $("#wr-import-drop").classList.add("over"); });
+}
+$("#wr-empty").addEventListener("dragleave", (e) => { if (e.target === $("#wr-empty")) $("#wr-import-drop").classList.remove("over"); });
+$("#wr-empty").addEventListener("drop", (e) => {
+  e.preventDefault();
+  $("#wr-import-drop").classList.remove("over");
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  wrImportZip(f);
+});
+
 // Rename a manuscript: click its title, type, Enter (Esc keeps it).
 function wrEditTitle() {
   if (!wr.info || !wr.info.exists || wr.creating) return;
@@ -2994,6 +3032,7 @@ async function renderWritingView() {
   wr.keys = new Set(lib.papers.map((p) => p.paper_id));
   if (!nb.all) { try { await nbPapers(); } catch (e) { /* the project's papers will do */ } }
   if (nb.all) for (const id of nb.all.keys()) wr.keys.add(id);
+  for (const k of info.own_keys || []) wr.keys.add(k); // an imported project's own .bib
   wrApplyLayout();
   wrRenderFiles();
   if (!wr.editor) {
@@ -3696,7 +3735,7 @@ function wrMoreMenu() {
       if (navigator.clipboard) navigator.clipboard.writeText(wr.info.folder).then(() => setStatus("Path copied."), () => {});
     } },
     { sep: true },
-    { label: "New writing…", hint: "Another manuscript beside this one", fn: () => { location.hash = "#/writing/new"; } },
+    { label: "New writing…", hint: "Another manuscript beside this one: a template, or a .zip to import", fn: () => { location.hash = "#/writing/new"; } },
     { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
     { label: "Delete this manuscript…", hint: "To the Trash, where you can restore it", fn: wrDeleteThis, danger: true },

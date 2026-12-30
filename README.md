@@ -276,6 +276,11 @@ the left and the PDF on the right, **compiled on this computer**: nothing is sen
 anywhere. A manuscript from before (`writing/main.tex`) moves into a folder named for
 its title the first time Writing opens.
 
+- Or **Import a .zip** (on the New writing page, or drop it there): an Overleaf download,
+  arXiv sources or a co-author's folder. Build files are left out, a folder around
+  everything is unwrapped, and its main file becomes `main.tex`. Its own `.bib` files stay
+  as they are (a `refs.bib` of its own is never written over), and `refs` is added to its
+  `\bibliography{…}` so papers from your library can be cited too. Up to 200 MB.
 - Start from a template: a plain article, IEEE conference, ACM, Springer LNCS or a
   thesis chapter (the IEEE, ACM and LNCS classes come with a full TeX Live, or Tectonic
   fetches them).

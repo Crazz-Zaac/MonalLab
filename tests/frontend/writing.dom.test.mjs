@@ -48,6 +48,11 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
       return ok({ exists: true, id });
     }
     if (path === "/api/writing" && m === "DELETE") { mss.splice(mss.findIndex((x) => x.id === want), 1); return ok({ kind: "writing" }); }
+    if (path === "/api/writing/import") {
+      if (/bad/.test(url)) return Promise.resolve({ ok: false, status: 422, json: () => Promise.resolve({ detail: "there's no .tex file in the .zip" }) });
+      mss.unshift({ id: "structured-llm", title: "Structured LLM", pdf: false });
+      return ok({ id: "structured-llm", files_in: 4, skipped: 2, notes: ["refs added to \\bibliography{…} in main.tex, so papers from your library can be cited"] });
+    }
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -377,4 +382,23 @@ test("Double-clicking a line shows its place in the PDF; the compile menu turns 
   items[0].click();
   assert.equal(h.lex("wr").auto, false);
   assert.equal(h.ctx.localStorage.getItem("monallab.writing.auto"), "0");
+});
+
+
+test("A .zip imports as a new manuscript, picked or dropped, and says what it changed", async () => {
+  const { h, raw } = await app();
+  await go(h, "#/writing/new");
+  assert.equal(h.$(".wr-import-h").textContent, "Import a .zip");
+  h.$("#wr-new-title").value = "";
+  await h.run(`wrImportZip({ name: "Structured.zip", type: "application/zip" })`);
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/import?title=&filename=Structured.zip"));
+  assert.equal(h.win.location.hash, "#/writing/structured-llm", "opens the new one");
+  assert.match(h.$("#status").textContent, /^Imported 4 files \(2 build files left out\)\. refs added to/);
+  await go(h, "#/writing/new");
+  await h.run(`wrImportZip({ name: "bad.zip", type: "application/zip" })`);
+  await h.settle(10);
+  assert.match(h.$("#status").textContent, /Couldn't import it: there's no .tex file in the .zip/);
+  await h.run(`wrImportZip({ name: "notes.txt", type: "text/plain" })`);
+  assert.equal(h.$("#status").textContent, "That isn't a .zip file.");
 });

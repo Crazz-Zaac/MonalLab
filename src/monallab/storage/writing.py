@@ -33,8 +33,11 @@ COMPILE_TIMEOUT = 120
 TEXT_SUFFIXES = {".tex", ".bib", ".sty", ".cls", ".bst", ".txt", ".md"}
 PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"}
 # A file's path inside writing/: folders and names of plain characters, no "..".
-_REL = re.compile(r"^(?!.*\.\.)(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/){0,4}"
-                  r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$")
+# A path inside a manuscript: up to 8 folders deep; no hidden names (so no ".."),
+# no backslashes, control or reserved characters. Spaces are fine: an imported
+# Overleaf project may have "Figure 1.png".
+_SEG = r"[^/\\\x00-\x1f:*?\"<>|.][^/\\\x00-\x1f:*?\"<>|]{0,119}"
+_REL = re.compile(rf"^(?:{_SEG}/){{0,7}}{_SEG}$")
 _CITE = re.compile(r"\\(?:[a-zA-Z]*cite[a-zA-Z]*|nocite)\*?(?:\[[^\]]*\]){0,2}\{([^}]*)\}")
 _BIB_HEAD = ("% refs.bib: the papers the manuscript cites, written by MonalLab from the\n"
              "% library on every compile. Edit a paper's details in MonalLab, not here.\n")
@@ -153,6 +156,131 @@ def duplicate(project: Any) -> str:
     return mid
 
 
+# What a downloaded project carries that isn't source: left out of an import.
+_BUILD_JUNK = {".aux", ".log", ".out", ".toc", ".fls", ".fdb_latexmk", ".blg", ".lof", ".lot",
+               ".nav", ".snm", ".vrb", ".xdv", ".dvi", ".run.xml", ".bcf", ".synctex"}
+MAX_IMPORT = 200 * 1024 * 1024
+MAX_IMPORT_FILES = 3000
+_DOCCLASS = re.compile(r"^[ \t]*\\documentclass", re.M)
+
+
+def import_zip(project: Any, data: bytes, title: str = "", filename: str = "") -> dict[str, Any]:
+    """A LaTeX project from a .zip (an Overleaf download, arXiv sources, a co-author's
+    folder) as a new manuscript beside the others. Its main file becomes main.tex,
+    build files are left out, and its bibliography can also cite the library.
+    Returns the new manuscript's listing and what was changed, in ``notes``."""
+    migrate(project)
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        raise WritingError("that isn't a .zip file") from e
+    members, skipped = [], 0
+    for info in z.infolist():
+        name = info.filename.replace("\\", "/").lstrip("/")
+        parts = [p for p in name.split("/") if p]
+        if ".." in parts:
+            raise WritingError(f"a name in the .zip can't be used here: {name}")
+        junk = "__MACOSX" in parts or (parts and parts[-1] in (".DS_Store", "Thumbs.db"))
+        if info.is_dir() or not parts:
+            continue
+        if junk:
+            skipped += 1
+            continue
+        low = parts[-1].lower()
+        if (any(low.endswith(x) for x in _BUILD_JUNK) or low.endswith(".synctex.gz")
+                or low == "main.pdf" or any(p.startswith(".") for p in parts)):
+            skipped += 1
+            continue
+        members.append((info, parts))
+    if not members:
+        raise WritingError("the .zip is empty")
+    if len(members) > MAX_IMPORT_FILES:
+        raise WritingError(f"the .zip holds more than {MAX_IMPORT_FILES} files")
+    if sum(i.file_size for i, _ in members) > MAX_IMPORT:
+        raise WritingError("the .zip unpacks to more than 200 MB")
+    # One folder around everything (a GitHub or Finder zip): its contents are the project.
+    while len({parts[0] for _, parts in members}) == 1 and all(len(p) > 1 for _, p in members):
+        members = [(i, p[1:]) for i, p in members]
+    rels = {"/".join(p): i for i, p in members}
+    for rel in rels:
+        if not _REL.match(rel):
+            raise WritingError(f"a name in the .zip can't be used here: {rel}")
+    notes: list[str] = []
+    # The main file: main.tex, or the .tex with \documentclass nearest the top.
+    texs = [r for r in rels if r.lower().endswith(".tex")]
+    if not texs:
+        raise WritingError("there's no .tex file in the .zip")
+    main = MAIN if MAIN in rels else None
+    if main is None:
+        def is_root(r: str) -> bool:
+            head = z.read(rels[r])[:200_000].decode("utf-8", "replace")
+            return bool(_DOCCLASS.search(head))
+        roots = [r for r in texs if is_root(r)]
+        if not roots:
+            raise WritingError("no .tex file in the .zip has a \\documentclass")
+        prefer = ("main", "paper", "manuscript", "root", "article", "thesis")
+        def rank(r: str) -> tuple[int, int, int]:
+            stem = r.rsplit("/", 1)[-1].lower()[:-4]
+            return (r.count("/"), prefer.index(stem) if stem in prefer else 9, len(r))
+        roots.sort(key=rank)
+        main = roots[0]
+        if "/" in main:
+            raise WritingError(f"the main file, {main}, is in a folder: "
+                               "zip the folder it's in instead")
+        notes.append(f"{main} is the main file: renamed main.tex, as Writing compiles main.tex")
+    text = z.read(rels[main]).decode("utf-8", "replace")
+    mid = new_id(project, title or _title_in(text) or Path(filename or "imported").stem)
+    ms = Manuscript(project, mid)
+    d = folder(ms)
+    d.mkdir(parents=True)
+    try:
+        for rel, info in rels.items():
+            dest = d / (MAIN if rel == main else rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, dest.open("wb") as out:
+                shutil.copyfileobj(src, out, 1024 * 1024)
+    except Exception:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    # The bibliography: MonalLab's refs.bib beside the project's own, so the
+    # library can be cited too. A refs.bib of its own stays the author's.
+    if BIB in rels:
+        notes.append("refs.bib is the project's own and stays as it is: papers from your "
+                     "library are cited from it only if their entries are in it")
+    else:
+        (d / BIB).write_text(_BIB_HEAD, encoding="utf-8")
+        body = (d / MAIN).read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"\\bibliography\{([^}]*)\}", body)
+        if m:
+            names = [x.strip() for x in m.group(1).split(",") if x.strip()]
+            if "refs" not in names:
+                body = body[:m.start(1)] + ",".join(names + ["refs"]) + body[m.end(1):]
+                notes.append("refs added to \\bibliography{…} in main.tex, "
+                             "so papers from your library can be cited")
+        elif "\\addbibresource" in body:
+            last = list(re.finditer(r"\\addbibresource(?:\[[^\]]*\])?\{[^}]*\}", body))[-1]
+            body = body[:last.end()] + "\n\\addbibresource{refs.bib}" + body[last.end():]
+            notes.append("\\addbibresource{refs.bib} added to main.tex, "
+                         "so papers from your library can be cited")
+        else:
+            notes.append("main.tex has no \\bibliography: add \\bibliography{refs} "
+                         "to cite papers from your library")
+        (d / MAIN).write_text(body, encoding="utf-8")
+    gi = d / ".gitignore"
+    if not gi.is_file() or f"{BUILD_DIR}/" not in gi.read_text(encoding="utf-8", errors="replace"):
+        with gi.open("a", encoding="utf-8") as f:
+            f.write(f"{BUILD_DIR}/\n")
+    return {**listing(ms), "notes": notes, "files_in": len(rels), "skipped": skipped}
+
+
+def _title_in(text: str) -> str:
+    m = re.search(r"\\title(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", text[:200_000])
+    if not m:
+        return ""
+    t = re.sub(r"\\[a-zA-Z]+\*?", " ", m.group(1))
+    return re.sub(r"\s+", " ", t.replace("{", "").replace("}", "").replace("~", " ")).strip()
+
+
 def new_id(project: Any, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40].strip("-") or "paper"
     mid, n = base, 2
@@ -239,6 +367,7 @@ def path_of(project: Any, rel: str) -> Path:
 def listing(project: Any) -> dict[str, Any]:
     d = folder(project)
     files, dirs = [], []
+    ours = bib_is_ours(project)
     if d.is_dir():
         for p in sorted(d.rglob("*")):
             rel = p.relative_to(d).as_posix()
@@ -253,11 +382,13 @@ def listing(project: Any) -> dict[str, Any]:
             kind = ("text" if p.suffix.lower() in TEXT_SUFFIXES
                     else "picture" if p.suffix.lower() in PICTURE_SUFFIXES else "other")
             files.append({"path": rel, "kind": kind, "size": p.stat().st_size,
-                          "generated": rel == BIB})
+                          "generated": rel == BIB and ours})
     pdf = d / BUILD_DIR / "main.pdf"
     eng = engine()["name"]
     return {"exists": exists(project), "id": getattr(project, "writing_id", ""),
             "title": title_of(d) if exists(project) else "",
+            # keys its own .bib files define: cited fine, though not in the library
+            "own_keys": sorted(own_bib_keys(project))[:5000] if exists(project) else [],
             "folder": str(d), "files": files, "dirs": dirs,
             "pdf": pdf.is_file(), "engine": eng,
             "templates": [{"id": k, "name": v["name"], "hint": v["hint"],
@@ -304,11 +435,35 @@ def read(project: Any, rel: str) -> str:
     return p.read_text(encoding="utf-8", errors="replace")
 
 
+def bib_is_ours(project: Any) -> bool:
+    """refs.bib is MonalLab's to write (from the library) unless an imported
+    project brought a refs.bib of its own: one without our header."""
+    p = folder(project) / BIB
+    if not p.is_file():
+        return True
+    with p.open("r", encoding="utf-8", errors="replace") as f:
+        return f.read(len(_BIB_HEAD)) == _BIB_HEAD
+
+
+_BIB_KEY = re.compile(r"@\s*[A-Za-z]+\s*[{(]\s*([^,\s]+)\s*,")
+
+
+def own_bib_keys(project: Any) -> set[str]:
+    """The keys defined in the manuscript's own .bib files (not MonalLab's refs.bib)."""
+    d, ours = folder(project), bib_is_ours(project)
+    keys: set[str] = set()
+    for p in d.rglob("*.bib") if d.is_dir() else []:
+        if BUILD_DIR in p.parts or (ours and p == d / BIB):
+            continue
+        keys.update(_BIB_KEY.findall(p.read_text(encoding="utf-8", errors="replace")))
+    return keys
+
+
 def write(project: Any, rel: str, text: str) -> None:
     p = path_of(project, rel)
     if p.suffix.lower() not in TEXT_SUFFIXES:
         raise WritingError("only text files (.tex, .bib, .sty, …) are edited here")
-    if rel == BIB:
+    if rel == BIB and bib_is_ours(project):
         raise WritingError("refs.bib is written from the library: edit the paper in MonalLab")
     if len(text.encode("utf-8")) > MAX_TEXT:
         raise WritingError("a file here holds at most 2 MB")
@@ -331,7 +486,7 @@ def put_file(project: Any, rel: str, data: bytes) -> str:
 def removable(project: Any, rel: str) -> Path:
     """A file or folder that may go to the trash: anything but refs.bib (the
     library writes it). main.tex may go: Writing then starts over from a template."""
-    if rel == BIB:
+    if rel == BIB and bib_is_ours(project):
         raise WritingError("refs.bib is written from the library on every compile")
     p = path_of(project, rel)
     if not p.exists():
@@ -349,7 +504,7 @@ def make_folder(project: Any, rel: str) -> str:
 
 def rename(project: Any, src: str, dst: str) -> str:
     """Rename or move a file or folder inside writing/."""
-    if BIB in (src, dst):
+    if BIB in (src, dst) and bib_is_ours(project):
         raise WritingError("refs.bib keeps its name: main.tex's \\bibliography{refs} uses it")
     a, b = path_of(project, src), path_of(project, dst)
     if not a.exists():
@@ -385,17 +540,21 @@ def sync_bib(project: Any, lookup: Any) -> dict[str, Any]:
     """Write refs.bib from the library: an entry for each cited key it has.
     ``lookup(key)`` gives the paper's BibTeX entry, or None."""
     keys = cited_keys(project)
+    own = own_bib_keys(project)  # an imported project's own .bib files win
     entries, missing = [], []
     for k in keys:
+        if k in own:
+            continue
         e = lookup(k)
         if e:
             entries.append(e.strip())
         else:
             missing.append(k)
-    text = _BIB_HEAD + "\n" + "\n\n".join(entries) + ("\n" if entries else "")
-    p = folder(project) / BIB
-    if not p.is_file() or p.read_text(encoding="utf-8", errors="replace") != text:
-        p.write_text(text, encoding="utf-8")
+    if bib_is_ours(project):
+        text = _BIB_HEAD + "\n" + "\n\n".join(entries) + ("\n" if entries else "")
+        p = folder(project) / BIB
+        if not p.is_file() or p.read_text(encoding="utf-8", errors="replace") != text:
+            p.write_text(text, encoding="utf-8")
     return {"cited": keys, "missing": missing}
 
 

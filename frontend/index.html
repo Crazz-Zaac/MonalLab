@@ -583,6 +583,14 @@
           <p class="muted">A LaTeX project in this project's folder, compiled on this computer (nothing leaves it), with the PDF beside the source. Cite papers from your library with <code>\cite{key}</code>; <code>refs.bib</code> is kept in step.</p>
           <label class="wr-title-field">Title <input type="text" id="wr-new-title" autocomplete="off" placeholder="Untitled" /></label>
           <div class="wr-templates" id="wr-templates" role="group" aria-label="Start from a template"></div>
+          <div class="wr-import" id="wr-import-drop">
+            <button type="button" class="wr-import-btn" id="wr-import">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg>
+              <span class="wr-import-h">Import a .zip</span>
+              <span class="wr-import-p">An Overleaf download, arXiv sources or a co-author's folder. Or drop it here.</span>
+            </button>
+            <input type="file" id="wr-import-file" accept=".zip,application/zip" hidden />
+          </div>
           <p class="wr-engine muted" id="wr-engine"></p>
           <a class="wr-cancel" id="wr-cancel" href="#/writing" hidden>Back to your manuscripts</a>
         </div>

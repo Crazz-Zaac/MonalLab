@@ -940,6 +940,21 @@ def create_app(project: Project | None = None) -> FastAPI:
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    @app.post("/api/writing/import")
+    async def writing_import(request: Request, title: str = "",
+                             filename: str = "") -> dict[str, Any]:
+        """A LaTeX project from a .zip (the request body) as a new manuscript."""
+        wr = _wr()
+        if int(request.headers.get("content-length") or 0) > wr.MAX_IMPORT:
+            raise HTTPException(status_code=413, detail="a .zip here is at most 200 MB")
+        data = await request.body()
+        if len(data) > wr.MAX_IMPORT:
+            raise HTTPException(status_code=413, detail="a .zip here is at most 200 MB")
+        try:
+            return wr.import_zip(proj, data, title, filename)
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
     @app.post("/api/writing/title")
     def writing_title(body: WritingTitleIn, m: str = "") -> dict[str, Any]:
         """Rename a manuscript (its \\title); its address stays."""
