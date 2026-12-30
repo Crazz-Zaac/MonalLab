@@ -1334,6 +1334,17 @@ async function renderNotesView() {
   if (has && nb.kind === "md") nbRenderPreview();
 }
 
+// Notes' group in the menu folds away; kept so in this browser.
+const NOTES_FOLD_KEY = "monallab.nav.notesFolded";
+function setNotesFolded(folded) {
+  const g = $("#nav-notes-group");
+  if (folded) g.setAttribute("hidden", ""); else g.removeAttribute("hidden");
+  $("#nav-notes-fold").setAttribute("aria-expanded", String(!folded));
+  try { localStorage.setItem(NOTES_FOLD_KEY, folded ? "1" : ""); } catch (e) { /* storage blocked */ }
+}
+$("#nav-notes-fold").addEventListener("click", () => setNotesFolded($("#nav-notes-fold").getAttribute("aria-expanded") === "true"));
+try { if (localStorage.getItem(NOTES_FOLD_KEY) === "1") setNotesFolded(true); } catch (e) { /* storage blocked */ }
+
 // The notes, under Notes in the menu: a line each, the open one marked.
 function renderNoteList() {
   const box = $("#nav-notes-list");

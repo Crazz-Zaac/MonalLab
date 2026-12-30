@@ -2085,6 +2085,21 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 /* The scope in the menu's first heading: the project's colour and name. */
 .navsec.proj-scope { display: flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navsec.proj-scope::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pc, var(--sel)); }
+/* Notes is a parent: its notes and New note sit in a group under it, on a guide
+   line from its icon, and fold away with the chevron. */
+.nav-parent { position: relative; }
+.nav-parent > .navlink { padding-right: 34px; }
+.nav-fold { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-grid; place-items: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.nav-fold:hover { background: var(--panel-2); color: var(--text); }
+.nav-fold svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) { .nav-fold svg { transition: transform .15s ease; } }
+.nav-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.nav-group { margin: 2px 0 4px 19px; padding-left: 4px; border-left: 1px solid var(--line); }
+.nav-group[hidden] { display: none; }
+.nav .nav-group .nav-sub { padding-left: 10px; }
+:root[data-nav="rail"] .nav-fold, :root[data-nav="rail"] .nav-group { display: none; }
+:root[data-nav="rail"] .nav-parent > .navlink { padding-right: 10px; }
 /* Notes under Notes: one line each, a mark for the kind. */
 .nav-notes { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
 .nav-notes:empty { display: none; }
