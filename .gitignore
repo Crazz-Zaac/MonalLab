@@ -246,6 +246,9 @@ literature/
 # The main project's own record (#76): its name and the papers it holds. The
 # library folder is a project like the others, so this sits at the root.
 /project.json
+# Your manuscript (#223): the LaTeX sources, its refs.bib and its pictures.
+# (The folder carries its own .gitignore for the .build/ output.)
+/writing/
 # The experiment log and datasets (one JSON file each), written there too.
 /experiments/
 /datasets/
