@@ -281,6 +281,20 @@ def _title_in(text: str) -> str:
     return re.sub(r"\s+", " ", t.replace("{", "").replace("}", "").replace("~", " ")).strip()
 
 
+def retitle(project: Any, title: str) -> dict[str, str]:
+    """Rename a manuscript: its \\title, and its folder (so its address) to match,
+    as "untitled" for a paper called "First paper" misleads. The folder stays when
+    its new name is taken."""
+    clean = set_title(project, title)
+    old = getattr(project, "writing_id", "")
+    base = re.sub(r"[^a-z0-9]+", "-", clean.lower()).strip("-")[:40].strip("-") or "paper"
+    if not old or old == base or re.fullmatch(rf"{re.escape(base)}-\d+", old):
+        return {"title": clean, "id": old}
+    mid = new_id(project, clean)
+    (root(project) / old).rename(root(project) / mid)
+    return {"title": clean, "id": mid}
+
+
 def new_id(project: Any, title: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40].strip("-") or "paper"
     mid, n = base, 2

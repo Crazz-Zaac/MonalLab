@@ -957,10 +957,10 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.post("/api/writing/title")
     def writing_title(body: WritingTitleIn, m: str = "") -> dict[str, Any]:
-        """Rename a manuscript (its \\title); its address stays."""
+        """Rename a manuscript: its \\title, and its folder and address to match."""
         wr = _wr()
         try:
-            return {"title": wr.set_title(_ms(m), body.title)}
+            return wr.retitle(_ms(m), body.title)
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 

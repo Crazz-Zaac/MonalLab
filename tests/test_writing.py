@@ -251,7 +251,11 @@ def test_a_manuscript_is_renamed_by_its_title_and_duplicated_beside_it(proj):
     c = TestClient(create_app(proj))
     mid = c.post("/api/writing", json={"template": "article", "title": "Draft"}).json()["id"]
     named = c.post("/api/writing/title", params={"m": mid}, json={"title": "Small {models}"})
-    assert named.json() == {"title": "Small models"}
+    assert named.json() == {"title": "Small models", "id": "small-models"}, "the folder follows"
+    assert not (writing.root(proj) / mid).exists()
+    mid = "small-models"
+    again = c.post("/api/writing/title", params={"m": mid}, json={"title": "Small models"}).json()
+    assert again["id"] == "small-models", "already matching: stays"
     main = c.get("/api/writing/file", params={"m": mid, "path": "main.tex"}).json()["text"]
     assert "\\title{Small models}" in main
     assert c.get("/api/writing", params={"m": mid}).json()["title"] == "Small models"
