@@ -2517,6 +2517,9 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-editor .CodeMirror .cm-comment { color: var(--muted); font-style: italic; }
 .wr-editor .CodeMirror .cm-error { color: var(--danger-text); }
 .wr-editor .CodeMirror .CodeMirror-matchingbracket { color: var(--text); background: color-mix(in srgb, var(--mark) 45%, transparent); }
+/* MonalLab's spell check: a wavy line under a word the dictionary doesn't know. */
+.wr-editor .CodeMirror .cm-spell-error { text-decoration: underline wavy var(--danger-text); text-decoration-skip-ink: none; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.wr-spell-anchor { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .wr-badkey { text-decoration: underline wavy var(--danger-text); text-underline-offset: 3px; }
 ul.CodeMirror-hints { font-family: var(--font-ui); font-size: var(--fs-s); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-sm); }
 li.CodeMirror-hint { color: var(--text); padding: 4px 8px; }

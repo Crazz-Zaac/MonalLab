@@ -328,8 +328,12 @@ its title the first time Writing opens.
   to one a day; named ones stay.
 - **Compiler per manuscript** (Compile's ▾): the default, pdfLaTeX, XeLaTeX or LuaLaTeX.
   An import that uses `fontspec`, `unicode-math` or `polyglossia` is set to XeLaTeX.
-- **Spell check**: the browser's own, in its language, on the words and not on LaTeX
-  (commands, environments, keys, maths, comments). More → Spell check turns it off.
+- **Spell check**, MonalLab's own, the same in every browser: English (US) or (UK), in
+  More. Only the words are checked, not commands, environments, keys, labels, maths or
+  comments, nor acronyms. A misspelt word gets a wavy line; right-click it for suggestions
+  or **Add to your dictionary** (kept in this browser). It runs in the background
+  ([nspell](https://github.com/wooorm/nspell) with the SCOWL Hunspell dictionaries, both
+  MIT/BSD, in `frontend/vendor/spell/`), loaded only when Writing opens.
 - **Word count** in the bar, with pages: the words of the text across `\input` files,
   without commands, maths, comments or references. Click it for the abstract, body,
   captions and each section (click a section to go to it).
@@ -493,6 +497,7 @@ frontend/              # web UI, served by `monal serve` (not bundled in the whe
   vendor/pdfjs/        #   PDF.js, vendored locally (fully offline)
   vendor/katex/        #   KaTeX (MIT), renders equation highlights offline
   vendor/codemirror/   #   CodeMirror 5 (MIT), Writing's LaTeX editor, loaded on first use
+  vendor/spell/        #   nspell (MIT) + English Hunspell dictionaries (SCOWL), Writing's spell check
   vision/index.html    #   Visualization: plots, images, videos, shown in the app at #/visualization/
 tests/
   test_schema.py       # round-trips the sidecar format
