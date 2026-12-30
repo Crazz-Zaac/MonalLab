@@ -434,10 +434,17 @@ def to_source(project: Any, page: int, x: float, y: float) -> dict[str, Any]:
 def to_pdf(project: Any, rel: str, line: int) -> dict[str, Any]:
     """Where a source line is in the PDF: its page and box (points, from the top left)."""
     d = folder(project)
-    path_of(project, rel)
-    out = _synctex(["view", "-i", f"{int(line)}:0:{rel}", "-o", f"{BUILD_DIR}/main.pdf"], d)
-    page = re.search(r"^Page:(\d+)$", out, re.M)
-    if not page:
+    abs_path = path_of(project, rel)
+    # Engines name the input differently in the .synctex file: latexmk and
+    # pdflatex keep it as written, Tectonic records the absolute path, and
+    # synctex matches on the name it was given ("No tag for main.tex"
+    # otherwise). Ask for each in turn, and keep the answer that lands.
+    for name in (rel, str(abs_path)):
+        out = _synctex(["view", "-i", f"{int(line)}:0:{name}", "-o", f"{BUILD_DIR}/main.pdf"], d)
+        page = re.search(r"^Page:(\d+)$", out, re.M)
+        if page:
+            break
+    else:
         raise KeyError("not in the PDF")
     num = lambda k: float(re.search(rf"^{k}:(-?[\d.]+)$", out, re.M).group(1))  # noqa: E731
     return {"page": int(page.group(1)), "x": num("h"), "y": num("v"), "w": num("W"), "h": num("H")}
