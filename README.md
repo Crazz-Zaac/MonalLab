@@ -286,6 +286,11 @@ its title the first time Writing opens.
   fetches them).
 - It recompiles a moment after you stop typing (or **Compile**, Ctrl+S). Errors and
   undefined citations are listed under the source; click one to go to its line.
+- **Suggestions as you type**: after a backslash, commands with their braces and the
+  cursor inside (and your own `\newcommand`s); after `\begin{`, environments that come
+  with their `\end` and a body to fill; after `\ref{`, your labels; after
+  `\includegraphics{`, `\input{` and `\usepackage{`, the pictures, files and packages
+  there are. Tab or Enter takes one; Ctrl+Space asks anywhere.
 - `\cite{` suggests the library's papers (Ctrl+Space too), and keys the library doesn't
   have are underlined. `refs.bib` is written from the library on every compile, with
   only the papers the text cites. **Cite…** and **Highlight…** (a highlight as a quote,

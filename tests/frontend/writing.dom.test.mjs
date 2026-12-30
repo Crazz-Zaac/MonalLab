@@ -402,3 +402,32 @@ test("A .zip imports as a new manuscript, picked or dropped, and says what it ch
   await h.run(`wrImportZip({ name: "notes.txt", type: "text/plain" })`);
   assert.equal(h.$("#status").textContent, "That isn't a .zip file.");
 });
+
+test("LaTeX suggestions: commands with their braces, environments with their \\end, labels, pictures, files, packages", async () => {
+  const { h } = await app({ extra: { "sections/intro.tex": "", "figures/plot.png": "" } });
+  await go(h, "#/writing");
+  h.$("#view-writing .wr-plain").value = "\\newcommand{\\model}{GCN}\n\\begin{figure}\\label{fig:plot}\n";
+  h.lex("wr").labels = ["sec:intro"];
+  const hints = async (before, forced = false) => JSON.parse(await h.run(`JSON.stringify(wrHintsFor(${JSON.stringify(before)}, ${forced}))`));
+  let r = await hints("See \\subs");
+  assert.equal(r.start, 4, "from the backslash");
+  assert.deepEqual(r.items.map((i) => i.label), ["\\subsection", "\\subsubsection"]);
+  assert.deepEqual([r.items[0].text, r.items[0].cursor], ["\\subsection{}", 12], "the cursor inside the braces");
+  r = await hints("\\mod");
+  assert.equal(r.items[0].label, "\\model", "your own \\newcommand");
+  r = await hints("\\begin{ite");
+  assert.equal(r.items[0].label, "itemize");
+  assert.equal(r.items[0].text, "itemize}\n  \\item \n\\end{itemize}", "comes with its \\end");
+  assert.equal(r.env, true);
+  r = await hints("\\ref{");
+  assert.deepEqual(r.items.map((i) => i.text), ["sec:intro", "fig:plot"], "from the last compile and this file");
+  r = await hints("\\includegraphics[width=\\linewidth]{fig");
+  assert.deepEqual(r.items.map((i) => i.text), ["figures/plot.png"]);
+  r = await hints("\\input{sec");
+  assert.deepEqual(r.items.map((i) => i.text), ["sections/intro"]);
+  r = await hints("\\usepackage{amsmath,boo");
+  assert.deepEqual(r.items.map((i) => i.text), ["booktabs"]);
+  assert.equal(await h.run(`wrHintsFor("plain words", false)`), null, "nothing in plain text");
+  assert.equal(await h.run(`wrHintsFor("\\\\cdot", false)`), null, "nothing once typed in full");
+  assert.equal(await h.run(`wrOpenEnv("\\\\begin{figure}\\\\begin{tabular}{ll}a\\\\end{tabular}")`), "figure");
+});

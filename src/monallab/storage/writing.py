@@ -696,7 +696,18 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     pdf = out / "main.pdf"
     fresh = pdf.is_file() and (up_to_date or pdf.stat().st_mtime >= started - 1)
     ok = ok and not parsed["errors"] and fresh
-    return {"ok": ok, "engine": eng["name"], **parsed, "log": log_text[-8000:], **bib}
+    return {"ok": ok, "engine": eng["name"], **parsed, "log": log_text[-8000:], **bib,
+            "labels": labels_from_aux(out)}
+
+
+def labels_from_aux(out: Path) -> list[str]:
+    """The \\label names of the last compile (from the .aux files), for \\ref suggestions."""
+    keys: dict[str, None] = {}
+    for aux in sorted(out.rglob("*.aux")) if out.is_dir() else []:
+        text = aux.read_text(encoding="utf-8", errors="replace")
+        for k in re.findall(r"\\newlabel\{([^}@]+)\}", text):
+            keys[k] = None
+    return list(keys)[:2000]
 
 
 def pdf_path(project: Any) -> Path:

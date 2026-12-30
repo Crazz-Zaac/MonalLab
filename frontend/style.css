@@ -2512,9 +2512,14 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-editor .CodeMirror .cm-error { color: var(--danger-text); }
 .wr-editor .CodeMirror .CodeMirror-matchingbracket { color: var(--text); background: color-mix(in srgb, var(--mark) 45%, transparent); }
 .wr-badkey { text-decoration: underline wavy var(--danger-text); text-underline-offset: 3px; }
-.CodeMirror-hints { font-family: var(--font-ui); font-size: var(--fs-s); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-sm); }
-.CodeMirror-hint { color: var(--text); padding: 4px 8px; }
-li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
+ul.CodeMirror-hints { font-family: var(--font-ui); font-size: var(--fs-s); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-sm); }
+li.CodeMirror-hint { color: var(--text); padding: 4px 8px; }
+ul.CodeMirror-hints { max-height: 18em; min-width: 260px; padding: 4px; }
+li.CodeMirror-hint { display: flex; align-items: baseline; gap: 12px; border-radius: 5px; }
+.wr-hint-name { font-family: var(--font-code); white-space: nowrap; }
+.wr-hint-desc { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 26ch; }
+ul.CodeMirror-hints li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
+ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; opacity: .85; }
 .CodeMirror-dialog { background: var(--panel); color: var(--text); }
 .wr-plain { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; padding: 12px 16px;
   font-family: var(--font-code); font-size: var(--fs-m); line-height: 1.55; background: var(--bg); color: var(--text); }
