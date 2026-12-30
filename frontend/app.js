@@ -1483,7 +1483,7 @@ function openNbMenu(button, items) {
   // Fixed to the button, so a scrolling column can't clip it; kept on screen.
   const r = button.getBoundingClientRect(), w = box.offsetWidth || 288;
   // Menus in a left-hand column open to the right of their button.
-  const left = button.id === "nb-new" || button.classList.contains("wr-row-more") || button.classList.contains("nav-ms-more") ? r.left : r.right - w;
+  const left = button.id === "nb-new" || button.classList.contains("wr-row-more") || button.classList.contains("nav-ms-more") || button.id === "wr-spell-anchor" ? r.left : r.right - w;
   box.style.left = `${Math.max(8, Math.min(left, (window.innerWidth || 1400) - w - 8))}px`;
   box.style.top = `${r.bottom + 6}px`;
   const first = [...box.querySelectorAll("button")].find((b) => !b.disabled);
@@ -2778,8 +2778,7 @@ function wrMakeEditor(host) {
   if (typeof CodeMirror !== "undefined") {
     const cm = CodeMirror(host, { mode: "stex", lineNumbers: true, lineWrapping: true, matchBrackets: true,
       autoCloseBrackets: "{}[]()", styleActiveLine: true, indentUnit: 2, tabSize: 2,
-      // The browser's spell checker, in its language: on words, not on LaTeX (below).
-      inputStyle: "contenteditable", spellcheck: wr.spell !== false,
+      spellcheck: false, // MonalLab's own spell check marks the words (wrSpell)
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
         "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrHint(c, true), "Ctrl-F": "findPersistent",
         "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
@@ -2790,11 +2789,8 @@ function wrMakeEditor(host) {
       e.preventDefault(); // CodeMirror leaves it to us
       wrDropOnSource(e, c.coordsChar({ left: e.clientX, top: e.clientY }, "window"));
     });
-    // Commands, environment names, keys, labels, maths and comments aren't words.
-    cm.on("renderLine", (c, line, elt) => {
-      elt.querySelectorAll(".cm-tag, .cm-keyword, .cm-builtin, .cm-atom, .cm-bracket, .cm-comment, .cm-number, .cm-variable-2, .cm-def, .cm-string")
-        .forEach((n) => n.setAttribute("spellcheck", "false"));
-    });
+    // A right-click on a misspelt word: suggestions.
+    cm.on("contextmenu", (c, e) => { wrSpellMenu(c, e); });
     // Double-click a line: its place in the PDF (the word stays selected).
     cm.on("dblclick", () => setTimeout(() => wrToPdf({ quiet: true }), 0));
     // Typing (auto-closed braces too, which aren't "input") may open the \cite list.
@@ -2814,7 +2810,7 @@ function wrMakeEditor(host) {
     };
   }
   const ta = el("textarea", "wr-plain");
-  ta.setAttribute("spellcheck", String(wr.spell !== false));
+  ta.setAttribute("spellcheck", String(wrSpellLang() !== "off")); // the browser's, as a fallback
   ta.setAttribute("aria-label", "LaTeX source");
   ta.addEventListener("input", wrEdited);
   ta.addEventListener("dblclick", () => wrToPdf({ quiet: true }));
@@ -3064,6 +3060,7 @@ async function renderWritingView() {
   if (!wr.editor) {
     await loadCodeMirror();
     wr.editor = wrMakeEditor($("#wr-editor"));
+    wrSpellStart(wrSpellLang());
   }
   if (!wr.info.files.some((f) => f.path === wr.file)) wr.file = "main.tex";
   if (!wr.dirty) await wrOpen(wr.file);
@@ -3938,6 +3935,221 @@ function wrHint(cm, forced) {
   if (!wrHintData(cm, forced)) return;
   cm.showHint({ completeSingle: false, hint: (c) => wrHintData(c, forced) });
 }
+// ---- Spell check (#253): MonalLab's own -------------------------------------------
+// nspell with an English Hunspell dictionary, in a worker (vendor/spell/), so it is
+// the same in every browser and never slows typing. Only the words of the text are
+// checked: commands, environment names, keys and labels, maths and comments aren't.
+// A misspelling gets a wavy line; a right-click on it gives suggestions and "Add to
+// your dictionary" (kept in this browser).
+const WR_SPELL_LANGS = { en: "English (US)", "en-gb": "English (UK)" };
+const WR_SPELL_DICT_KEY = "monallab.writing.dictionary";
+const WR_SPELL_SKIP_ARGS = new Set(["ref", "eqref", "autoref", "cref", "Cref", "pageref", "vref", "nameref", "label",
+  "url", "href", "includegraphics", "input", "include", "subfile", "usepackage", "documentclass", "bibliography",
+  "bibliographystyle", "addbibresource", "graphicspath", "newcommand", "renewcommand", "providecommand",
+  "newenvironment", "hypersetup", "setlength", "addtolength", "vspace", "hspace", "color", "textcolor",
+  "definecolor", "colorbox", "lstset", "captionsetup", "pagestyle", "thispagestyle", "numberwithin", "newtheorem",
+  "settowidth", "fontsize", "selectfont", "setmainfont", "setsansfont", "setmonofont", "bibitem"]);
+const WR_SPELL_MATH_ENVS = new Set(["equation", "align", "gather", "multline", "eqnarray", "displaymath", "math",
+  "alignat", "flalign", "split", "tikzpicture", "lstlisting", "verbatim", "minted", "algorithmic", "comment"]);
+const WR_SPELL_SPEC_ENVS = new Set(["tabular", "tabularx", "array", "longtable", "tabu", "minipage", "subfigure", "wrapfigure"]);
+
+const wrSpell = { worker: null, lang: null, ready: false, ok: new Set(), bad: new Set(), pending: new Set(),
+  timer: null, overlay: null, waits: new Map(), seq: 0 };
+
+function wrSpellLang() {
+  let v = null;
+  try { v = localStorage.getItem("monallab.writing.spell"); } catch (e) { /* storage blocked */ }
+  if (v === "0" || v === "off") return "off";
+  return WR_SPELL_LANGS[v] ? v : "en";
+}
+function wrPersonal() {
+  try { return JSON.parse(localStorage.getItem(WR_SPELL_DICT_KEY)) || []; } catch (e) { return []; }
+}
+
+// The words of one line to check, with where they are; ctx carries maths and
+// environments from line to line ({ math, env }), and is returned updated.
+function wrSpellTokens(line, ctx) {
+  const c = { math: !!(ctx && ctx.math), env: !!(ctx && ctx.env) };
+  const out = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === "%" ) break; // a comment to the end of the line (an escaped \% is passed below)
+    if (ch === "\\") {
+      const m = /^\\([A-Za-z@]+)\*?/.exec(line.slice(i));
+      if (m) {
+        const name = m[1];
+        i += m[0].length;
+        if (name === "begin" || name === "end") {
+          const e = /^\s*\{([^}]*)\}/.exec(line.slice(i));
+          if (e) {
+            const env = e[1].replace(/\*$/, "");
+            if (WR_SPELL_MATH_ENVS.has(env)) c.env = name === "begin";
+            i += e[0].length;
+            if (name === "begin" && WR_SPELL_SPEC_ENVS.has(env)) {
+              const spec = /^\s*(?:\[[^\]]*\])?\s*\{[^}]*\}/.exec(line.slice(i)); // {ll}, {0.5\linewidth}
+              if (spec) i += spec[0].length;
+            }
+          }
+        } else if (WR_SPELL_SKIP_ARGS.has(name) || /cite/i.test(name)) {
+          const a = /^\s*(?:\[[^\]]*\]\s*){0,2}\{[^}]*\}/.exec(line.slice(i));
+          if (a) i += a[0].length;
+        }
+        continue;
+      }
+      const nx = line[i + 1];
+      if (nx === "[" || nx === "(") c.math = true;
+      else if (nx === "]" || nx === ")") c.math = false;
+      i += 2; // \%, \&, \\ and the like
+      continue;
+    }
+    if (ch === "$") { c.math = !c.math; i += line[i + 1] === "$" ? 2 : 1; continue; }
+    if (c.math || c.env) { i++; continue; }
+    const w = /^[A-Za-zÀ-ÖØ-öø-ÿ]+(?:['’][A-Za-zÀ-ÖØ-öø-ÿ]+)*/.exec(line.slice(i));
+    if (w) {
+      const word = w[0];
+      // Not checked: single letters, acronyms (GCN, CNNs), words glued to digits (GPT4).
+      if (word.length > 1 && !/^[A-Z]+s?$/.test(word) && !/\d/.test(line[i + word.length] || "") && !/\d/.test(line[i - 1] || "")) {
+        out.push({ start: i, end: i + word.length, word: word.replace(/’/g, "'") });
+      }
+      i += word.length;
+      continue;
+    }
+    i++;
+  }
+  return { toks: out, ctx: c };
+}
+
+// The editor's layer of wavy lines: words known to be wrong get "spell-error";
+// words not yet checked are sent to the worker, and the layer redrawn when it answers.
+function wrSpellOverlay() {
+  // CodeMirror's overlays can't keep state between lines, so maths and
+  // environments carried over from line to line are worked out for the whole
+  // text (when it has changed) and read by line number.
+  const ctxAt = (ln) => {
+    const cm = wr.editor && wr.editor.cm;
+    if (!cm || ln < 0) return {};
+    const gen = cm.changeGeneration();
+    if (wrSpell.gen !== gen || !wrSpell.ctxs) {
+      const ctxs = [];
+      let c = { math: false, env: false };
+      cm.eachLine((lh) => { ctxs.push(c); c = wrSpellTokens(lh.text, c).ctx; });
+      wrSpell.ctxs = ctxs;
+      wrSpell.gen = gen;
+      wrSpell.lineToks = new Map();
+    }
+    return wrSpell.ctxs[ln] || {};
+  };
+  return {
+    name: "monallab-spell",
+    token(stream) {
+      const ln = stream.lineOracle && typeof stream.lineOracle.line === "number" ? stream.lineOracle.line : -1;
+      const ctx = ctxAt(ln);
+      const key = ln + "\u0000" + stream.string;
+      let toks = wrSpell.lineToks && wrSpell.lineToks.get(key);
+      if (!toks) {
+        toks = wrSpellTokens(stream.string, ctx).toks;
+        if (wrSpell.lineToks) wrSpell.lineToks.set(key, toks);
+      }
+      const t = toks.find((x) => x.end > stream.pos);
+      if (!t) { stream.skipToEnd(); return null; }
+      if (stream.pos < t.start) { stream.pos = t.start; return null; }
+      stream.pos = t.end;
+      const w = t.word;
+      if (wrSpell.bad.has(w)) return "spell-error";
+      if (!wrSpell.ok.has(w)) { wrSpell.pending.add(w); wrSpellFlushSoon(); }
+      return null;
+    },
+  };
+}
+
+function wrSpellFlushSoon() {
+  if (wrSpell.timer || !wrSpell.ready) return;
+  wrSpell.timer = setTimeout(() => {
+    wrSpell.timer = null;
+    const words = [...wrSpell.pending].slice(0, 4000);
+    words.forEach((w) => wrSpell.pending.delete(w));
+    if (words.length && wrSpell.worker) wrSpell.worker.postMessage({ type: "check", words });
+  }, 120);
+}
+
+function wrSpellRedraw() {
+  const cm = wr.editor && wr.editor.kind === "cm" ? wr.editor.cm : null;
+  if (!cm || !wrSpell.overlay) return;
+  cm.removeOverlay(wrSpell.overlay);
+  cm.addOverlay(wrSpell.overlay);
+}
+
+function wrSpellStart(lang) {
+  const cm = wr.editor && wr.editor.kind === "cm" ? wr.editor.cm : null;
+  if (wrSpell.overlay && cm) { cm.removeOverlay(wrSpell.overlay); }
+  wrSpell.overlay = null;
+  wrSpell.ok = new Set(); wrSpell.bad = new Set(); wrSpell.pending = new Set(); wrSpell.ready = false;
+  if (lang === "off" || !cm || typeof Worker === "undefined") { wrSpell.lang = lang; return; }
+  if (!wrSpell.worker) {
+    try { wrSpell.worker = new Worker("vendor/spell/spell-worker.js"); } catch (e) { setStatus("Spell check couldn't start: " + e.message, "error"); return; }
+    wrSpell.worker.onmessage = (e) => {
+      const m = e.data || {};
+      if (m.type === "ready" && m.lang === wrSpell.lang) {
+        wrSpell.ready = true;
+        wrSpell.overlay = wrSpellOverlay();
+        if (wr.editor && wr.editor.kind === "cm") wr.editor.cm.addOverlay(wrSpell.overlay);
+      } else if (m.type === "checked") {
+        const bad = new Set(m.bad);
+        for (const w of m.words) (bad.has(w) ? wrSpell.bad : wrSpell.ok).add(w);
+        if (bad.size) wrSpellRedraw();
+      } else if (m.type === "suggested") {
+        const done = wrSpell.waits.get(m.id);
+        wrSpell.waits.delete(m.id);
+        if (done) done(m.list || []);
+      } else if (m.type === "error") {
+        setStatus("Spell check: " + m.message, "error");
+      }
+    };
+  }
+  wrSpell.lang = lang;
+  wrSpell.worker.postMessage({ type: "load", lang, base: lang, personal: wrPersonal() });
+}
+
+function wrSpellSuggest(word) {
+  return new Promise((resolve) => {
+    if (!wrSpell.worker || !wrSpell.ready) { resolve([]); return; }
+    const id = ++wrSpell.seq;
+    wrSpell.waits.set(id, resolve);
+    wrSpell.worker.postMessage({ type: "suggest", id, word });
+    setTimeout(() => { if (wrSpell.waits.has(id)) { wrSpell.waits.delete(id); resolve([]); } }, 4000);
+  });
+}
+
+function wrSpellAdd(word) {
+  const list = wrPersonal();
+  if (!list.includes(word)) list.push(word);
+  try { localStorage.setItem(WR_SPELL_DICT_KEY, JSON.stringify(list.slice(-5000))); } catch (e) { /* storage blocked */ }
+  wrSpell.bad.delete(word);
+  wrSpell.ok.add(word);
+  if (wrSpell.worker) wrSpell.worker.postMessage({ type: "add", word });
+  wrSpellRedraw();
+}
+
+// Right-click on a wavy word: what it might be, or "it's right".
+async function wrSpellMenu(cm, e) {
+  if (!wrSpell.ready) return false;
+  const pos = cm.coordsChar({ left: e.clientX, top: e.clientY }, "window");
+  const range = cm.findWordAt(pos);
+  const word = cm.getRange(range.anchor, range.head).replace(/’/g, "'");
+  if (!wrSpell.bad.has(word)) return false;
+  e.preventDefault();
+  const anchor = $("#wr-spell-anchor");
+  anchor.setAttribute("style", `left: ${e.clientX}px; top: ${e.clientY - 6}px`);
+  const list = await wrSpellSuggest(word);
+  const items = list.length
+    ? list.map((s) => ({ label: s, fn: () => { cm.replaceRange(s, range.anchor, range.head, "+spell"); cm.focus(); } }))
+    : [{ label: "No suggestions", disabled: true, fn: () => {} }];
+  openNbMenu(anchor, [...items, { sep: true },
+    { label: `Add “${word}” to your dictionary`, hint: "Never marked again, in this browser", fn: () => wrSpellAdd(word) }]);
+  return true;
+}
+
 // ---- the PDF beside the source ----
 // ---- the three panes: files, source and PDF, each shown or hidden, the dividers
 // dragged (Overleaf's layout). Kept for the next visit in this browser.
@@ -4301,13 +4513,15 @@ function wrMoreMenu() {
     } },
     { sep: true },
     { label: "New writing…", hint: "Another manuscript beside this one: a template, or a .zip to import", fn: () => { location.hash = "#/writing/new"; } },
-    { label: `${wr.spell !== false ? "✓ " : ""}Spell check`, hint: "The browser's, in its language; LaTeX is left alone", fn: () => {
-      wr.spell = wr.spell === false;
-      try { localStorage.setItem("monallab.writing.spell", wr.spell ? "1" : "0"); } catch (e) { /* storage blocked */ }
-      if (wr.editor && wr.editor.kind === "cm") wr.editor.cm.setOption("spellcheck", wr.spell);
-      else if (wr.editor) wr.editor.ta.setAttribute("spellcheck", String(wr.spell));
-      setStatus(`Spell check ${wr.spell ? "on" : "off"}.`);
-    } },
+    ...[...Object.entries(WR_SPELL_LANGS), ["off", "Off"]].map(([id, name]) => ({
+      label: `${wrSpellLang() === id ? "✓ " : ""}Spell check: ${name}`,
+      hint: id === "off" ? "No wavy lines" : id === "en" ? "Right-click a marked word for suggestions" : "colour, organise, analyse",
+      fn: () => {
+        try { localStorage.setItem("monallab.writing.spell", id); } catch (e) { /* storage blocked */ }
+        wrSpellStart(id);
+        setStatus(id === "off" ? "Spell check off." : `Spell check: ${name}.`);
+      },
+    })),
     { label: "Save a version…", hint: "A named point to come back to, in History", fn: wrSaveVersion },
     { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
@@ -4450,7 +4664,7 @@ try {
     $("#nav-writing-fold").setAttribute("aria-expanded", "false");
   }
   wr.auto = localStorage.getItem("monallab.writing.auto") !== "0";
-  wr.spell = localStorage.getItem("monallab.writing.spell") !== "0";
+
 } catch (e) { wr.auto = true; }
 $("#wr-new-file").addEventListener("click", () => wrNewFile(""));
 $("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));

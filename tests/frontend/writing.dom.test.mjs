@@ -588,9 +588,26 @@ test("#253 the compiler is chosen in Compile's menu; spell check is on and can b
   await h.settle(10);
   assert.ok(raw.includes("POST /api/writing/settings?m=paper"));
   assert.ok(raw.includes("POST /api/writing/compile?m=paper&clean=true"), "compiled again with it");
-  assert.equal(h.$("#view-writing .wr-plain").getAttribute("spellcheck"), "true");
   h.$("#wr-more").click();
-  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("✓ Spell check")).click();
-  assert.equal(h.$("#view-writing .wr-plain").getAttribute("spellcheck"), "false");
-  assert.equal(h.ctx.localStorage.getItem("monallab.writing.spell"), "0");
+  const spell = [...h.$$(".nb-menu .nb-menu-item")].filter((b) => /Spell check/.test(b.textContent));
+  assert.deepEqual(spell.map((b) => b.querySelector(".nb-menu-label").textContent),
+    ["✓ Spell check: English (US)", "Spell check: English (UK)", "Spell check: Off"]);
+  spell[2].click();
+  assert.equal(h.ctx.localStorage.getItem("monallab.writing.spell"), "off");
+});
+
+test("Spell check reads only the words: not commands, keys, labels, maths, comments, acronyms", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  const words = (line, ctx) => JSON.parse(h.run(`JSON.stringify(wrSpellTokens(${JSON.stringify(line)}, ${JSON.stringify(ctx || {})}))`));
+  let r = words("We tset \\textbf{bold} GCNs on $x^2 + abc$ data~\\cite{kipf2017semi} (see \\ref{fig:plot}). % no checkin here");
+  assert.deepEqual(r.toks.map((t) => t.word), ["We", "tset", "bold", "on", "data", "see"]);
+  assert.deepEqual([r.toks[1].start, r.toks[1].end], [3, 7], "where it is, for the wavy line");
+  r = words("\\begin{equation} loss = \\sum");
+  assert.deepEqual(r.toks, [], "inside maths");
+  assert.equal(r.ctx.env, true, "and the next line is too");
+  r = words("still maths \\end{equation} but tihs isn't", r.ctx);
+  assert.deepEqual(r.toks.map((t) => t.word), ["but", "tihs", "isn't"]);
+  r = words("\\begin{tabular}{llc} Cell one \\\\ 100\\% sure \\usepackage{amsmath} GPT4o");
+  assert.deepEqual(r.toks.map((t) => t.word), ["Cell", "one", "sure"]);
 });
