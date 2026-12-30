@@ -48,7 +48,7 @@ def test_a_manuscript_starts_from_a_template_and_keeps_its_files_inside(proj):
     assert c.put("/api/writing/file", json={"path": "fig.png", "text": "x"}).status_code == 422
     assert c.post("/api/writing/upload", params={"path": "figures/plot.png"},
                   content=b"\x89PNG").json() == {"path": "figures/plot.png"}
-    assert c.delete("/api/writing/file", params={"path": "main.tex"}).status_code == 422
+    assert c.delete("/api/writing/file", params={"path": "refs.bib"}).status_code == 422
     assert c.delete("/api/writing/file", params={"path": "sections/intro.tex"}).status_code == 200
     z = zipfile.ZipFile(io.BytesIO(c.get("/api/writing/export").content))
     assert {"writing/main.tex", "writing/refs.bib", "writing/figures/plot.png"} <= set(z.namelist())
@@ -117,3 +117,52 @@ def test_it_compiles_here_with_citations_and_finds_its_way_back(proj, monkeypatc
     assert bad["ok"] is False
     assert bad["errors"][0]["line"] == text.splitlines().index(cite_line) + 1
     assert "Undefined control sequence" in bad["errors"][0]["message"]
+
+
+def test_files_and_folders_are_made_renamed_and_trashed_like_in_overleaf(proj):
+    c = TestClient(create_app(proj))
+    c.post("/api/writing", json={"template": "article"})
+    assert c.post("/api/writing/folder", params={"path": "sections"}).status_code == 200
+    assert c.post("/api/writing/folder", params={"path": "sections"}).status_code == 422
+    listed = c.get("/api/writing").json()
+    assert listed["dirs"] == ["figures", "sections"], "empty folders are shown too"
+    c.put("/api/writing/file", json={"path": "sections/intro.tex", "text": "Hi"})
+    mv = c.post("/api/writing/rename", json={"src": "sections", "dst": "chapters"})
+    assert mv.json() == {"path": "chapters"}
+    assert c.get("/api/writing/file", params={"path": "chapters/intro.tex"}).json()["text"] == "Hi"
+    for src, dst in (("refs.bib", "x.bib"), ("main.tex", "chapters/intro.tex"),
+                     ("chapters", "chapters/inner"), ("main.tex", "main.png")):
+        assert c.post("/api/writing/rename", json={"src": src, "dst": dst}).status_code == 422
+    bad = c.post("/api/writing/rename", json={"src": "main.tex", "dst": "../x.tex"})
+    assert bad.status_code == 400
+    gone = c.delete("/api/writing/file", params={"path": "chapters"}).json()
+    assert gone["kind"] == "writing" and gone["title"] == "writing/chapters"
+    assert "chapters" not in c.get("/api/writing").json()["dirs"]
+    c.post(f"/api/trash/{gone['entry']}/restore")
+    assert c.get("/api/writing/file", params={"path": "chapters/intro.tex"}).json()["text"] == "Hi"
+
+
+def test_starting_over_puts_the_whole_manuscript_in_the_trash(proj):
+    c = TestClient(create_app(proj))
+    c.post("/api/writing", json={"template": "ieee"})
+    gone = c.delete("/api/writing").json()
+    assert gone["title"] == "The manuscript (writing/)"
+    assert c.get("/api/writing").json()["exists"] is False
+    assert c.post("/api/writing", json={"template": "article"}).status_code == 200
+    restore = c.post(f"/api/trash/{gone['entry']}/restore")
+    assert restore.status_code == 409, "never over the new one"
+    c.delete("/api/writing")
+    assert c.post(f"/api/trash/{gone['entry']}/restore").status_code == 200
+    assert "IEEEtran" in c.get("/api/writing/file", params={"path": "main.tex"}).json()["text"]
+
+
+def test_a_missing_document_class_says_what_to_install(monkeypatch):
+    log = ("(./main.tex\n! LaTeX Error: File `IEEEtran.cls' not found.\n\nl.1 \\documentclass\n"
+           "! Emergency stop.\n<read *> \n")
+    out = writing.parse_log(log)
+    assert [e["message"] for e in out["errors"]] == ["LaTeX Error: File `IEEEtran.cls' not found."]
+    assert out["errors"][0]["missing_class"] == "IEEEtran"
+    assert "ieeetran" in out["errors"][0]["hint"] and "NixOS" in out["errors"][0]["hint"]
+    monkeypatch.setattr(writing.shutil, "which", lambda n: None)
+    assert writing.class_available("IEEEtran", "latexmk") is True, "can't tell: let it try"
+    assert writing.class_available("IEEEtran", "tectonic") is True

@@ -725,7 +725,7 @@ function showView(view) {
     readerNeedsRefit = false;
     if (state.fitMode === "page") fitToPage(); else if (state.fitMode === "width") fitToWidth();
   }
-  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", notes: "Notes", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
+  const titles = { home: "Home", papers: "Papers", highlights: "Highlights", map: "Topic map", matrix: "Synthesis table", claims: "Argument map", notes: "Notes", writing: "Writing", experiments: "Experiment log", datasets: "Datasets", visualization: VISION_TITLES[visionView.mode], trash: "Trash", settings: "Settings", reader: (state.paper && state.paper.title) || "Reader" };
   document.title = `${titles[view]} · ${projView.active ? projName() + " · " : ""}MonalLab`;
 }
 
@@ -1470,7 +1470,8 @@ function openNbMenu(button, items) {
   nbMenuOpen = { button, box };
   // Fixed to the button, so a scrolling column can't clip it; kept on screen.
   const r = button.getBoundingClientRect(), w = box.offsetWidth || 288;
-  const left = button.id === "nb-new" ? r.left : r.right - w;
+  // Menus in a left-hand column open to the right of their button.
+  const left = button.id === "nb-new" || button.classList.contains("wr-row-more") ? r.left : r.right - w;
   box.style.left = `${Math.max(8, Math.min(left, (window.innerWidth || 1400) - w - 8))}px`;
   box.style.top = `${r.bottom + 6}px`;
   const first = [...box.querySelectorAll("button")].find((b) => !b.disabled);
@@ -2736,7 +2737,7 @@ $("#nb-ink-file").addEventListener("change", async () => {
 // plain text box stands in where it can't.
 const wr = { info: null, file: "main.tex", text: "", dirty: false, saveTimer: null, compileTimer: null,
   compiling: false, again: false, result: null, cm: null, pdf: null, scale: 1, pages: [], keys: new Set(),
-  marks: [], loaded: null, lastCompile: 0, proj: null };
+  marks: [], loaded: null, lastCompile: 0, proj: null, closed: new Set(), uploadDir: null };
 
 function loadCodeMirror() {
   if (typeof CodeMirror !== "undefined") return Promise.resolve(true);
@@ -2866,6 +2867,10 @@ function wrRenderTemplates() {
     const b = el("button", "wr-template");
     b.type = "button";
     b.append(el("span", "wr-template-h", t.name), el("span", "wr-template-p", t.hint));
+    if (t.available === false) {
+      b.classList.add("missing");
+      b.append(el("span", "wr-template-warn", `Not in your LaTeX yet: needs the ${t.needs} package`));
+    }
     b.addEventListener("click", async () => {
       try {
         await api("/api/writing", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -2878,25 +2883,119 @@ function wrRenderTemplates() {
   }
 }
 
+// The manuscript's folder as a tree, like Overleaf's: folders fold, and each row's
+// ⋯ (or a right-click) renames, deletes, or adds into a folder.
+const WR_ICON = {
+  folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z",
+  text: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+  picture: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
+  other: "M6 3h8l4 4v14H6zM14 3v4h4",
+};
+function wrIcon(kind) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "wr-ico");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", WR_ICON[kind] || WR_ICON.other);
+  svg.append(path);
+  return svg;
+}
+
+function wrTree() {
+  const root = { dirs: new Map(), files: [], path: "" };
+  const dirOf = (path) => {
+    let node = root;
+    for (const part of path.split("/").filter(Boolean)) {
+      if (!node.dirs.has(part)) node.dirs.set(part, { dirs: new Map(), files: [], path: node.path ? node.path + "/" + part : part });
+      node = node.dirs.get(part);
+    }
+    return node;
+  };
+  for (const d of wr.info.dirs || []) dirOf(d);
+  for (const f of wr.info.files) {
+    const at = f.path.lastIndexOf("/");
+    dirOf(at < 0 ? "" : f.path.slice(0, at)).files.push({ ...f, name: f.path.slice(at + 1) });
+  }
+  return root;
+}
+
 function wrRenderFiles() {
   const box = $("#wr-files");
   box.textContent = "";
-  const sec = (title) => box.append(el("div", "wr-files-h", title));
-  const item = (f) => {
-    const a = el("button", "wr-f wr-f-" + f.kind + (f.path === wr.file ? " current" : ""));
-    a.type = "button";
-    a.textContent = f.path;
-    if (f.generated) { a.title = "Written from the library on every compile"; a.append(el("span", "wr-f-tag", "auto")); }
-    if (f.path === wr.file) a.setAttribute("aria-current", "true");
-    if (f.kind === "text") a.addEventListener("click", () => wrSwitch(f.path));
-    else { a.disabled = f.kind !== "text"; a.title = "A picture: \\includegraphics{" + f.path + "}"; }
-    box.append(a);
+  const row = (depth, cls, name, kind) => {
+    const r = el("div", "wr-row " + cls);
+    r.setAttribute("style", `padding-left: ${4 + depth * 14}px`);
+    const b = el("button", "wr-f");
+    b.type = "button";
+    b.append(wrIcon(kind), el("span", "wr-f-name", name));
+    const more = el("button", "wr-row-more", "⋯");
+    more.type = "button";
+    r.append(b, more);
+    box.append(r);
+    return { r, b, more };
   };
-  const files = wr.info.files;
-  sec("Source");
-  files.filter((f) => f.kind === "text").forEach(item);
-  const pics = files.filter((f) => f.kind !== "text");
-  if (pics.length) { sec("Pictures"); pics.forEach(item); }
+  const walk = (node, depth) => {
+    // Folders first, then files, main.tex at the top of its folder.
+    for (const [name, sub] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const open = !wr.closed.has(sub.path);
+      const { b, more } = row(depth, "wr-dir" + (open ? " open" : ""), name, "folder");
+      b.setAttribute("aria-expanded", String(open));
+      b.prepend(el("span", "wr-caret", open ? "▾" : "▸"));
+      b.addEventListener("click", () => { if (open) wr.closed.add(sub.path); else wr.closed.delete(sub.path); wrRenderFiles(); });
+      more.setAttribute("aria-label", `More for the folder ${sub.path}`);
+      const menu = () => wrRowMenu(more, { path: sub.path, kind: "folder" });
+      more.addEventListener("click", menu);
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(); });
+      if (open) walk(sub, depth + 1);
+    }
+    const files = node.files.sort((a, b) => (a.path === "main.tex" ? -1 : b.path === "main.tex" ? 1 : a.name.localeCompare(b.name)));
+    for (const f of files) {
+      const { r, b, more } = row(depth, "wr-file-row" + (f.path === wr.file ? " current" : ""), f.name, f.kind);
+      r.dataset.path = f.path;
+      if (f.path === wr.file) b.setAttribute("aria-current", "true");
+      if (f.generated) { b.title = "Written from the library on every compile"; b.append(el("span", "wr-f-tag", "auto")); }
+      more.setAttribute("aria-label", `More for ${f.path}`);
+      const menu = () => wrRowMenu(more, f);
+      if (f.generated) more.remove();
+      else { more.addEventListener("click", menu); b.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(); }); }
+      if (f.kind === "text") b.addEventListener("click", () => wrSwitch(f.path));
+      else if (f.kind === "picture") { b.title = `${f.path}: click to put it in the text as a figure`; b.addEventListener("click", () => wrInsertPicture(f.path)); }
+    }
+  };
+  walk(wrTree(), 0);
+}
+
+function wrRowMenu(button, item) {
+  if (nbMenuOpen && nbMenuOpen.button === button) { closeNbMenu(); return; }
+  const folder = item.kind === "folder";
+  const items = [];
+  if (folder) {
+    items.push({ label: "New file here…", fn: () => wrNewFile(item.path) },
+      { label: "New folder here…", fn: () => wrNewFolder(item.path) },
+      { label: "Add a picture here…", fn: () => wrPickPicture(item.path) }, { sep: true });
+  }
+  if (item.kind === "picture") items.push({ label: "Put it in the text", hint: "As a figure, at the cursor", fn: () => wrInsertPicture(item.path) }, { sep: true });
+  items.push({ label: "Rename or move…", fn: () => wrRename(item.path) },
+    { label: "Delete", hint: item.path === "main.tex" ? "Writing then starts over from a template; the other files stay" : "To the Trash, where you can restore it",
+      fn: () => wrDelete(item.path, folder), danger: true });
+  openNbMenu(button, items);
+}
+
+function wrInsertPicture(path) {
+  if (!/\.tex$/.test(wr.file)) { setStatus("Open a .tex file to put the picture in."); return; }
+  const label = path.replace(/^.*\//, "").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9-]+/g, "-");
+  wr.editor.insert(`\\begin{figure}[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{${path}}\n  \\caption{}\n  \\label{fig:${label}}\n\\end{figure}\n`);
+}
+
+function wrPickPicture(dir) {
+  wr.uploadDir = dir;
+  $("#wr-upload").click();
+}
+
+async function wrRefreshFiles() {
+  wr.info = await api("/api/writing");
+  wrRenderFiles();
 }
 
 async function wrOpen(path) {
@@ -2968,6 +3067,11 @@ async function wrCompileNow() {
     if (r.ok) wrState(r.missing.length ? `Compiled · ${plural(r.missing.length, "key")} not in the library` : "Compiled");
     else wrState(n ? plural(n, "error") : "Didn't compile: see the log", true);
     if (r.ok) await wrShowPdf();
+    else if (!wr.pages.length) {
+      const box = $("#wr-pdf");
+      box.textContent = "";
+      box.append(el("p", "wr-pdf-empty", "No PDF yet: it didn't compile. The problems are listed under the source."));
+    }
   } catch (e) {
     wr.result = null;
     wrState("Couldn't compile: " + e.message, true);
@@ -2999,14 +3103,22 @@ function wrShowProblems() {
   for (const it of items.slice(0, 30)) {
     const b = el("button", "wr-prob" + (it.bad ? " bad" : ""));
     b.type = "button";
-    b.append(el("span", "wr-prob-where", it.file ? `${it.file}${it.line ? ":" + it.line : ""}` : "refs"),
-      el("span", "wr-prob-msg", it.message));
+    const msg = el("span", "wr-prob-msg", it.message);
+    if (it.hint) msg.append(el("span", "wr-prob-hint", it.hint));
+    b.append(el("span", "wr-prob-where", it.file ? `${it.file}${it.line ? ":" + it.line : ""}` : "refs"), msg);
     b.disabled = !it.line;
     b.addEventListener("click", async () => {
       if (it.file && it.file !== wr.file && wr.info.files.some((f) => f.path === it.file)) await wrSwitch(it.file);
       if (it.line) wr.editor.go(it.line);
     });
     box.append(b);
+  }
+  // A document class this LaTeX lacks: install it, or take another template.
+  if (r.errors.some((e) => e.missing_class)) {
+    const again = el("button", "wr-prob-act", "Start over with another template…");
+    again.type = "button";
+    again.addEventListener("click", wrStartOver);
+    box.append(again);
   }
 }
 
@@ -3134,9 +3246,6 @@ function wrMoreMenu() {
   const b = $("#wr-more");
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
   openNbMenu(b, [
-    { label: "New file…", hint: "Another .tex file, e.g. sections/method.tex; \\input it from main.tex", fn: wrNewFile },
-    { label: "Add a picture…", hint: "Into figures/, for \\includegraphics", fn: () => $("#wr-upload").click() },
-    { sep: true },
     { label: "Export as zip", hint: "The folder, without build files: for Overleaf or a co-author", fn: () => {
       const a = document.createElement("a");
       a.setAttribute("href", "/api/writing/export");
@@ -3147,39 +3256,93 @@ function wrMoreMenu() {
       if (navigator.clipboard) navigator.clipboard.writeText(wr.info.folder).then(() => setStatus("Path copied."), () => {});
     } },
     { sep: true },
-    { label: wr.file === "main.tex" || wr.file === "refs.bib" ? "Delete this file" : `Delete ${wr.file}`,
-      hint: wr.file === "main.tex" || wr.file === "refs.bib" ? "main.tex and refs.bib stay" : "From the folder; not into the trash",
-      fn: wrDeleteFile, danger: true, disabled: wr.file === "main.tex" || wr.file === "refs.bib" },
+    { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
   ]);
 }
 
-async function wrNewFile() {
-  const name = await appPrompt({ title: "New file", label: "Path in the manuscript's folder", value: "sections/", ok: "Create" });
+async function wrNewFile(dir = "") {
+  const name = await appPrompt({ title: "New file", label: dir ? `In ${dir}/` : "In the manuscript's folder", value: "", ok: "Create" });
   if (name == null) return;
-  const path = name.trim().replace(/^\/+/, "");
-  const file = /\.(tex|bib|sty|cls|bst|txt|md)$/.test(path) ? path : path + ".tex";
+  const clean = name.trim().replace(/^\/+/, "");
+  const file = (dir ? dir + "/" : "") + (/\.(tex|bib|sty|cls|bst|txt|md)$/.test(clean) ? clean : clean + ".tex");
+  if (wr.info.files.some((f) => f.path === file)) { setStatus(`${file} is there already.`, "error"); return; }
   try {
     await api("/api/writing/file", { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: file, text: "" }) });
     await wrSaveNow();
-    wr.info = await api("/api/writing");
+    if (dir) wr.closed.delete(dir);
+    await wrRefreshFiles();
     await wrOpen(file);
-    setStatus(`${file} made: \\input{${file.replace(/\.tex$/, "")}} puts it in the paper.`);
+    if (/\.tex$/.test(file)) setStatus(`${file} made: \\input{${file.replace(/\.tex$/, "")}} in main.tex puts it in the paper.`);
   } catch (e) { setStatus("Couldn't make it: " + e.message, "error"); }
 }
 
-async function wrDeleteFile() {
-  const file = wr.file;
-  if (!await appConfirm({ title: `Delete ${file}?`, message: "It goes from the manuscript's folder for good.", ok: "Delete", danger: true })) return;
+async function wrNewFolder(dir = "") {
+  const name = await appPrompt({ title: "New folder", label: dir ? `In ${dir}/` : "In the manuscript's folder", value: "", ok: "Create" });
+  if (name == null) return;
+  const path = (dir ? dir + "/" : "") + name.trim().replace(/^\/+|\/+$/g, "");
   try {
-    await api(`/api/writing/file?path=${encodeURIComponent(file)}`, { method: "DELETE" });
-    wr.dirty = false;
-    wr.info = await api("/api/writing");
-    await wrOpen("main.tex");
+    await api(`/api/writing/folder?path=${encodeURIComponent(path)}`, { method: "POST" });
+    if (dir) wr.closed.delete(dir);
+    await wrRefreshFiles();
+  } catch (e) { setStatus("Couldn't make the folder: " + e.message, "error"); }
+}
+
+async function wrRename(path) {
+  const to = await appPrompt({ title: `Rename or move ${path}`, label: "New name (with a / it goes into a folder)", value: path, ok: "Rename" });
+  if (to == null) return;
+  const dst = to.replace(/^\/+|\/+$/g, "");
+  if (dst === path) return;
+  try {
+    await wrSaveNow();
+    await api("/api/writing/rename", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ src: path, dst }) });
+    // The open file moved with it?
+    if (wr.file === path) wr.file = dst;
+    else if (wr.file.startsWith(path + "/")) wr.file = dst + wr.file.slice(path.length);
+    $("#wr-file").textContent = wr.file;
+    await wrRefreshFiles();
+    if (/\.tex$/.test(path)) setStatus("Renamed: change any \\input or \\include that names it.");
+  } catch (e) { setStatus("Couldn't rename it: " + e.message, "error"); }
+}
+
+async function wrDelete(path, folder = false) {
+  const main = path === "main.tex";
+  if (!await appConfirm({ title: `Delete ${path}${folder ? " and what's in it" : ""}?`,
+    message: main ? "It goes to the Trash. Without main.tex, Writing starts over from a template; the other files stay."
+      : "It goes to the Trash, where you can restore it.", ok: "Delete", danger: true })) return;
+  const open = wr.file === path || wr.file.startsWith(path + "/");
+  try {
+    if (open) { wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null; }
+    await api(`/api/writing/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+    setStatus(`${path} is in the Trash.`);
+    if (main) { wr.file = "main.tex"; wr.result = null; await renderWritingView(); return; }
+    await wrRefreshFiles();
+    if (open) await wrOpen("main.tex");
   } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); }
 }
 
+// Everything to the Trash, and a template to start from again.
+async function wrStartOver() {
+  if (!await appConfirm({ title: "Start over with another template?",
+    message: "The whole manuscript (every file in writing/) goes to the Trash, where you can restore it.",
+    ok: "Start over", danger: true })) return;
+  try {
+    wr.dirty = false; clearTimeout(wr.saveTimer); wr.saveTimer = null;
+    await api("/api/writing", { method: "DELETE" });
+    wr.file = "main.tex"; wr.result = null; wr.pages = [];
+    if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
+    wr.pdf = null;
+    $("#wr-pdf").textContent = "";
+    setStatus("The manuscript is in the Trash. Pick a template to start again.");
+    await renderWritingView();
+  } catch (e) { setStatus("Couldn't start over: " + e.message, "error"); }
+}
+
 $("#wr-compile").addEventListener("click", wrCompileNow);
+$("#wr-new-file").addEventListener("click", () => wrNewFile(""));
+$("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));
+$("#wr-add-picture").addEventListener("click", () => wrPickPicture(""));
 $("#wr-topdf").addEventListener("click", wrToPdf);
 $("#wr-more").addEventListener("click", wrMoreMenu);
 $("#wr-cite").addEventListener("click", () => openNbPick("cite", (p) => wr.editor.insert(`\\cite{${p.paper_id}}`)));
@@ -3189,13 +3352,15 @@ $("#wr-upload").addEventListener("change", async () => {
   $("#wr-upload").value = "";
   if (!f) return;
   const name = (f.name || "picture").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+/, "") || "picture";
+  const dir = wr.uploadDir == null ? "figures" : wr.uploadDir;
+  wr.uploadDir = null;
   try {
-    const r = await fetch(`/api/writing/upload?path=${encodeURIComponent("figures/" + name)}`, { method: "POST", body: f });
+    const r = await fetch(`/api/writing/upload?path=${encodeURIComponent((dir ? dir + "/" : "") + name)}`, { method: "POST", body: f });
     if (!r.ok) throw new Error(`the server said ${r.status}`);
     const out = await r.json();
-    wr.info = await api("/api/writing");
-    wrRenderFiles();
-    wr.editor.insert(`\\begin{figure}[t]\n  \\centering\n  \\includegraphics[width=\\linewidth]{${out.path}}\n  \\caption{}\n  \\label{fig:${name.replace(/\.[^.]+$/, "")}}\n\\end{figure}\n`);
+    if (dir) wr.closed.delete(dir);
+    await wrRefreshFiles();
+    if (/\.(png|jpe?g|pdf|eps)$/i.test(out.path)) wrInsertPicture(out.path);
   } catch (e) { setStatus("Couldn't add the picture: " + e.message, "error"); }
 });
 window.addEventListener("beforeunload", () => { if (wr.saveTimer) wrSaveNow(); });
@@ -5714,7 +5879,7 @@ function setChildren(node, ...kids) {
   node.append(...kids);
 }
 
-const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only", experiment: "Experiment", dataset: "Dataset" };
+const TRASH_KIND = { highlight: "Highlight", paper: "Paper", pdf: "PDF only", experiment: "Experiment", dataset: "Dataset", note: "Note", project: "Project", writing: "Writing" };
 const trashView = { days: null, count: 0 };
 
 function daysLeft(m, now = Date.now()) {

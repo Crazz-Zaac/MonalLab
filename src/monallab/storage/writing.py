@@ -52,11 +52,13 @@ TEMPLATES: dict[str, dict[str, str]] = {
                 "style": "plainnat"},
     "ieee": {"name": "IEEE conference", "hint": "IEEEtran, two columns",
              "head": "\\documentclass[conference]{IEEEtran}\n\\usepackage{amsmath,graphicx}\n"
-                     "\\usepackage{cite}\n", "style": "IEEEtran"},
+                     "\\usepackage{cite}\n", "style": "IEEEtran", "cls": "IEEEtran"},
     "acm": {"name": "ACM", "hint": "acmart, sigconf", "head":
-            "\\documentclass[sigconf]{acmart}\n", "style": "ACM-Reference-Format"},
+            "\\documentclass[sigconf]{acmart}\n", "style": "ACM-Reference-Format",
+            "cls": "acmart"},
     "lncs": {"name": "Springer LNCS", "hint": "llncs", "head":
-             "\\documentclass{llncs}\n\\usepackage{amsmath,graphicx}\n", "style": "splncs04"},
+             "\\documentclass{llncs}\n\\usepackage{amsmath,graphicx}\n", "style": "splncs04",
+             "cls": "llncs"},
     "thesis": {"name": "Thesis chapter", "hint": "A report with chapters", "head":
                "\\documentclass[12pt]{report}\n\\usepackage[utf8]{inputenc}\n"
                "\\usepackage[T1]{fontenc}\n\\usepackage{amsmath,graphicx}\n"
@@ -110,21 +112,61 @@ def path_of(project: Any, rel: str) -> Path:
 
 def listing(project: Any) -> dict[str, Any]:
     d = folder(project)
-    files = []
+    files, dirs = [], []
     if d.is_dir():
         for p in sorted(d.rglob("*")):
             rel = p.relative_to(d).as_posix()
-            if not p.is_file() or rel.startswith(BUILD_DIR) or p.name.startswith("."):
+            parts = p.relative_to(d).parts
+            if rel.startswith(BUILD_DIR) or any(x.startswith(".") for x in parts):
+                continue
+            if p.is_dir():
+                dirs.append(rel)
+                continue
+            if not p.is_file():
                 continue
             kind = ("text" if p.suffix.lower() in TEXT_SUFFIXES
                     else "picture" if p.suffix.lower() in PICTURE_SUFFIXES else "other")
             files.append({"path": rel, "kind": kind, "size": p.stat().st_size,
                           "generated": rel == BIB})
     pdf = d / BUILD_DIR / "main.pdf"
-    return {"exists": exists(project), "folder": str(d), "files": files,
-            "pdf": pdf.is_file(), "engine": engine()["name"],
-            "templates": [{"id": k, "name": v["name"], "hint": v["hint"]}
+    eng = engine()["name"]
+    return {"exists": exists(project), "folder": str(d), "files": files, "dirs": dirs,
+            "pdf": pdf.is_file(), "engine": eng,
+            "templates": [{"id": k, "name": v["name"], "hint": v["hint"],
+                           "needs": CLASS_PACKAGE.get(v.get("cls", ""), ""),
+                           "available": class_available(v.get("cls", ""), eng)}
                           for k, v in TEMPLATES.items()]}
+
+
+# Document classes that don't come with a basic TeX, and the CTAN package with each.
+CLASS_PACKAGE = {"IEEEtran": "ieeetran", "acmart": "acmart", "llncs": "llncs"}
+
+
+def class_available(cls: str, eng: str | None) -> bool:
+    """Whether this computer's LaTeX has a document class. Tectonic fetches what it
+    needs, so it has them all; with TeX Live, kpsewhich knows."""
+    if not cls or cls not in CLASS_PACKAGE or eng == "tectonic":
+        return True
+    kpse = shutil.which("kpsewhich")
+    if not kpse:
+        return True  # can't tell: let the compile say
+    try:
+        run = subprocess.run([kpse, f"{cls}.cls"], capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return bool(run.stdout.strip())
+
+
+def missing_class_hint(cls: str) -> str:
+    """What to install for a document class LaTeX can't find."""
+    pkg = CLASS_PACKAGE.get(cls)
+    if not pkg:
+        return f"{cls}.cls isn't installed with your LaTeX."
+    return (f"{cls}.cls isn't installed with your LaTeX: it's in the CTAN package {pkg}. "
+            f"TeX Live: tlmgr install {pkg}. Debian/Ubuntu: apt install texlive-publishers. "
+            f"NixOS: a TeX Live with {pkg} (texlive.combine {{ inherit (texlive) scheme-medium "
+            f"{pkg}; }}) or scheme-full. Tectonic fetches it by itself. Or start over with "
+            f"another template.")
 
 
 def read(project: Any, rel: str) -> str:
@@ -158,13 +200,41 @@ def put_file(project: Any, rel: str, data: bytes) -> str:
     return p.relative_to(folder(project).resolve()).as_posix()
 
 
-def remove(project: Any, rel: str) -> None:
-    if rel in (MAIN, BIB):
-        raise WritingError(f"{rel} stays: the manuscript needs it")
+def removable(project: Any, rel: str) -> Path:
+    """A file or folder that may go to the trash: anything but refs.bib (the
+    library writes it). main.tex may go: Writing then starts over from a template."""
+    if rel == BIB:
+        raise WritingError("refs.bib is written from the library on every compile")
     p = path_of(project, rel)
-    if not p.is_file():
+    if not p.exists():
         raise KeyError(rel)
-    p.unlink()
+    return p
+
+
+def make_folder(project: Any, rel: str) -> str:
+    p = path_of(project, rel)
+    if p.exists():
+        raise WritingError(f"{rel} is there already")
+    p.mkdir(parents=True)
+    return rel
+
+
+def rename(project: Any, src: str, dst: str) -> str:
+    """Rename or move a file or folder inside writing/."""
+    if BIB in (src, dst):
+        raise WritingError("refs.bib keeps its name: main.tex's \\bibliography{refs} uses it")
+    a, b = path_of(project, src), path_of(project, dst)
+    if not a.exists():
+        raise KeyError(src)
+    if b.exists():
+        raise WritingError(f"{dst} is there already")
+    if a.is_dir() and (b == a or a in b.parents):
+        raise WritingError("a folder can't go inside itself")
+    if a.is_file() and a.suffix.lower() in TEXT_SUFFIXES and b.suffix.lower() not in TEXT_SUFFIXES:
+        raise WritingError("keep the ending (.tex, .bib, …)")
+    b.parent.mkdir(parents=True, exist_ok=True)
+    a.rename(b)
+    return dst
 
 
 def cited_keys(project: Any) -> list[str]:
@@ -217,6 +287,9 @@ _WARN = re.compile(r"(?:LaTeX|Package \w+) Warning: (.+?)(?: on input line (\d+)
 _TECTONIC = re.compile(r"^error: (?:\./)?([^:]+\.tex):(\d+): (.+)$")
 
 
+_SIGN_OFF = ("Emergency stop.", "==> Fatal error occurred, no output PDF file produced!")
+
+
 def parse_log(log: str) -> dict[str, list[dict[str, Any]]]:
     """Errors (with the file and line they're at) and the warnings worth showing."""
     errors: list[dict[str, Any]] = []
@@ -240,7 +313,13 @@ def parse_log(log: str) -> dict[str, list[dict[str, Any]]]:
                 if lm:
                     line = int(lm.group(1))
                     break
-            errors.append({"file": current, "line": line, "message": m.group(1).strip()})
+            msg = m.group(1).strip()
+            err: dict[str, Any] = {"file": current, "line": line, "message": msg}
+            cls = re.search(r"File `([^']+)\.cls' not found", msg)
+            if cls:
+                err["hint"] = missing_class_hint(cls.group(1))
+                err["missing_class"] = cls.group(1)
+            errors.append(err)
             continue
         # TeX wraps the log at 79 characters, mid-word: a warning can go on for a line or two.
         if "Warning:" in raw and not raw.rstrip().endswith("."):
@@ -261,6 +340,8 @@ def parse_log(log: str) -> dict[str, list[dict[str, Any]]]:
         if k not in seen:
             seen.add(k)
             uniq.append(e)
+    if len(uniq) > 1:  # TeX's own sign-off after the real error
+        uniq = [e for e in uniq if e["message"] not in _SIGN_OFF]
     return {"errors": uniq[:50], "warnings": warnings[:50]}
 
 

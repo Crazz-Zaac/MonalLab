@@ -15,26 +15,31 @@ const PAPERS = [
   { paper_id: "kipf2017semi", title: "Semi-supervised GCN", authors: ["Thomas N. Kipf", "Max Welling"], year: 2017, has_pdf: true, n_highlights: 1 },
 ];
 const HLS = [{ paper_id: "kipf2017semi", title: "Semi-supervised GCN", id: "h_1", text: "Scales linearly in the edges & nodes.", page: 3, kind: "text" }];
-const TEMPLATES = [{ id: "article", name: "Article", hint: "A plain LaTeX article" }, { id: "ieee", name: "IEEE conference", hint: "IEEEtran" }];
+const TEMPLATES = [{ id: "article", name: "Article", hint: "A plain LaTeX article" }, { id: "ieee", name: "IEEE conference", hint: "IEEEtran", available: false, needs: "ieeetran" }];
 
-async function app({ exists = true, engine = "latexmk", compile = null } = {}) {
+async function app({ exists = true, engine = "latexmk", compile = null, extra = {}, dirs = [] } = {}) {
   const h = load();
   await h.settle(5);
   h.ctx.location = h.win.location;
   const sent = [];
   const db = { "main.tex": "\\documentclass{article}\n\\begin{document}\nHello \\cite{kipf2017semi}.\n\\end{document}\n", "refs.bib": "" };
+  Object.assign(db, extra);
   let made = exists;
   h.ctx.fetch = (url, opts = {}) => {
     const m = opts.method || "GET";
     sent.push(`${m} ${url}${typeof opts.body === "string" ? " " + opts.body : ""}`);
     if (url === "/api/writing" && m === "GET") {
       return ok({ exists: made, folder: "/lib/writing", pdf: false, engine, templates: TEMPLATES,
-        engine_info: { name: engine, synctex: !!engine },
-        files: made ? Object.keys(db).map((p) => ({ path: p, kind: "text", size: 1, generated: p === "refs.bib" })) : [] });
+        engine_info: { name: engine, synctex: !!engine }, dirs: made ? dirs : [],
+        files: made ? Object.keys(db).map((p) => ({ path: p, kind: /\.png$/.test(p) ? "picture" : "text", size: 1, generated: p === "refs.bib" })) : [] });
     }
     if (url === "/api/writing" && m === "POST") { made = true; return ok({ created: true }); }
+    if (url === "/api/writing" && m === "DELETE") { made = false; return ok({ kind: "writing" }); }
+    if (url.startsWith("/api/writing/folder")) return ok({ path: decodeURIComponent(url.split("path=")[1]) });
+    if (url === "/api/writing/rename") return ok({ path: JSON.parse(opts.body).dst });
     if (url.startsWith("/api/writing/file")) {
       if (m === "PUT") { const b = JSON.parse(opts.body); db[b.path] = b.text; return ok({ saved: true }); }
+      if (m === "DELETE") { delete db[decodeURIComponent(url.split("path=")[1])]; return ok({ kind: "writing" }); }
       const p = decodeURIComponent(url.split("path=")[1]);
       return ok({ path: p, text: db[p] });
     }
@@ -63,6 +68,7 @@ test("Writing starts from a template, with the compiler found named", async () =
   assert.equal(h.$("#wr-acts").hasAttribute("hidden"), true, "nothing to compile yet");
   assert.deepEqual([...h.$$(".wr-template-h")].map((n) => n.textContent), ["Article", "IEEE conference"]);
   assert.match(h.$("#wr-engine").textContent, /latexmk, with SyncTeX/);
+  assert.equal(h.$(".wr-template-warn").textContent, "Not in your LaTeX yet: needs the ieeetran package");
   h.$("#wr-new-title").value = "Small models";
   h.$$(".wr-template")[1].click();
   await h.settle(10);
@@ -134,4 +140,65 @@ test("Cite… and Highlight… put the library into the source", async () => {
   await h.settle(3);
   assert.equal(ta.value, "\\begin{quote}\nScales linearly in the edges \\& nodes.~\\cite[p.~3]{kipf2017semi}\n\\end{quote}\n");
   assert.equal(h.lex("nbPick").onPick, null, "Notes' own picker is left as it was");
+});
+
+const rows = (h) => [...h.$$("#wr-files .wr-row")].map((r) => r.textContent);
+
+test("The files are a tree, folders first and folding, like Overleaf's", async () => {
+  const { h } = await app({ extra: { "sections/intro.tex": "Hi", "figures/plot.png": "" }, dirs: ["figures", "sections", "sections/old"] });
+  await go(h, "#/writing");
+  assert.deepEqual(rows(h), ["▾figures⋯", "plot.png⋯", "▾sections⋯", "▾old⋯", "intro.tex⋯", "main.tex⋯", "refs.bibauto"],
+    "refs.bib, written by the library, has no menu");
+  assert.equal(h.$(".wr-row.current").textContent, "main.tex⋯");
+  assert.equal(h.$("#wr-files .wr-dir .wr-f").getAttribute("aria-expanded"), "true");
+  h.$$("#wr-files .wr-dir .wr-f")[1].click(); // fold sections
+  assert.deepEqual(rows(h), ["▾figures⋯", "plot.png⋯", "▸sections⋯", "main.tex⋯", "refs.bibauto"]);
+  h.$$("#wr-files .wr-file-row .wr-f").find((b) => b.textContent.startsWith("plot")).click();
+  assert.match(h.$("#view-writing .wr-plain").value, /\\includegraphics\[width=\\linewidth\]\{figures\/plot.png\}/, "a picture goes in as a figure");
+  assert.equal(h.document.title, "Writing · MonalLab");
+});
+
+test("A row's menu renames, deletes to the Trash, and adds into its folder", async () => {
+  const { h, sent } = await app({ extra: { "sections/intro.tex": "Hi" }, dirs: ["sections"] });
+  await go(h, "#/writing");
+  const more = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name)).querySelector(".wr-row-more");
+  more("▾sections").click();
+  assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent),
+    ["New file here…", "New folder here…", "Add a picture here…", "Rename or move…", "Delete"]);
+  h.ctx.appPrompt = async () => "chapters";
+  [...h.$$(".nb-menu .nb-menu-item")][3].click();
+  await h.settle(10);
+  assert.ok(sent.includes('POST /api/writing/rename {"src":"sections","dst":"chapters"}'));
+  h.ctx.appConfirm = async () => true;
+  more("intro.tex").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Delete")).click();
+  await h.settle(10);
+  assert.ok(sent.includes("DELETE /api/writing/file?path=sections%2Fintro.tex"));
+  h.ctx.appPrompt = async () => "results";
+  h.$("#wr-new-folder").click();
+  await h.settle(10);
+  assert.ok(sent.includes("POST /api/writing/folder?path=results"));
+});
+
+test("Deleting main.tex, or Start over, goes back to the templates", async () => {
+  const { h, sent } = await app();
+  await go(h, "#/writing");
+  h.ctx.appConfirm = async () => true;
+  h.$("#wr-more").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Start over")).click();
+  await h.settle(10);
+  assert.ok(sent.includes("DELETE /api/writing"));
+  assert.equal(h.$("#wr-empty").hasAttribute("hidden"), false, "pick a template again");
+});
+
+test("A class this LaTeX lacks says what to install, and offers another template", async () => {
+  const compile = { ok: false, engine: "latexmk", log: "", cited: [], missing: [], warnings: [],
+    errors: [{ file: "main.tex", line: 1, message: "LaTeX Error: File `IEEEtran.cls' not found.", missing_class: "IEEEtran",
+      hint: "IEEEtran.cls isn't installed with your LaTeX: it's in the CTAN package ieeetran." }] };
+  const { h } = await app({ compile });
+  await go(h, "#/writing");
+  await h.run("wrCompileNow()");
+  await h.settle(10);
+  assert.match(h.$(".wr-prob-hint").textContent, /CTAN package ieeetran/);
+  assert.equal(h.$(".wr-prob-act").textContent, "Start over with another template…");
 });
