@@ -2050,7 +2050,7 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 .nb-ink:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .nb-ink-pages { flex: 1; overflow-y: auto; padding: 24px 16px 60px; display: flex; flex-direction: column; align-items: center; gap: 22px; background: var(--panel-2); }
 .inkpad-page { width: min(820px, 100%); }
-.inkpad-host { position: relative; container-type: inline-size; background: var(--paper); border-radius: var(--radius-m); box-shadow: var(--shadow-md); }
+.inkpad-host { position: relative; container-type: inline-size; background: var(--paper); border-radius: var(--radius-m); box-shadow: var(--shadow-sm); }
 .inkpad-host.drop { outline: 2px dashed var(--sel); outline-offset: 4px; }
 .inkpad-svg { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; border-radius: inherit; }
 .inkpad-svg:focus-visible { outline: 2px solid var(--sel); outline-offset: 2px; }
@@ -2422,6 +2422,15 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 /* The dividers: drag them, or focus one and use the arrow keys. */
 .wr-split { flex: none; position: relative; width: 5px; cursor: col-resize; background: var(--line); touch-action: none; }
 .wr-split::after { content: ""; position: absolute; inset: 0 -4px; }
+.wr-split.edge { cursor: default; }
+/* The tab on a divider hides the pane beside it, or brings it back: MonalLab's
+   green, so it reads as a control and not as part of the line. */
+.wr-split-tab { position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 14px; height: 44px; padding: 0; border: 0; border-radius: 7px;
+  background: var(--sel); color: var(--on-sel); cursor: pointer; box-shadow: var(--shadow-sm); }
+.wr-split-tab:hover, .wr-split-tab:focus-visible { background: var(--sel-text); outline: none; }
+.wr-split-tab svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.wr-split-tab.to-right svg { transform: rotate(180deg); }
 .wr-split:hover, .wr-split:focus-visible, .wr-split.dragging { background: var(--sel); outline: none; }
 .wr-body.dragging { cursor: col-resize; user-select: none; }
 .wr-body.dragging .wr-pdf, .wr-body.dragging .wr-editor { pointer-events: none; }
@@ -2474,7 +2483,7 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 .wr-editor .CodeMirror .cm-error { color: var(--danger-text); }
 .wr-editor .CodeMirror .CodeMirror-matchingbracket { color: var(--text); background: color-mix(in srgb, var(--mark) 45%, transparent); }
 .wr-badkey { text-decoration: underline wavy var(--danger-text); text-underline-offset: 3px; }
-.CodeMirror-hints { font-family: var(--font-ui); font-size: var(--fs-s); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-md); }
+.CodeMirror-hints { font-family: var(--font-ui); font-size: var(--fs-s); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-sm); }
 .CodeMirror-hint { color: var(--text); padding: 4px 8px; }
 li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .CodeMirror-dialog { background: var(--panel); color: var(--text); }
@@ -2490,8 +2499,20 @@ li.CodeMirror-hint-active { background: var(--sel); color: var(--on-sel); }
 .wr-prob.bad .wr-prob-where { color: var(--danger-text); font-weight: 600; }
 .wr-prob-h { font-size: var(--fs-s); font-weight: 600; padding: 4px 8px; }
 .wr-log { margin: 0; padding: 8px; font-size: var(--fs-xs); white-space: pre-wrap; }
-.wr-preview { flex: 1 1 0; min-width: 0; min-height: 0; background: var(--panel-2); }
-.wr-pdf { height: 100%; overflow-y: auto; padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.wr-preview { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel-2); }
+.wr-pdf { flex: 1; min-height: 0; overflow: auto; padding: 14px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+/* Centred while it fits; wider than the pane, it scrolls both ways (no clipped left edge). */
+.wr-pdf > .wr-page { flex: none; margin: 0 auto; }
+.wr-pdfbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.wr-pdfbar.off { opacity: .55; pointer-events: none; }
+.wr-pg { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-s); color: var(--muted); font-variant-numeric: tabular-nums; }
+.wr-pg input { width: 3.2em; min-height: 26px; padding: 2px 4px; text-align: center; font-size: var(--fs-s); }
+.wr-pdf-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.wr-pdf-btn:hover { background: var(--panel-2); color: var(--text); }
+.wr-pdf-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wr-zoom { min-width: 84px; min-height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: none; font-size: var(--fs-s); color: var(--text); font-variant-numeric: tabular-nums; }
+.wr-pdfbar-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+.wr-prob-raw { margin: 4px 8px; }
 .wr-pdf-empty { margin: 40px 24px; max-width: 320px; text-align: center; color: var(--muted); font-size: var(--fs-s); }
 .wr-page { position: relative; background: var(--paper); box-shadow: var(--shadow-page); cursor: text; }
 .wr-page canvas { display: block; }

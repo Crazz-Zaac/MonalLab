@@ -285,8 +285,13 @@ and the PDF on the right, **compiled on this computer**: nothing is sent anywher
 - **Show in PDF** (Ctrl+Enter) marks where the cursor's line is in the PDF, and clicking
   the PDF goes to its line in the source (SyncTeX).
 - **Files**, **Source** and **PDF** (top right) show or hide each pane, as in Overleaf;
-  drag the dividers between them to resize (double-click one to put it back). The layout
-  is remembered in this browser.
+  drag the dividers between them to resize (double-click one to put it back), or click the
+  green tab on a divider to hide the pane beside it and bring it back. The layout is
+  remembered in this browser.
+- Over the PDF: the page in view (type a number to go there), zoom (fit width, fit page,
+  50–300%, or Ctrl+scroll), download, and open in a new tab. More → **Clean build and
+  compile** throws away `.aux`, `.bbl` and the like for errors that stay after a fix, and
+  **Show the raw log** under the problems shows the whole log.
 - The **Files** panel is the folder as a tree, as in Overleaf: new files, folders and
   pictures from its buttons, and each row's ⋯ (or a right-click) renames, moves or
   deletes it (to the Trash). Clicking a picture puts it in the text as a figure.

@@ -3063,7 +3063,7 @@ function wrState(text, bad = false) {
   s.classList.toggle("bad", !!bad);
 }
 
-async function wrCompileNow() {
+async function wrCompileNow(opts = {}) {
   clearTimeout(wr.compileTimer);
   if (!wr.info || !wr.info.exists) return;
   if (wr.compiling) { wr.again = true; return; }
@@ -3072,7 +3072,7 @@ async function wrCompileNow() {
   wr.compiling = true;
   wrState("Compiling…");
   try {
-    wr.result = await api("/api/writing/compile", { method: "POST" });
+    wr.result = await api(`/api/writing/compile${opts.clean ? "?clean=true" : ""}`, { method: "POST" });
     wr.lastCompile = Date.now();
     const r = wr.result;
     const n = r.errors.length;
@@ -3124,6 +3124,18 @@ function wrShowProblems() {
       if (it.line) wr.editor.go(it.line);
     });
     box.append(b);
+  }
+  // The whole log, for what the list doesn't say.
+  if (r.log) {
+    const raw = el("button", "wr-prob-raw", "Show the raw log");
+    raw.type = "button";
+    raw.addEventListener("click", () => {
+      const open = box.querySelector(".wr-log");
+      if (open) { open.remove(); raw.textContent = "Show the raw log"; return; }
+      box.append(el("pre", "wr-log", r.log));
+      raw.textContent = "Hide the raw log";
+    });
+    box.append(raw);
   }
   // A document class this LaTeX lacks: install it, or take another template.
   if (r.errors.some((e) => e.missing_class)) {
@@ -3204,8 +3216,19 @@ function wrApplyLayout() {
   show("#wr-side", l.files);
   show("#wr-src", l.src);
   show("#wr-preview", l.pdf);
-  show("#wr-split-files", l.files && (l.src || l.pdf));
-  show("#wr-split-main", l.src && l.pdf);
+  // A divider stays when the pane beside it is hidden: an edge with a tab to bring it back.
+  $("#wr-split-files").classList.toggle("edge", !l.files);
+  $("#wr-split-main").classList.toggle("edge", !(l.src && l.pdf));
+  const tab = (id, label, toRight) => {
+    const t = $(id);
+    t.title = label;
+    t.setAttribute("aria-label", label);
+    t.classList.toggle("to-right", toRight);
+  };
+  tab("#wr-tab-files", l.files ? "Hide the files" : "Show the files", !l.files);
+  if (l.src && l.pdf) tab("#wr-tab-pdf", "Hide the PDF", true);
+  else if (!l.pdf) tab("#wr-tab-pdf", "Show the PDF", false);
+  else tab("#wr-tab-pdf", "Show the source", true);
   $("#wr-side").setAttribute("style", `flex: 0 0 ${Math.round(l.fw)}px`);
   $("#wr-src").setAttribute("style", `flex: ${l.pdf ? l.ratio.toFixed(3) : 1} 1 0`);
   $("#wr-preview").setAttribute("style", `flex: ${l.src ? (1 - l.ratio).toFixed(3) : 1} 1 0`);
@@ -3231,12 +3254,14 @@ function wrRefitSoon() {
   wr.refitTimer = setTimeout(() => {
     const box = $("#wr-pdf");
     if (!wr.pages.length || !box.clientWidth || !wr.layout.pdf) return;
-    if (Math.abs(box.clientWidth - (wr.drawnWidth || 0)) > 24) wrShowPdf();
+    if (typeof wr.zoom === "number") return; // a percentage doesn't follow the pane
+    if (Math.abs(box.clientWidth - (wr.drawnWidth || 0)) > 24) wrDrawPages();
   }, 200);
 }
 
 function wrDrag(split, onMove) {
   split.addEventListener("pointerdown", (e) => {
+    if (split.classList.contains("edge") || (e.target.closest && e.target.closest(".wr-split-tab"))) return;
     e.preventDefault();
     const body = $("#wr-body");
     body.classList.add("dragging");
@@ -3266,6 +3291,7 @@ wrDrag($("#wr-split-main"), (x) => {
   if (span > 0) wr.layout.ratio = Math.min(1 - WR_PANE_MIN, Math.max(WR_PANE_MIN, (x - a.left) / span));
 });
 $("#wr-split-files").addEventListener("keydown", (e) => {
+  if (!wr.layout.files) return;
   const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
   if (!d) return;
   e.preventDefault();
@@ -3273,6 +3299,7 @@ $("#wr-split-files").addEventListener("keydown", (e) => {
   wrApplyLayout(); wrSaveLayout();
 });
 $("#wr-split-main").addEventListener("keydown", (e) => {
+  if (!(wr.layout.src && wr.layout.pdf)) return;
   const d = e.key === "ArrowLeft" ? -0.03 : e.key === "ArrowRight" ? 0.03 : 0;
   if (!d) return;
   e.preventDefault();
@@ -3285,24 +3312,50 @@ $("#wr-pane-files").addEventListener("click", () => wrTogglePane("files"));
 $("#wr-pane-src").addEventListener("click", () => wrTogglePane("src"));
 $("#wr-pane-pdf").addEventListener("click", () => wrTogglePane("pdf"));
 $("#wr-files-hide").addEventListener("click", () => wrTogglePane("files"));
+$("#wr-tab-files").addEventListener("click", () => wrTogglePane("files"));
+$("#wr-tab-pdf").addEventListener("click", () => {
+  const l = wr.layout;
+  wrTogglePane(l.src && l.pdf ? "pdf" : !l.pdf ? "pdf" : "src");
+});
 window.addEventListener("resize", () => { if (currentView === "writing") wrRefitSoon(); });
 
+// The PDF: loaded after each compile, drawn at the zoom (fit the width, fit a
+// page, or a percentage), its place kept, the page in view shown in the bar.
+const WR_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 async function wrShowPdf() {
-  const box = $("#wr-pdf");
-  const keep = box.scrollHeight ? box.scrollTop / box.scrollHeight : 0;
   let doc;
   try { doc = await pdfjsLib.getDocument({ url: `/api/writing/pdf?t=${Date.now()}` }).promise; }
   catch (e) { return; }
   if (wr.pdf) { try { wr.pdf.destroy(); } catch (e) { /* gone */ } }
   wr.pdf = doc;
+  await wrDrawPages();
+}
+
+// The scale for a page at the zoom chosen; 100% is the page's real size on screen.
+function wrScaleFor(vp1, box) {
+  const z = wr.zoom || "width";
+  const w = Math.max(160, (box.clientWidth || 600) - 28), h = Math.max(160, (box.clientHeight || 800) - 28);
+  if (z === "width") return w / vp1.width;
+  if (z === "page") return Math.min(w / vp1.width, h / vp1.height);
+  return z * 96 / 72;
+}
+
+async function wrDrawPages() {
+  const doc = wr.pdf;
+  if (!doc) return;
+  const box = $("#wr-pdf");
+  const keepY = box.scrollHeight ? box.scrollTop / box.scrollHeight : 0;
+  const keepX = box.scrollWidth > box.clientWidth ? box.scrollLeft / box.scrollWidth : 0.5;
+  const ticket = (wr.drawTicket || 0) + 1;
+  wr.drawTicket = ticket;
   wr.drawnWidth = box.clientWidth || 600;
-  const width = Math.min(980, Math.max(200, (box.clientWidth || 600) - 28)); // a page, not a poster
   const frag = document.createDocumentFragment();
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
+    if (wr.drawTicket !== ticket) return; // a newer zoom took over
     const vp1 = page.getViewport({ scale: 1 });
-    const scale = width / vp1.width;
+    const scale = wrScaleFor(vp1, box);
     const vp = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
     const canvas = document.createElement("canvas");
     canvas.width = vp.width;
@@ -3315,17 +3368,97 @@ async function wrShowPdf() {
     pages.push({ num: i, wrap, scale });
     await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
   }
+  if (wr.drawTicket !== ticket) return;
   box.textContent = "";
   box.append(frag);
   wr.pages = pages;
-  box.scrollTop = keep * box.scrollHeight;
+  box.scrollTop = keepY * box.scrollHeight;
+  if (box.scrollWidth > box.clientWidth) box.scrollLeft = keepX * box.scrollWidth - (keepX === 0.5 ? box.clientWidth / 2 : 0);
   for (const p of pages) {
     p.wrap.addEventListener("click", (e) => {
       const r = p.wrap.getBoundingClientRect();
       wrToSource(p.num, (e.clientX - r.left) / p.scale, (e.clientY - r.top) / p.scale);
     });
   }
+  wrPdfBar();
 }
+
+// The bar over the PDF: which page is in view, the zoom, download and open.
+function wrPdfBar() {
+  const has = wr.pages.length > 0;
+  $("#wr-pdfbar").classList.toggle("off", !has);
+  $("#wr-pg-n").textContent = has ? `/ ${wr.pages.length}` : "/ –";
+  const z = wr.zoom || "width";
+  $("#wr-zoom").textContent = z === "width" ? "Fit width" : z === "page" ? "Fit page" : `${Math.round(z * 100)}%`;
+  const name = ((wr.info && wr.info.title) || "main").replace(/[^A-Za-z0-9 ._-]+/g, "").trim() || "main";
+  $("#wr-pdf-download").setAttribute("download", name + ".pdf");
+  wrPageInView();
+}
+
+function wrPageInView() {
+  if (document.activeElement === $("#wr-pg-in")) return;
+  const box = $("#wr-pdf");
+  const mid = box.scrollTop + box.clientHeight / 3;
+  let n = wr.pages.length ? 1 : 0;
+  for (const p of wr.pages) if (p.wrap.offsetTop <= mid) n = p.num;
+  $("#wr-pg-in").value = n ? String(n) : "–";
+}
+
+function wrGoPage(n) {
+  const p = wr.pages[Math.min(wr.pages.length, Math.max(1, n)) - 1];
+  if (!p) return;
+  const box = $("#wr-pdf");
+  box.scrollTop = p.wrap.offsetTop - 14;
+  $("#wr-pg-in").value = String(p.num);
+}
+
+// The zoom as a number now (a fit zoom becomes the percentage it was), stepped.
+function wrZoomBy(dir) {
+  let cur = wr.zoom;
+  if (typeof cur !== "number") cur = wr.pages.length ? wr.pages[0].scale * 72 / 96 : 1;
+  const next = dir > 0 ? WR_ZOOMS.find((z) => z > cur + 0.01) : [...WR_ZOOMS].reverse().find((z) => z < cur - 0.01);
+  wrSetZoom(next || (dir > 0 ? WR_ZOOMS[WR_ZOOMS.length - 1] : WR_ZOOMS[0]));
+}
+
+function wrSetZoom(z) {
+  wr.zoom = z;
+  try { localStorage.setItem("monallab.writing.zoom", String(z)); } catch (e) { /* storage blocked */ }
+  wrPdfBar();
+  clearTimeout(wr.zoomTimer);
+  wr.zoomTimer = setTimeout(wrDrawPages, 60);
+}
+
+function wrZoomMenu() {
+  const b = $("#wr-zoom");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: "Fit width", hint: "The page as wide as the pane", fn: () => wrSetZoom("width") },
+    { label: "Fit page", hint: "A whole page in view", fn: () => wrSetZoom("page") },
+    { sep: true },
+    ...WR_ZOOMS.map((z) => ({ label: `${Math.round(z * 100)}%`, fn: () => wrSetZoom(z) })),
+  ]);
+}
+
+try {
+  const z = localStorage.getItem("monallab.writing.zoom");
+  if (z === "width" || z === "page") wr.zoom = z;
+  else if (Number(z) > 0) wr.zoom = Number(z);
+} catch (e) { /* storage blocked */ }
+$("#wr-zoom").addEventListener("click", wrZoomMenu);
+$("#wr-zoom-in").addEventListener("click", () => wrZoomBy(1));
+$("#wr-zoom-out").addEventListener("click", () => wrZoomBy(-1));
+$("#wr-pdf").addEventListener("scroll", () => wrPageInView(), { passive: true });
+$("#wr-pdf").addEventListener("wheel", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || !wr.pages.length) return;
+  e.preventDefault();
+  wrZoomBy(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
+$("#wr-pg-in").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); wrGoPage(parseInt($("#wr-pg-in").value, 10) || 1); $("#wr-pg-in").blur(); }
+  else if (e.key === "Escape") { $("#wr-pg-in").blur(); }
+});
+$("#wr-pg-in").addEventListener("focus", () => $("#wr-pg-in").select && $("#wr-pg-in").select());
+$("#wr-pg-in").addEventListener("blur", () => wrPageInView());
 
 async function wrToSource(page, x, y) {
   if (!wr.info.engine_info || !wr.info.engine_info.synctex) return;
@@ -3368,6 +3501,9 @@ function wrMoreMenu() {
   const b = $("#wr-more");
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
   openNbMenu(b, [
+    { label: "Clean build and compile", hint: "Throws away .aux, .bbl and the like first: for errors that stay after a fix",
+      fn: () => wrCompileNow({ clean: true }) },
+    { sep: true },
     { label: "Export as zip", hint: "The folder, without build files: for Overleaf or a co-author", fn: () => {
       const a = document.createElement("a");
       a.setAttribute("href", "/api/writing/export");

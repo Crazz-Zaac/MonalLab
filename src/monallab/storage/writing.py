@@ -345,6 +345,13 @@ def parse_log(log: str) -> dict[str, list[dict[str, Any]]]:
     return {"errors": uniq[:50], "warnings": warnings[:50]}
 
 
+def clean_build(project: Any) -> None:
+    """Throw away writing/.build/: the next compile starts from nothing."""
+    out = folder(project) / BUILD_DIR
+    if out.is_dir():
+        shutil.rmtree(out)
+
+
 def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     """refs.bib from the library, then the PDF, on this computer."""
     if not exists(project):
