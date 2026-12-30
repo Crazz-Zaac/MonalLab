@@ -267,3 +267,69 @@ def test_a_manuscript_is_renamed_by_its_title_and_duplicated_beside_it(proj):
     writing.write(ms, "main.tex", bare)
     writing.set_title(ms, "Fresh")
     assert "\\title{Fresh}\n\\begin{document}" in writing.read(ms, "main.tex")
+
+
+def _zip(files: dict[str, bytes | str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_an_overleaf_zip_becomes_a_manuscript_that_can_cite_the_library(proj):
+    c = TestClient(create_app(proj))
+    data = _zip({
+        "main.tex": "\\documentclass{article}\\title{Structured {LLM}}\\begin{document}"
+                    "\\cite{smith2020}\\bibliography{references}\\end{document}\n",
+        "references.bib": "@article{smith2020, title={S}}\n",
+        "figures/Figure 1.png": b"\x89PNG",
+        "main.aux": "junk", "main.log": "junk", "__MACOSX/._main.tex": "junk", ".DS_Store": "junk",
+    })
+    out = c.post("/api/writing/import", params={"filename": "Structured.zip"}, content=data).json()
+    assert out["id"] == "structured-llm", "named for its \\title"
+    paths = {f["path"] for f in out["files"]}
+    assert paths == {"main.tex", "references.bib", "refs.bib", "figures/Figure 1.png"}
+    assert out["skipped"] == 4
+    main = c.get("/api/writing/file", params={"m": out["id"], "path": "main.tex"}).json()["text"]
+    assert "\\bibliography{references,refs}" in main, "the library's refs.bib beside its own"
+    assert any("refs added" in n for n in out["notes"])
+    # its own .bib answers its own keys: not "missing", not copied into refs.bib
+    ms = writing.Manuscript(proj, out["id"])
+    assert writing.sync_bib(ms, lambda k: None)["missing"] == []
+    assert c.get("/api/writing", params={"m": out["id"]}).json()["own_keys"] == ["smith2020"]
+    pic = c.get("/api/writing", params={"m": out["id"]}).json()
+    assert {"path": "figures/Figure 1.png"}.items() <= next(
+        f for f in pic["files"] if f["path"].endswith(".png")).items(), "spaces in names are fine"
+
+
+def test_a_zip_with_one_folder_around_it_and_another_main_file(proj):
+    data = _zip({
+        "paper-src/paper.tex": "\\documentclass{article}\\begin{document}Hi\\end{document}\n",
+        "paper-src/sections/intro.tex": "Intro",
+        "paper-src/refs.bib": "@book{own, title={Mine}}\n",
+    })
+    out = writing.import_zip(proj, data, "", "paper-src.zip")
+    assert out["id"] == "paper-src"
+    assert {f["path"] for f in out["files"]} == {"main.tex", "sections/intro.tex", "refs.bib"}
+    assert any("paper.tex is the main file" in n for n in out["notes"])
+    ms = writing.Manuscript(proj, out["id"])
+    assert not writing.bib_is_ours(ms), "its own refs.bib"
+    writing.sync_bib(ms, lambda k: "@misc{x}")
+    assert "Mine" in writing.read(ms, "refs.bib"), "never written over"
+    writing.write(ms, "refs.bib", "@book{own, title={Edited}}\n")  # and the author may edit it
+    assert next(f for f in out["files"] if f["path"] == "refs.bib")["generated"] is False
+
+
+@pytest.mark.parametrize("files, says", [
+    ({"../evil.tex": "\\documentclass{article}"}, "can't be used"),
+    ({"notes.txt": "hi"}, "no .tex"),
+    ({"a.tex": "no class here"}, "\\documentclass"),
+    ({"sub/main2.tex": "\\documentclass{article}", "other.txt": "x"}, "in a folder"),
+])
+def test_a_zip_that_cant_be_a_manuscript_says_why_and_leaves_nothing(proj, files, says):
+    c = TestClient(create_app(proj))
+    r = c.post("/api/writing/import", content=_zip(files))
+    assert r.status_code == 422 and says in r.json()["detail"]
+    assert c.get("/api/writing").json()["manuscripts"] == []
+    assert c.post("/api/writing/import", content=b"not a zip").status_code == 422

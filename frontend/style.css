@@ -2460,6 +2460,15 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { min-heig
 #wr-compile-menu { padding: 0 7px; border-left: 1px solid color-mix(in srgb, var(--on-sel) 25%, transparent); }
 #wr-compile-menu svg { fill: none; stroke-width: 2.2; }
 .wr-cancel { font-size: var(--fs-s); color: var(--sel-text); }
+/* Import: below the templates, a dashed drop area. */
+.wr-import { width: 100%; margin-top: 4px; }
+.wr-import-btn { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 12px; width: 100%; padding: 14px 16px;
+  border: 1.5px dashed var(--line); border-radius: 12px; background: none; text-align: left; color: var(--text); }
+.wr-import-btn svg { grid-row: span 2; width: 22px; height: 22px; fill: none; stroke: var(--sel-text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wr-import-h { font-weight: 600; font-size: var(--fs-m); }
+.wr-import-p { font-size: var(--fs-s); color: var(--muted); }
+.wr-import-btn:hover, .wr-import.over .wr-import-btn { border-color: var(--sel); background: color-mix(in srgb, var(--sel) 8%, transparent); }
+.wr-import.busy { opacity: .6; pointer-events: none; }
 .wr-side-h { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px 12px; border-bottom: 1px solid var(--line); }
 .wr-side-title { flex: 1; font-size: var(--fs-s); font-weight: 600; color: var(--muted); }
 .wr-side-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
