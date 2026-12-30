@@ -339,6 +339,75 @@ def manuscripts(project: Any) -> list[dict[str, Any]]:
     return sorted(out, key=lambda m: -m["edited"])
 
 
+STATUS = "status.json"
+_CLASS = re.compile(r"^[ \t]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}", re.M)
+_pages_cache: dict[str, tuple[float, int]] = {}
+
+
+def _pages(pdf: Path) -> int:
+    """The PDF's page count (pypdf), remembered while the file stays the same."""
+    try:
+        mt = pdf.stat().st_mtime
+    except OSError:
+        return 0
+    hit = _pages_cache.get(str(pdf))
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        from pypdf import PdfReader
+
+        n = len(PdfReader(str(pdf)).pages)
+    except Exception:  # noqa: BLE001 - a half-written or broken PDF: no count
+        n = 0
+    _pages_cache[str(pdf)] = (mt, n)
+    return n
+
+
+def overview(project: Any) -> list[dict[str, Any]]:
+    """Every manuscript as a card on Writing's home page: what it is, how big, how
+    its last compile went, whether it changed since, and its versions."""
+    from . import writing_history  # its own module imports this one
+
+    out = []
+    for m in manuscripts(project):
+        ms = Manuscript(project, m["id"])
+        d = folder(ms)
+        main = (d / MAIN).read_text(encoding="utf-8", errors="replace")[:50_000]
+        cls = _CLASS.search(main)
+        pdf = d / BUILD_DIR / "main.pdf"
+        try:
+            status = json.loads((d / BUILD_DIR / STATUS).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            status = None
+        hist = writing_history._entries(ms)
+        named = ""
+        for p in hist[:200]:
+            try:
+                lab = writing_history._read(p).get("label")
+            except (OSError, ValueError):
+                continue
+            if lab:
+                named = lab
+                break
+        files = listing(ms)["files"]
+        out.append({
+            **m,
+            "class": cls.group(1).strip() if cls else "",
+            "tex": settings(ms)["tex"],
+            "pages": _pages(pdf) if pdf.is_file() else 0,
+            "pdf_at": pdf.stat().st_mtime if pdf.is_file() else None,
+            "stale": bool(pdf.is_file() and m["edited"] > pdf.stat().st_mtime + 1),
+            "status": status,
+            "words": (status or {}).get("words") if status else word_count(ms).get("total", 0),
+            "cites": len(cited_keys(ms)),
+            "files": sum(1 for f in files if f["kind"] == "text"),
+            "pictures": sum(1 for f in files if f["kind"] == "picture"),
+            "versions": len(hist),
+            "named": named,
+        })
+    return out
+
+
 def manuscript(project: Any, mid: str | None = None) -> Manuscript:
     """A manuscript by its id, or the last edited one; KeyError when there's none."""
     if mid:
@@ -765,9 +834,18 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     fresh = pdf.is_file() and (up_to_date or pdf.stat().st_mtime >= started - 1)
     ok = ok and not parsed["errors"] and fresh
     refs = references(project)
+    count = word_count(project)
+    # How the last compile went, for Writing's home page.
+    status = {"ok": ok, "errors": len(parsed["errors"]), "warnings": len(parsed["warnings"]),
+              "missing": len(bib["missing"]), "at": time.time(), "engine": label,
+              "words": count.get("total", 0)}
+    try:
+        (out / STATUS).write_text(json.dumps(status), encoding="utf-8")
+    except OSError:
+        pass
     return {"ok": ok, "engine": label, **parsed, "log": log_text[-8000:], **bib,
             "labels": sorted(set(labels_from_aux(out)) | set(refs["labels"])),
-            "refs_missing": refs["missing"], "count": word_count(project)}
+            "refs_missing": refs["missing"], "count": count}
 
 
 # ---- word count -----------------------------------------------------------------

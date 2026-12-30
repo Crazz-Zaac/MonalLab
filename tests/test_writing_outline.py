@@ -68,3 +68,32 @@ def test_find_in_every_file(ms, tmp_path):
                  ).status_code == 422
     o = c.get("/api/writing/outline", params={"m": ms.writing_id}).json()
     assert o["outline"][0]["title"] == "Introduction" and len(o["missing"]) == 2
+
+
+def test_the_home_page_has_a_card_per_manuscript(tmp_path, monkeypatch):
+    p = Project(tmp_path)
+    p.init()
+    c = TestClient(create_app(p))
+    assert c.get("/api/writing/overview").json()["manuscripts"] == []
+    a = c.post("/api/writing", json={"template": "ieee", "title": "Small models"}).json()["id"]
+    c.put("/api/writing/file", params={"m": a},
+          json={"path": "main.tex",
+                "text": "\\documentclass[conference]{IEEEtran}\\title{Small models}"
+                        "\\begin{document}One two three \\cite{x}.\\end{document}\n"})
+    from monallab.storage import writing_history
+    writing_history.snapshot(writing.Manuscript(p, a), "manual", label="Sent", force=True)
+    card = c.get("/api/writing/overview").json()["manuscripts"][0]
+    assert {k: card[k] for k in ("id", "title", "class", "tex", "pages", "status", "cites",
+                                 "files", "versions", "named", "stale")} == {
+        "id": "small-models", "title": "Small models", "class": "IEEEtran", "tex": "auto",
+        "pages": 0, "status": None, "cites": 1, "files": 2, "versions": 1, "named": "Sent",
+        "stale": False}
+    assert card["words"] == 3, "counted when there's no compile yet"
+    # after a compile: its outcome and pages
+    build = writing.folder(writing.Manuscript(p, a)) / writing.BUILD_DIR
+    build.mkdir(exist_ok=True)
+    import json
+    (build / writing.STATUS).write_text(json.dumps({"ok": False, "errors": 2, "warnings": 0,
+                                                   "missing": 1, "at": 1, "words": 3}))
+    card = c.get("/api/writing/overview").json()["manuscripts"][0]
+    assert card["status"]["errors"] == 2

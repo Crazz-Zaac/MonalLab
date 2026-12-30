@@ -2852,7 +2852,7 @@ function renderWritingNav(list) {
     const row = el("div", "nav-ms-row");
     const a = el("a", "navlink nav-sub nav-note nav-ms");
     a.setAttribute("href", "#/writing/" + encodeURIComponent(m.id));
-    if (currentView === "writing" && m.id === wr.id && !wr.creating) a.setAttribute("aria-current", "page");
+    if (currentView === "writing" && m.id === wr.id && !wr.creating && !wr.home) a.setAttribute("aria-current", "page");
     a.title = `${m.title}${m.pdf ? "" : " (not compiled yet)"}`;
     a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", m.title));
     const more = el("button", "nav-ms-more", "⋮");
@@ -2866,6 +2866,10 @@ function renderWritingNav(list) {
   }
   $("#nav-writing").textContent = wr.list.length > 1 ? String(wr.list.length) : "";
   const nw = $("#nav-writing-new");
+  const lk = document.querySelector('.navlink[data-view="writing"]');
+  if (lk && currentView === "writing") {
+    if (wr.home) lk.setAttribute("aria-current", "page"); else lk.setAttribute("aria-current", "true");
+  }
   if (currentView === "writing" && wr.creating) nw.setAttribute("aria-current", "page"); else nw.removeAttribute("aria-current");
 }
 
@@ -2907,16 +2911,111 @@ function wrMsMenu(button, m) {
         await api(`/api/writing?${q}`, { method: "DELETE" });
         setStatus(`“${m.title}” is in the Trash.`);
         await loadWritings();
+        if (currentView === "writing" && wr.home) { wrRenderHome(); return; }
         if (currentView === "writing" && m.id === wr.id) {
           await wrReset();
           const next = (wr.list || [])[0];
           wr.id = "";
-          location.hash = next ? "#/writing/" + encodeURIComponent(next.id) : "#/writing/new";
+          location.hash = next ? "#/writing" : "#/writing/new";
         }
       } catch (e) { setStatus("Couldn't delete it: " + e.message, "error"); }
     } },
   ]);
 }
+
+// ---- Writing's home ----------------------------------------------------------------
+async function wrRenderHome() {
+  let r;
+  try { r = await api("/api/writing/overview"); }
+  catch (e) { setStatus("Couldn't list the manuscripts: " + e.message, "error"); return; }
+  wr.overview = r.manuscripts || [];
+  renderWritingNav(wr.overview.map((m) => ({ id: m.id, title: m.title, pdf: !!m.pdf_at })));
+  if (!wr.overview.length) { location.hash = "#/writing/new"; return; }
+  const words = wr.overview.reduce((n, m) => n + (m.words || 0), 0);
+  $("#wr-home-sum").textContent = `${plural(wr.overview.length, "manuscript")} · ${words.toLocaleString()} words in all`;
+  wrDrawCards();
+}
+
+function wrDrawCards() {
+  const grid = $("#wr-home-grid");
+  grid.textContent = "";
+  const q = ($("#wr-home-q").value || "").trim().toLowerCase();
+  const sort = $("#wr-home-sort").value || "edited";
+  let list = wr.overview.filter((m) => !q || m.title.toLowerCase().includes(q) || m.id.includes(q));
+  if (sort === "title") list = list.slice().sort((a, b) => a.title.localeCompare(b.title));
+  else if (sort === "words") list = list.slice().sort((a, b) => (b.words || 0) - (a.words || 0));
+  if (!list.length) { grid.append(el("p", "wr-home-empty", "No manuscript has that in its title.")); return; }
+  const thumbs = [];
+  for (const m of list) {
+    const card = el("div", "wr-card");
+    card.setAttribute("role", "listitem");
+    const a = el("a", "wr-card-link");
+    a.setAttribute("href", "#/writing/" + encodeURIComponent(m.id));
+    const sheet = el("div", "wr-sheet");
+    if (m.pdf_at) thumbs.push({ m, sheet });
+    else sheet.append(el("span", "wr-sheet-none", "Not compiled yet"));
+    if (m.stale && m.pdf_at) sheet.append(el("span", "wr-sheet-flag", "Edited since"));
+    const tex = { pdflatex: "pdfLaTeX", xelatex: "XeLaTeX", lualatex: "LuaLaTeX" }[m.tex];
+    const facts = [`${(m.words || 0).toLocaleString()} words`, m.pages ? plural(m.pages, "page") : "", m.cites ? plural(m.cites, "citation") : ""]
+      .filter(Boolean).join(" · ");
+    // One status line: the worst thing first.
+    const st = m.status;
+    let state = ["", "Not compiled yet"];
+    if (st && !st.ok) state = ["bad", st.errors ? `${plural(st.errors, "error")} at the last compile` : "Didn't compile last time"];
+    else if (m.stale) state = ["stale", "Changed since the PDF"];
+    else if (st && st.missing) state = ["stale", `${plural(st.missing, "citation")} not in the library`];
+    else if (m.pdf_at) state = ["ok", `Compiled ${relTime(new Date(m.pdf_at * 1000).toISOString())}`];
+    a.append(sheet, el("span", "wr-card-t", m.title),
+      el("span", "wr-card-meta", [m.class, tex].filter(Boolean).join(" · ") || "LaTeX"),
+      el("span", "wr-card-meta", facts),
+      el("span", "wr-card-state " + state[0], state[1]),
+      el("span", "wr-card-meta", `Edited ${relTime(new Date(m.edited * 1000).toISOString())}${m.named ? ` · “${m.named}”` : ""}${m.versions ? ` · ${plural(m.versions, "version")}` : ""}`));
+    a.title = `Open “${m.title}”`;
+    const more = el("button", "nav-ms-more", "⋮");
+    more.type = "button";
+    more.setAttribute("aria-label", `More for ${m.title}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", (e) => { e.preventDefault(); wrMsMenu(more, { id: m.id, title: m.title, pdf: !!m.pdf_at }); });
+    a.addEventListener("contextmenu", (e) => { e.preventDefault(); wrMsMenu(more, { id: m.id, title: m.title, pdf: !!m.pdf_at }); });
+    card.append(a, more);
+    grid.append(card);
+  }
+  wrDrawThumbs(thumbs);
+}
+
+// The first page of each PDF, one after another (pdf.js), sized to its card.
+async function wrDrawThumbs(list) {
+  const ticket = (wr.thumbTicket || 0) + 1;
+  wr.thumbTicket = ticket;
+  for (const { m, sheet } of list) {
+    if (wr.thumbTicket !== ticket || !wr.home) return;
+    try {
+      const doc = await pdfjsLib.getDocument({ url: `/api/writing/pdf?m=${encodeURIComponent(m.id)}&t=${m.pdf_at}` }).promise;
+      const page = await doc.getPage(1);
+      const vp1 = page.getViewport({ scale: 1 });
+      const w = (sheet.clientWidth || 240) * (window.devicePixelRatio || 1);
+      const vp = page.getViewport({ scale: w / vp1.width });
+      const canvas = document.createElement("canvas");
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+      sheet.prepend(canvas);
+      doc.destroy();
+    } catch (e) { sheet.prepend(el("span", "wr-sheet-none", "The PDF couldn't be shown")); }
+  }
+}
+
+$("#wr-home-q").addEventListener("input", () => wrDrawCards());
+$("#wr-home-sort").addEventListener("change", () => wrDrawCards());
+$("#wr-home-new").addEventListener("click", () => { location.hash = "#/writing/new"; });
+$("#wr-home-import").addEventListener("click", () => $("#wr-import-file").click());
+$("#wr-home").addEventListener("dragover", (e) => { if (wrDragHas(e.dataTransfer, "Files")) e.preventDefault(); });
+$("#wr-home").addEventListener("drop", (e) => {
+  if (!wrDragHas(e.dataTransfer, "Files")) return;
+  e.preventDefault();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && /\.zip$/i.test(f.name)) wrImportZip(f); else setStatus("Drop a .zip here to import it as a manuscript.");
+});
 
 async function loadWritings() {
   try { renderWritingNav((await api("/api/writing?m=")).manuscripts); } catch (e) { /* comes with the page */ }
@@ -2998,6 +3097,7 @@ async function wrRenameManuscript(mid, title) {
       wrEdited();
     }
     await loadWritings();
+    if (wr.home && currentView === "writing") wrRenderHome();
   } catch (e) { setStatus("Couldn't rename it: " + e.message, "error"); }
 }
 $("#wr-h").addEventListener("click", wrEditTitle);
@@ -3029,19 +3129,34 @@ async function renderWritingView() {
   const want = parseRoute().id;
   wr.creating = want === "new";
   if (wr.proj !== pid) { await wrReset(); wr.proj = pid; wr.id = ""; }
+  const show = (sel, on) => { if (on) $(sel).removeAttribute("hidden"); else $(sel).setAttribute("hidden", ""); };
+  wr.home = !want;
+  show("#wr-home", wr.home);
+  if (wr.home) {
+    // Home: every manuscript; nothing open, so its edits are saved first.
+    await wrSaveNow();
+    for (const sel of ["#wr-empty", "#wr-body", "#wr-acts", "#wr-count"]) show(sel, false);
+    $("#wr-file").textContent = ""; $("#wr-state").textContent = "";
+    $("#wr-h").textContent = "Writing";
+    $("#wr-h").classList.remove("editable");
+    $("#wr-h").title = "";
+    document.title = `Writing · ${projView.active ? projName() + " · " : ""}MonalLab`;
+    await wrRenderHome();
+    return;
+  }
   let info;
   try { info = await api(`/api/writing?m=${encodeURIComponent(wr.creating ? "" : want || wr.id || "")}`); }
   catch (e) { setStatus("Couldn't open Writing: " + e.message, "error"); return; }
   if (want && !wr.creating && info.id !== want) {
-    // Asked for one that isn't there (deleted, or another project's).
-    info = await api("/api/writing?m=");
-    if (info.id) { location.replace("#/writing/" + encodeURIComponent(info.id)); return; }
+    // Asked for one that isn't there (deleted, or another project's): the list.
+    setStatus(`There's no manuscript “${want}” here.`);
+    location.hash = "#/writing";
+    return;
   }
   if (!wr.creating && info.exists && info.id !== wr.id) { await wrReset(); wr.id = info.id; }
   wr.info = info;
   renderWritingNav(info.manuscripts);
   const has = info.exists && !wr.creating;
-  const show = (sel, on) => { if (on) $(sel).removeAttribute("hidden"); else $(sel).setAttribute("hidden", ""); };
   show("#wr-empty", !has);
   show("#wr-body", has);
   show("#wr-acts", has);
@@ -4637,7 +4752,7 @@ async function wrDeleteThis() {
   if (await wrDeleteManuscript()) {
     const next = (wr.list || []).find((m) => m.id !== wr.id);
     wr.id = "";
-    location.hash = next ? "#/writing/" + encodeURIComponent(next.id) : "#/writing/new";
+    location.hash = next ? "#/writing" : "#/writing/new";
   }
 }
 

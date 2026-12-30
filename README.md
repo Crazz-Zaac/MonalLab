@@ -276,6 +276,11 @@ the left and the PDF on the right, **compiled on this computer**: nothing is sen
 anywhere. A manuscript from before (`writing/main.tex`) moves into a folder named for
 its title the first time Writing opens.
 
+- **Writing's home** (Writing in the menu): every manuscript of the project as a card, with
+  the first page of its PDF, its class and compiler, its words, pages and citations, and
+  one line on how it stands (compiled, an error at the last compile, changed since the
+  PDF, citations not in the library), when it was edited and its last named version.
+  Filter by title, sort, open, or ⋮ to rename, duplicate, export or delete.
 - Or **Import a .zip** (on the New writing page, or drop it there): an Overleaf download,
   arXiv sources or a co-author's folder. Build files are left out, a folder around
   everything is unwrapped, and its main file becomes `main.tex`. Its own `.bib` files stay
