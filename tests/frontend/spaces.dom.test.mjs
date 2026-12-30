@@ -27,7 +27,7 @@ test("one menu: Literature, Review, Experiments and Visualization, all in sight"
   const pages = (sec) => [...h.$$(`nav[aria-labelledby="${sec}"] .navlink[data-view]`)]
     .map((a) => a.querySelector("span").textContent);
   assert.deepEqual(pages("navsec-lit"), ["Papers", "Highlights"], "Papers is the home page");
-  assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map", "Notes"]);
+  assert.deepEqual(pages("navsec-review"), ["Topic map", "Synthesis table", "Argument map", "Notes", "Writing"]);
   assert.deepEqual([...h.$$("#space-experiments .navlink")].map((a) => a.getAttribute("href")),
     ["#/experiments", "#/datasets", "#/visualization/browse", "#/visualization/compare", "#/visualization/videos"]);
   assert.ok(h.$(".nav-top #proj-tile"), "the project switcher heads the menu");
