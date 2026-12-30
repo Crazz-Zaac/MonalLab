@@ -38,7 +38,8 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
       const cur = mss.find((x) => x.id === want) || mss[0];
       return ok({ exists: !!cur, id: cur ? cur.id : "", title: cur ? cur.title : "", manuscripts: mss.slice(),
         folder: "/lib/writing", pdf: false, engine, templates: TEMPLATES,
-        engine_info: { name: engine, synctex: !!engine }, dirs: cur ? dirs : [],
+        engine_info: { name: engine, synctex: !!engine }, dirs: cur ? dirs : [], tex: "auto",
+        tex_available: { pdflatex: true, xelatex: true, lualatex: false },
         files: cur ? Object.keys(db).map((p) => ({ path: p, kind: /\.png$/.test(p) ? "picture" : "text", size: 1, generated: p === "refs.bib" })) : [] });
     }
     if (path === "/api/writing" && m === "POST") {
@@ -54,6 +55,14 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
       return ok({ id: "structured-llm", files_in: 4, skipped: 2, notes: ["refs added to \\bibliography{…} in main.tex, so papers from your library can be cited"] });
     }
     if (path === "/api/writing/upload") { const p = decodeURIComponent(url.split("path=")[1]); db[p] = ""; return ok({ path: p }); }
+    if (path === "/api/writing/history" && m === "GET") return ok({ versions: [
+      { id: "20261230T200000000000Z", at: new Date(Date.now() - 60000).toISOString(), label: "", reason: "compile", files: 2, words: 120, changed: ["main.tex"], added: [], removed: [] },
+      { id: "20261230T190000000000Z", at: new Date(Date.now() - 3600000).toISOString(), label: "Sent to Christel", reason: "manual", files: 1, words: 100, changed: ["main.tex"], added: ["main.tex"], removed: [] }] });
+    if (path === "/api/writing/history" && m === "POST") return ok({ saved: true, version: {} });
+    if (path === "/api/writing/history/file") return ok({ path: "main.tex", text: "\\documentclass{article}\n\\begin{document}\nOld line.\n\\end{document}\n" });
+    if (path === "/api/writing/history/restore") return ok({ restored: ["main.tex"], from: "x" });
+    if (path === "/api/writing/settings") return ok({ tex: JSON.parse(opts.body).tex });
+    if (path === "/api/writing/count") return ok({ total: 1234, body: 1000, abstract: 150, captions: 84, sections: [{ title: "Intro", words: 600 }, { title: "Method", words: 400 }] });
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -523,4 +532,65 @@ test("QA: a \\\\cite after a word gets a tie; a quoted highlight goes on lines o
   cur = { line: 0, ch: 4 };
   h.run(`wrInsertBlock("\\\\begin{quote}x\\\\end{quote}\\n")`);
   assert.deepEqual(JSON.parse(JSON.stringify([cur, out])), [{ line: 0, ch: 8 }, "\n\\begin{quote}x\\end{quote}"], "after the line, not inside the sentence");
+});
+
+
+test("#253 History: versions newest first; compare one with now; restore asks, then restores", async () => {
+  const { h, raw } = await app();
+  await go(h, "#/writing");
+  h.$("#wr-ptab-history").click();
+  await h.settle(10);
+  const items = [...h.$$(".wr-hist-item")];
+  assert.equal(items.length, 2);
+  assert.match(items[0].textContent, /^Compiled1 min ago · \+20 words/);
+  assert.match(items[1].textContent, /^“Sent to Christel”/);
+  items[1].click();
+  await h.settle(10);
+  assert.ok(raw.some((x) => x.startsWith("GET /api/writing/history/file?m=paper&v=20261230T190000000000Z&path=main.tex")));
+  const lines = [...h.$$("#wr-diff .wr-d")].map((d) => d.className.replace("wr-d ", "") + ":" + d.textContent);
+  assert.ok(lines.includes("del:Old line."), "what's gone since");
+  assert.ok(lines.includes("add:Hello \\cite{kipf2017semi}."), "what's new since");
+  assert.equal(h.$("#wr-hist-stat").textContent, "Since then: 1 line added, 1 removed");
+  let asked = 0;
+  h.ctx.appConfirm = async () => { asked++; return true; };
+  h.$("#wr-hist-restore-file").click();
+  await h.settle(10);
+  assert.equal(asked, 1);
+  assert.ok(raw.includes("POST /api/writing/history/restore?m=paper&v=20261230T190000000000Z&path=main.tex"));
+  h.ctx.appPrompt = async () => "Before the rewrite";
+  h.$("#wr-hist-save").click();
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/history?m=paper"));
+});
+
+test("#253 the line diff folds long unchanged stretches", async () => {
+  const { h } = await app();
+  await go(h, "#/writing");
+  const ops = h.run(`wrDiff("a\\nb\\nc", "a\\nB\\nc\\nd")`).map((o) => o.t + o.s).join(" ");
+  assert.equal(ops, "=a -b +B =c +d");
+});
+
+test("#253 the compiler is chosen in Compile's menu; spell check is on and can be turned off; words and pages in the bar", async () => {
+  const { h, raw } = await app();
+  await go(h, "#/writing");
+  await h.settle(10);
+  assert.equal(h.$("#wr-count").textContent, "1,234 words");
+  h.$("#wr-count").click();
+  const labels = [...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent);
+  assert.deepEqual(labels, ["1,234 words in all", "Intro", "Method"]);
+  h.$("#wr-count").click();
+  h.$("#wr-compile-menu").click();
+  const items = [...h.$$(".nb-menu .nb-menu-item")];
+  assert.deepEqual(items.slice(2).map((b) => b.querySelector(".nb-menu-label").textContent),
+    ["✓ Compiler: Default", "Compiler: pdfLaTeX", "Compiler: XeLaTeX", "Compiler: LuaLaTeX"]);
+  assert.equal(items[5].disabled, true, "LuaLaTeX isn't installed here");
+  items[4].click();
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/settings?m=paper"));
+  assert.ok(raw.includes("POST /api/writing/compile?m=paper&clean=true"), "compiled again with it");
+  assert.equal(h.$("#view-writing .wr-plain").getAttribute("spellcheck"), "true");
+  h.$("#wr-more").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("✓ Spell check")).click();
+  assert.equal(h.$("#view-writing .wr-plain").getAttribute("spellcheck"), "false");
+  assert.equal(h.ctx.localStorage.getItem("monallab.writing.spell"), "0");
 });

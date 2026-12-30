@@ -2778,6 +2778,8 @@ function wrMakeEditor(host) {
   if (typeof CodeMirror !== "undefined") {
     const cm = CodeMirror(host, { mode: "stex", lineNumbers: true, lineWrapping: true, matchBrackets: true,
       autoCloseBrackets: "{}[]()", styleActiveLine: true, indentUnit: 2, tabSize: 2,
+      // The browser's spell checker, in its language: on words, not on LaTeX (below).
+      inputStyle: "contenteditable", spellcheck: wr.spell !== false,
       extraKeys: { "Ctrl-S": () => wrCompileNow(), "Cmd-S": () => wrCompileNow(), "Ctrl-Enter": () => wrToPdf(),
         "Cmd-Enter": () => wrToPdf(), "Ctrl-Space": (c) => wrHint(c, true), "Ctrl-F": "findPersistent",
         "Cmd-F": "findPersistent", "Alt-G": "jumpToLine" } });
@@ -2787,6 +2789,11 @@ function wrMakeEditor(host) {
       if (!wrDragHas(e.dataTransfer, WR_DRAG) && !wrDragHas(e.dataTransfer, "Files")) return;
       e.preventDefault(); // CodeMirror leaves it to us
       wrDropOnSource(e, c.coordsChar({ left: e.clientX, top: e.clientY }, "window"));
+    });
+    // Commands, environment names, keys, labels, maths and comments aren't words.
+    cm.on("renderLine", (c, line, elt) => {
+      elt.querySelectorAll(".cm-tag, .cm-keyword, .cm-builtin, .cm-atom, .cm-bracket, .cm-comment, .cm-number, .cm-variable-2, .cm-def, .cm-string")
+        .forEach((n) => n.setAttribute("spellcheck", "false"));
     });
     // Double-click a line: its place in the PDF (the word stays selected).
     cm.on("dblclick", () => setTimeout(() => wrToPdf({ quiet: true }), 0));
@@ -2807,7 +2814,7 @@ function wrMakeEditor(host) {
     };
   }
   const ta = el("textarea", "wr-plain");
-  ta.setAttribute("spellcheck", "false");
+  ta.setAttribute("spellcheck", String(wr.spell !== false));
   ta.setAttribute("aria-label", "LaTeX source");
   ta.addEventListener("input", wrEdited);
   ta.addEventListener("dblclick", () => wrToPdf({ quiet: true }));
@@ -3012,6 +3019,9 @@ async function wrReset() {
   $("#wr-pdf").textContent = "";
   $("#wr-problems").textContent = "";
   $("#wr-log").textContent = "";
+  wr.count = null; wr.version = null; wr.versions = [];
+  $("#wr-count").setAttribute("hidden", "");
+  $("#wr-hist-diff").setAttribute("hidden", "");
   $("#wr-badge").setAttribute("hidden", "");
   wrShowTab("pdf");
 }
@@ -3058,6 +3068,7 @@ async function renderWritingView() {
   if (!wr.info.files.some((f) => f.path === wr.file)) wr.file = "main.tex";
   if (!wr.dirty) await wrOpen(wr.file);
   wr.editor.refresh();
+  if (!wr.count) api(`/api/writing/count?${wrM()}`).then((c) => { wr.count = c; wrShowCount(); }).catch(() => {});
   if (wr.info.pdf && !wr.pdf) wrShowPdf();
   else if (!wr.info.pdf && !wr.compiling && wr.info.engine) wrCompileNow();
 }
@@ -3457,6 +3468,8 @@ async function wrCompileNow(opts = {}) {
   try {
     wr.result = await api(`/api/writing/compile?${wrM()}${opts.clean ? "&clean=true" : ""}`, { method: "POST" });
     if (wr.result && wr.result.labels) wr.labels = wr.result.labels;
+    if (wr.result && wr.result.count) { wr.count = wr.result.count; wrShowCount(); }
+    if (wr.tab === "history") wrLoadHistory();
     const listed = (wr.list || []).find((m) => m.id === wr.id);
     if (listed && wr.result && wr.result.ok && !listed.pdf) loadWritings(); // no stale "not compiled yet"
     wr.lastCompile = Date.now();
@@ -3550,17 +3563,164 @@ function wrShowProblems() {
 function wrShowTab(tab) {
   wr.tab = tab;
   if (wr.layout && !wr.layout.pdf) wrTogglePane("pdf");
-  for (const [t, panel] of [["pdf", "#wr-pdf"], ["problems", "#wr-problems"], ["log", "#wr-logview"]]) {
+  for (const [t, panel] of [["pdf", "#wr-pdf"], ["problems", "#wr-problems"], ["log", "#wr-logview"], ["history", "#wr-history"]]) {
     $("#wr-ptab-" + t).setAttribute("aria-selected", String(t === tab));
     if (t === tab) $(panel).removeAttribute("hidden"); else $(panel).setAttribute("hidden", "");
   }
   $("#wr-pdfbar").classList.toggle("tab-other", tab !== "pdf");
   if (tab === "pdf" && wr.layout) wrRefitSoon();
   if (tab === "log") { const v = $("#wr-logview"); v.scrollTop = v.scrollHeight; } // the end is where TeX stopped
+  if (tab === "history") wrLoadHistory();
 }
 $("#wr-ptab-pdf").addEventListener("click", () => wrShowTab("pdf"));
 $("#wr-ptab-problems").addEventListener("click", () => wrShowTab("problems"));
 $("#wr-ptab-log").addEventListener("click", () => wrShowTab("log"));
+$("#wr-ptab-history").addEventListener("click", () => wrShowTab("history"));
+
+// ---- History (#253): the manuscript's versions, compared with now, restored ----
+const WR_REASON = { compile: "Compiled", manual: "Saved", "before restore": "Before a restore" };
+async function wrLoadHistory() {
+  const list = $("#wr-hist-list");
+  try { wr.versions = (await api(`/api/writing/history?${wrM()}`)).versions || []; }
+  catch (e) { list.textContent = ""; list.append(el("li", "wr-hist-empty", "Couldn't read the history: " + e.message)); return; }
+  list.textContent = "";
+  if (!wr.versions.length) {
+    list.append(el("li", "wr-hist-empty", "No versions yet. One is kept after a compile when the text changed, or save one now."));
+    $("#wr-hist-diff").setAttribute("hidden", "");
+    return;
+  }
+  wr.versions.forEach((v, i) => {
+    const li = el("li");
+    const b = el("button", "wr-hist-item");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(v.id === wr.version));
+    const what = v.label ? `“${v.label}”` : (WR_REASON[v.reason] || (v.reason ? v.reason[0].toUpperCase() + v.reason.slice(1) : "A version"));
+    const older = wr.versions[i + 1];
+    const dw = older ? v.words - older.words : 0;
+    const files = [...(v.changed || [])].filter((f) => !(v.added || []).includes(f));
+    const parts = [...files, ...(v.added || []).map((f) => "+" + f), ...(v.removed || []).map((f) => "−" + f)];
+    b.append(el("span", "wr-hist-what" + (v.label ? " named" : ""), what),
+      el("span", "wr-hist-when", relTime(v.at)),
+      el("span", "wr-hist-files", parts.length ? parts.join(", ") : `${plural(v.files, "file")}, as before`));
+    if (dw) b.querySelector(".wr-hist-when").textContent += ` · ${dw > 0 ? "+" : "−"}${Math.abs(dw).toLocaleString()} words`;
+    b.title = new Date(v.at).toLocaleString();
+    b.addEventListener("click", () => wrPickVersion(v.id));
+    li.append(b);
+    list.append(li);
+  });
+  if (wr.version && wr.versions.some((v) => v.id === wr.version)) wrShowDiff();
+}
+
+async function wrPickVersion(id) {
+  wr.version = id;
+  $("#wr-hist-list").querySelectorAll(".wr-hist-item").forEach((b, i) =>
+    b.setAttribute("aria-pressed", String(wr.versions[i] && wr.versions[i].id === id)));
+  const v = wr.versions.find((x) => x.id === id);
+  // The files to compare: the open one first, then those that changed.
+  const sel = $("#wr-hist-file");
+  sel.textContent = "";
+  const names = [...new Set([wr.file, ...(v.changed || []), ...(v.removed || []), ...wr.info.files.filter((f) => f.kind === "text" && !f.generated).map((f) => f.path)])];
+  for (const n of names) { const o = el("option", null, n); o.value = n; sel.append(o); }
+  sel.value = (v.changed || []).includes(wr.file) || !(v.changed || []).length ? wr.file : v.changed[0];
+  await wrShowDiff();
+}
+
+// A line diff (longest common subsequence), with long unchanged stretches folded.
+function wrDiff(a, b) {
+  const A = a.split("\n"), B = b.split("\n");
+  let s = 0;
+  while (s < A.length && s < B.length && A[s] === B[s]) s++;
+  let e = 0;
+  while (e < A.length - s && e < B.length - s && A[A.length - 1 - e] === B[B.length - 1 - e]) e++;
+  const a2 = A.slice(s, A.length - e), b2 = B.slice(s, B.length - e);
+  const mid = [];
+  if (a2.length * b2.length > 4e6) {
+    a2.forEach((x) => mid.push({ t: "-", s: x }));
+    b2.forEach((x) => mid.push({ t: "+", s: x }));
+  } else {
+    const n = a2.length, m = b2.length;
+    const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+      L[i][j] = a2[i] === b2[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a2[i] === b2[j]) { mid.push({ t: "=", s: a2[i] }); i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) mid.push({ t: "-", s: a2[i++] });
+      else mid.push({ t: "+", s: b2[j++] });
+    }
+    while (i < n) mid.push({ t: "-", s: a2[i++] });
+    while (j < m) mid.push({ t: "+", s: b2[j++] });
+  }
+  return [...A.slice(0, s).map((x) => ({ t: "=", s: x })), ...mid, ...A.slice(A.length - e).map((x) => ({ t: "=", s: x }))];
+}
+
+async function wrShowDiff() {
+  const box = $("#wr-diff");
+  const path = $("#wr-hist-file").value;
+  $("#wr-hist-diff").removeAttribute("hidden");
+  box.textContent = "";
+  let then = null, now = null;
+  try {
+    then = (await api(`/api/writing/history/file?${wrM()}&v=${encodeURIComponent(wr.version)}&path=${encodeURIComponent(path)}`)).text;
+    if (path === wr.file && wr.editor) now = wr.editor.get();
+    else if (wr.info.files.some((f) => f.path === path)) now = (await api(`/api/writing/file?${wrM()}&path=${encodeURIComponent(path)}`)).text;
+  } catch (e) { box.append(el("p", "wr-hist-empty", "Couldn't compare: " + e.message)); return; }
+  const ops = wrDiff(then == null ? "" : then, now == null ? "" : now);
+  const add = ops.filter((o) => o.t === "+").length, del = ops.filter((o) => o.t === "-").length;
+  $("#wr-hist-stat").textContent = then == null ? "Not in that version: all of it is new since"
+    : now == null ? "Gone since that version" : add + del ? `Since then: ${plural(add, "line")} added, ${del} removed` : "No change since then";
+  $("#wr-hist-restore-file").disabled = then == null || (!add && !del);
+  // Unchanged stretches longer than 6 lines fold to their first and last 2.
+  for (let k = 0; k < ops.length;) {
+    if (ops[k].t !== "=") { box.append(el("span", "wr-d " + (ops[k].t === "+" ? "add" : "del"), ops[k].s || " ")); k++; continue; }
+    let r = k;
+    while (r < ops.length && ops[r].t === "=") r++;
+    const run = ops.slice(k, r);
+    if (run.length > 6) {
+      const head = k === 0 ? [] : run.slice(0, 2), tail = r === ops.length ? [] : run.slice(-2);
+      head.forEach((o) => box.append(el("span", "wr-d same", o.s || " ")));
+      box.append(el("span", "wr-d gap", `⋯ ${run.length - head.length - tail.length} unchanged lines`));
+      tail.forEach((o) => box.append(el("span", "wr-d same", o.s || " ")));
+    } else run.forEach((o) => box.append(el("span", "wr-d same", o.s || " ")));
+    k = r;
+  }
+  const first = box.querySelector(".wr-d.add, .wr-d.del");
+  if (first && first.scrollIntoView) first.scrollIntoView({ block: "center" });
+}
+
+async function wrRestore(all) {
+  const v = wr.versions.find((x) => x.id === wr.version);
+  const path = $("#wr-hist-file").value;
+  const when = new Date(v.at).toLocaleString();
+  if (!await appConfirm({ title: all ? `Restore everything as it was on ${when}?` : `Restore ${path} as it was on ${when}?`,
+    message: "What's there now is kept as a version first, so this can be undone from History. Files made since stay.",
+    ok: "Restore" })) return;
+  try {
+    await wrSaveNow();
+    const r = await api(`/api/writing/history/restore?${wrM()}&v=${encodeURIComponent(v.id)}${all ? "" : "&path=" + encodeURIComponent(path)}`, { method: "POST" });
+    if (r.restored.includes(wr.file)) { wr.dirty = false; await wrOpen(wr.file); }
+    await wrRefreshFiles();
+    setStatus(`${all ? plural(r.restored.length, "file") : path} restored as on ${when}.`);
+    await wrLoadHistory();
+    wrCompileNow();
+  } catch (e) { setStatus("Couldn't restore it: " + e.message, "error"); }
+}
+
+async function wrSaveVersion() {
+  const label = await appPrompt({ title: "Save a version", label: "A name for it (e.g. Sent to my supervisor)", value: "", ok: "Save" });
+  if (label == null) return;
+  try {
+    await wrSaveNow();
+    const r = await api(`/api/writing/history?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }) });
+    setStatus(r.saved ? `Saved the version “${label}”.` : "Nothing to save: no text yet.");
+    await wrLoadHistory();
+  } catch (e) { setStatus("Couldn't save it: " + e.message, "error"); }
+}
+$("#wr-hist-save").addEventListener("click", wrSaveVersion);
+$("#wr-hist-file").addEventListener("change", wrShowDiff);
+$("#wr-hist-restore-file").addEventListener("click", () => wrRestore(false));
+$("#wr-hist-restore-all").addEventListener("click", () => wrRestore(true));
 $("#wr-state").addEventListener("click", () => { if ($("#wr-state").classList.contains("link")) wrShowTab("problems"); });
 
 // \cite{…} keys not in the library: underlined.
@@ -3972,10 +4132,37 @@ async function wrDrawPages() {
   wrPdfBar();
 }
 
+// Words and pages in the bar; the breakdown on a click.
+function wrShowCount() {
+  const b = $("#wr-count"), c = wr.count;
+  if (!c || c.total == null) { b.setAttribute("hidden", ""); return; }
+  const pages = wr.pages.length;
+  b.textContent = `${c.total.toLocaleString()} words${pages ? ` · ${plural(pages, "page")}` : ""}`;
+  b.removeAttribute("hidden");
+}
+$("#wr-count").addEventListener("click", () => {
+  const b = $("#wr-count"), c = wr.count;
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  if (!c) return;
+  const goTo = (title) => () => {
+    // To that section's heading, in the open file when it's there.
+    if (!wr.editor) return;
+    const lines = wr.editor.get().split("\n");
+    const at = lines.findIndex((l) => new RegExp(`\\\\(?:chapter|section)\\*?(\\[[^\\]]*\\])?\\{${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(l));
+    if (at >= 0) wr.editor.go(at + 1); else setStatus(`“${title}” is in another file.`);
+  };
+  openNbMenu(b, [
+    { label: `${c.total.toLocaleString()} words in all`, hint: `Abstract ${c.abstract.toLocaleString()} · body ${c.body.toLocaleString()} · captions ${c.captions.toLocaleString()}${wr.pages.length ? ` · ${plural(wr.pages.length, "page")}` : ""}. Without commands, maths, comments or references.`, fn: () => {} },
+    { sep: true },
+    ...c.sections.map((sct) => ({ label: sct.title, hint: `${sct.words.toLocaleString()} words`, fn: goTo(sct.title) })),
+  ]);
+});
+
 // The bar over the PDF: which page is in view, the zoom, download and open.
 function wrPdfBar() {
   const has = wr.pages.length > 0;
   $("#wr-pdfbar").classList.toggle("off", !has); // only the PDF's own tools go grey
+  wrShowCount();
   $("#wr-pg-n").textContent = has ? `/ ${wr.pages.length}` : "/ –";
   const z = wr.zoom || "width";
   $("#wr-zoom").textContent = z === "width" ? "Fit width" : z === "page" ? "Fit page" : `${Math.round(z * 100)}%`;
@@ -4114,6 +4301,14 @@ function wrMoreMenu() {
     } },
     { sep: true },
     { label: "New writing…", hint: "Another manuscript beside this one: a template, or a .zip to import", fn: () => { location.hash = "#/writing/new"; } },
+    { label: `${wr.spell !== false ? "✓ " : ""}Spell check`, hint: "The browser's, in its language; LaTeX is left alone", fn: () => {
+      wr.spell = wr.spell === false;
+      try { localStorage.setItem("monallab.writing.spell", wr.spell ? "1" : "0"); } catch (e) { /* storage blocked */ }
+      if (wr.editor && wr.editor.kind === "cm") wr.editor.cm.setOption("spellcheck", wr.spell);
+      else if (wr.editor) wr.editor.ta.setAttribute("spellcheck", String(wr.spell));
+      setStatus(`Spell check ${wr.spell ? "on" : "off"}.`);
+    } },
+    { label: "Save a version…", hint: "A named point to come back to, in History", fn: wrSaveVersion },
     { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
     { label: "Delete this manuscript…", hint: "To the Trash, where you can restore it", fn: wrDeleteThis, danger: true },
@@ -4222,9 +4417,27 @@ $("#wr-compile-menu").addEventListener("click", () => {
     { sep: true },
     { label: "Clean build and compile", hint: "Without the old .aux, .bbl…: for an error that stays after its fix",
       fn: () => wrCompileNow({ clean: true }) },
+    { sep: true },
+    ...[["auto", "Default", `As found here: ${(wr.info.engine_info && wr.info.engine_info.name) || "none"}`],
+      ["pdflatex", "pdfLaTeX", "The usual one"],
+      ["xelatex", "XeLaTeX", "Your fonts by name (fontspec), Unicode"],
+      ["lualatex", "LuaLaTeX", "fontspec too, and Lua"]].map(([id, name, hint]) => {
+      const can = id === "auto" || (wr.info.tex_available || {})[id];
+      return { label: `${(wr.info.tex || "auto") === id ? "✓ " : ""}Compiler: ${name}`, hint: can ? hint : `${name} isn't installed here`,
+        disabled: !can, fn: () => wrSetTex(id) };
+    }),
   ]);
 });
 $("#wr-figure").addEventListener("click", () => wrPickPicture("figures"));
+async function wrSetTex(tex) {
+  try {
+    const r = await api(`/api/writing/settings?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tex }) });
+    wr.info.tex = r.tex;
+    setStatus(`This manuscript compiles with ${{ auto: "the default compiler", pdflatex: "pdfLaTeX", xelatex: "XeLaTeX", lualatex: "LuaLaTeX" }[r.tex]} now.`);
+    wrCompileNow({ clean: true });
+  } catch (e) { setStatus("Couldn't change it: " + e.message, "error"); }
+}
 $("#nav-writing-fold").addEventListener("click", () => {
   const g = $("#nav-writing-group"), open = !g.hasAttribute("hidden");
   if (open) g.setAttribute("hidden", ""); else g.removeAttribute("hidden");
@@ -4237,6 +4450,7 @@ try {
     $("#nav-writing-fold").setAttribute("aria-expanded", "false");
   }
   wr.auto = localStorage.getItem("monallab.writing.auto") !== "0";
+  wr.spell = localStorage.getItem("monallab.writing.spell") !== "0";
 } catch (e) { wr.auto = true; }
 $("#wr-new-file").addEventListener("click", () => wrNewFile(""));
 $("#wr-new-folder").addEventListener("click", () => wrNewFolder(""));

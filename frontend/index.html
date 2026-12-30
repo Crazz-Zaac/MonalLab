@@ -558,6 +558,7 @@
           <input type="text" class="wr-h-edit" id="wr-h-edit" aria-label="The manuscript's title" hidden />
           <span class="wr-file" id="wr-file"></span>
           <span class="wr-state" id="wr-state" aria-live="polite"></span>
+          <button type="button" class="wr-count" id="wr-count" aria-haspopup="menu" aria-expanded="false" title="Words and pages: click for the breakdown" hidden></button>
           <span class="spacer"></span>
           <span class="wr-acts" id="wr-acts" hidden>
             <span class="wr-seg wr-panes" role="group" aria-label="Show panes">
@@ -620,6 +621,7 @@
                 <button type="button" role="tab" id="wr-ptab-pdf" aria-selected="true" aria-controls="wr-pdf">PDF</button>
                 <button type="button" role="tab" id="wr-ptab-problems" aria-selected="false" aria-controls="wr-problems">Problems<span class="wr-badge" id="wr-badge" hidden></span></button>
                 <button type="button" role="tab" id="wr-ptab-log" aria-selected="false" aria-controls="wr-logview">Log</button>
+                <button type="button" role="tab" id="wr-ptab-history" aria-selected="false" aria-controls="wr-history">History</button>
               </span>
               <span class="wr-pdf-only wr-pg"><input type="text" id="wr-pg-in" inputmode="numeric" aria-label="Page" value="–" /><span id="wr-pg-n">/ –</span></span>
               <span class="spacer"></span>
@@ -635,6 +637,23 @@
             <div class="wr-pdf" id="wr-pdf" role="tabpanel" aria-label="The compiled PDF (click to go to its source)"></div>
             <div class="wr-problems" id="wr-problems" role="tabpanel" aria-label="Problems" hidden></div>
             <div class="wr-logview" id="wr-logview" role="tabpanel" aria-label="The compile log" hidden><pre class="wr-log" id="wr-log"></pre></div>
+            <div class="wr-history" id="wr-history" role="tabpanel" aria-label="Versions" hidden>
+              <div class="wr-hist-bar">
+                <button type="button" id="wr-hist-save">Save a version…</button>
+                <span class="wr-hist-note">Kept on this computer: after a compile when the text changed, and before a restore, a delete or a rename.</span>
+              </div>
+              <ol class="wr-hist-list" id="wr-hist-list" aria-label="Versions, newest first"></ol>
+              <div class="wr-hist-diff" id="wr-hist-diff" hidden>
+                <div class="wr-hist-head">
+                  <select id="wr-hist-file" aria-label="The file to compare"></select>
+                  <span class="wr-hist-stat" id="wr-hist-stat"></span>
+                  <span class="spacer"></span>
+                  <button type="button" id="wr-hist-restore-file">Restore this file</button>
+                  <button type="button" id="wr-hist-restore-all">Restore everything</button>
+                </div>
+                <div class="wr-diff" id="wr-diff" aria-label="Lines removed since that version, and added"></div>
+              </div>
+            </div>
           </div>
         </div>
         <input type="file" id="wr-upload" hidden />

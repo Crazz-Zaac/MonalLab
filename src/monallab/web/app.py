@@ -465,6 +465,14 @@ class WritingNewIn(BaseModel):
     title: str | None = None
 
 
+class WritingVersionIn(BaseModel):
+    label: str = ""
+
+
+class WritingSettingsIn(BaseModel):
+    tex: str
+
+
 class WritingTitleIn(BaseModel):
     title: str
 
@@ -955,6 +963,70 @@ def create_app(project: Project | None = None) -> FastAPI:
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    def _snap(ms: Any, reason: str, force: bool = False) -> None:
+        """A snapshot for History; never in the way of what was asked."""
+        from ..storage import writing_history
+
+        try:
+            writing_history.snapshot(ms, reason, force=force)
+        except Exception:  # noqa: BLE001 - history is best effort
+            pass
+
+    @app.get("/api/writing/history")
+    def writing_history_list(m: str = "") -> dict[str, Any]:
+        """The manuscript's versions, newest first, with what changed in each."""
+        from ..storage import writing_history
+
+        return {"versions": writing_history.listing(_ms(m))}
+
+    @app.post("/api/writing/history")
+    def writing_history_save(body: WritingVersionIn, m: str = "") -> dict[str, Any]:
+        """Save a version now, with a name."""
+        from ..storage import writing_history
+
+        try:
+            got = writing_history.snapshot(_ms(m), "manual", label=body.label or "", force=True)
+        except writing_history.HistoryError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        return {"saved": got is not None, "version": got}
+
+    @app.get("/api/writing/history/file")
+    def writing_history_file(v: str, path: str, m: str = "") -> dict[str, Any]:
+        """A file as it was in a version (text null: it wasn't there)."""
+        from ..storage import writing_history
+
+        try:
+            return {"path": path, "text": writing_history.file_at(_ms(m), v, path)}
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such version") from e
+
+    @app.post("/api/writing/history/restore")
+    def writing_history_restore(v: str, path: str = "", m: str = "") -> dict[str, Any]:
+        """Put back a file (or all of them) as in a version; what's there now is
+        kept as a version first."""
+        from ..storage import writing_history
+
+        try:
+            return writing_history.restore(_ms(m), v, path or None)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such version or file") from e
+        except writing_history.HistoryError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.post("/api/writing/settings")
+    def writing_settings(body: WritingSettingsIn, m: str = "") -> dict[str, Any]:
+        """A manuscript's TeX engine: auto, pdflatex, xelatex or lualatex."""
+        wr = _wr()
+        try:
+            return wr.set_settings(_ms(m), body.tex)
+        except wr.WritingError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/count")
+    def writing_count(m: str = "") -> dict[str, Any]:
+        """The manuscript's words: total, abstract, body, captions, per section."""
+        return _wr().word_count(_ms(m))
+
     @app.post("/api/writing/title")
     def writing_title(body: WritingTitleIn, m: str = "") -> dict[str, Any]:
         """Rename a manuscript: its \\title, and its folder and address to match."""
@@ -1007,7 +1079,9 @@ def create_app(project: Project | None = None) -> FastAPI:
 
         wr = _wr()
         try:
-            return trash_mod.delete_writing(_ms(m), path)
+            ms = _ms(m)
+            _snap(ms, "before deleting " + path, force=True)
+            return trash_mod.delete_writing(ms, path)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no file {path}") from e
         except wr.WritingError as e:
@@ -1037,7 +1111,9 @@ def create_app(project: Project | None = None) -> FastAPI:
     def writing_rename(body: WritingRenameIn, m: str = "") -> dict[str, Any]:
         wr = _wr()
         try:
-            return {"path": wr.rename(_ms(m), body.src, body.dst)}
+            ms = _ms(m)
+            _snap(ms, f"before renaming {body.src}", force=True)
+            return {"path": wr.rename(ms, body.src, body.dst)}
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a name here: {e.args[0]}") from e
         except wr.WritingError as e:
@@ -1052,7 +1128,9 @@ def create_app(project: Project | None = None) -> FastAPI:
             ms = _ms(m)
             if clean:
                 wr.clean_build(ms)
-            return wr.compile_pdf(ms, _bib_lookup())
+            out = wr.compile_pdf(ms, _bib_lookup())
+            _snap(ms, "compile")  # the text as compiled, for History
+            return out
         except KeyError as e:
             raise HTTPException(status_code=404, detail="no manuscript yet") from e
         except wr.WritingError as e:

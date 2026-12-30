@@ -15,6 +15,7 @@ whichever is found first: nothing leaves the machine.
 from __future__ import annotations
 
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -147,7 +148,8 @@ def duplicate(project: Any) -> str:
     src = folder(project)
     title = (title_of(src) or getattr(project, "writing_id", "paper")) + " (copy)"
     mid = new_id(project, title)
-    shutil.copytree(src, root(project) / mid, ignore=shutil.ignore_patterns(BUILD_DIR, "*.tmp"))
+    shutil.copytree(src, root(project) / mid,
+                    ignore=shutil.ignore_patterns(BUILD_DIR, ".history", "*.tmp"))
     copy = Manuscript(project, mid)
     try:
         set_title(copy, title)
@@ -270,6 +272,12 @@ def import_zip(project: Any, data: bytes, title: str = "", filename: str = "") -
     if not gi.is_file() or f"{BUILD_DIR}/" not in gi.read_text(encoding="utf-8", errors="replace"):
         with gi.open("a", encoding="utf-8") as f:
             f.write(f"{BUILD_DIR}/\n")
+    # Fonts by name or Unicode maths: pdfLaTeX can't; XeLaTeX can.
+    if re.search(r"\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(fontspec|unicode-math|polyglossia)\b",
+                 (d / MAIN).read_text(encoding="utf-8", errors="replace")):
+        (d / SETTINGS).write_text(json.dumps({"tex": "xelatex"}, indent=1) + "\n", encoding="utf-8")
+        notes.append("it uses fontspec or unicode-math: it compiles with XeLaTeX "
+                     "(Compile's menu has the choice)")
     return {**listing(ms), "notes": notes, "files_in": len(rels), "skipped": skipped}
 
 
@@ -403,6 +411,8 @@ def listing(project: Any) -> dict[str, Any]:
             "title": title_of(d) if exists(project) else "",
             # keys its own .bib files define: cited fine, though not in the library
             "own_keys": sorted(own_bib_keys(project))[:5000] if exists(project) else [],
+            "tex": settings(project)["tex"] if exists(project) else "auto",
+            "tex_available": tex_available(),
             "folder": str(d), "files": files, "dirs": dirs,
             "pdf": pdf.is_file(), "engine": eng,
             "templates": [{"id": k, "name": v["name"], "hint": v["hint"],
@@ -572,6 +582,38 @@ def sync_bib(project: Any, lookup: Any) -> dict[str, Any]:
     return {"cited": keys, "missing": missing}
 
 
+SETTINGS = ".monallab.json"
+TEX_ENGINES = {"pdflatex": ("pdfLaTeX", "-pdf"), "xelatex": ("XeLaTeX", "-xelatex"),
+               "lualatex": ("LuaLaTeX", "-lualatex")}
+
+
+def settings(project: Any) -> dict[str, Any]:
+    """A manuscript's own settings: its TeX engine ("auto": as found on this computer)."""
+    p = folder(project) / SETTINGS
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    tex = data.get("tex") if data.get("tex") in TEX_ENGINES else "auto"
+    return {"tex": tex}
+
+
+def set_settings(project: Any, tex: str) -> dict[str, Any]:
+    if tex != "auto" and tex not in TEX_ENGINES:
+        raise WritingError(f"no TeX engine {tex}")
+    if tex != "auto" and not shutil.which(tex) and not shutil.which("tectonic"):
+        raise WritingError(f"{TEX_ENGINES[tex][0]} isn't installed on this computer")
+    p = folder(project) / SETTINGS
+    p.write_text(json.dumps({"tex": tex}, indent=1) + "\n", encoding="utf-8")
+    return settings(project)
+
+
+def tex_available() -> dict[str, bool]:
+    """Which TeX engines can be chosen here (Tectonic runs XeTeX for any of them)."""
+    tect = bool(shutil.which("tectonic"))
+    return {k: bool(shutil.which(k)) or (tect and k == "xelatex") for k in TEX_ENGINES}
+
+
 def engine() -> dict[str, Any]:
     """The compiler found on this computer, in order of preference."""
     for name in ("tectonic", "latexmk", "pdflatex"):
@@ -665,10 +707,22 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     d = folder(project)
     out = d / BUILD_DIR
     out.mkdir(exist_ok=True)
+    tex = settings(project)["tex"]
+    label = eng["name"]
+    if tex != "auto" and not (eng["name"] == "tectonic" and tex == "xelatex"):
+        # A chosen engine: through latexmk when it's here, else the engine itself.
+        if not shutil.which(tex):
+            raise WritingError(f"{TEX_ENGINES[tex][0]} isn't installed on this computer: "
+                               "choose another in Compile's menu")
+        mk = shutil.which("latexmk")
+        eng = {"name": "latexmk" if mk else tex, "path": mk or shutil.which(tex),
+               "synctex": eng["synctex"]}
+        label = f"{eng['name']} ({TEX_ENGINES[tex][0]})" if mk else TEX_ENGINES[tex][0]
     if eng["name"] == "tectonic":
         runs = [[eng["path"], "--synctex", "--keep-logs", "--outdir", BUILD_DIR, MAIN]]
     elif eng["name"] == "latexmk":
-        runs = [[eng["path"], "-pdf", "-synctex=1", "-interaction=nonstopmode", "-halt-on-error",
+        flag = TEX_ENGINES[tex][1] if tex != "auto" else "-pdf"
+        runs = [[eng["path"], flag, "-synctex=1", "-interaction=nonstopmode", "-halt-on-error",
                  f"-outdir={BUILD_DIR}", MAIN]]
     else:
         tex = [eng["path"], "-synctex=1", "-interaction=nonstopmode", "-halt-on-error",
@@ -710,8 +764,103 @@ def compile_pdf(project: Any, lookup: Any) -> dict[str, Any]:
     pdf = out / "main.pdf"
     fresh = pdf.is_file() and (up_to_date or pdf.stat().st_mtime >= started - 1)
     ok = ok and not parsed["errors"] and fresh
-    return {"ok": ok, "engine": eng["name"], **parsed, "log": log_text[-8000:], **bib,
-            "labels": labels_from_aux(out)}
+    return {"ok": ok, "engine": label, **parsed, "log": log_text[-8000:], **bib,
+            "labels": labels_from_aux(out), "count": word_count(project)}
+
+
+# ---- word count -----------------------------------------------------------------
+# The words of the text, as a reader would count them: across \input/\include,
+# without commands, maths, comments, figures' bodies or the bibliography; the
+# abstract and the captions counted apart, and the words of each section.
+_NO_TEXT_ENVS = ("equation", "align", "gather", "multline", "eqnarray", "displaymath", "math",
+                 "tikzpicture", "lstlisting", "verbatim", "algorithmic", "thebibliography",
+                 "tabular", "tabularx", "comment")
+_NO_ARG_CMDS = ("cite", "citet", "citep", "citeauthor", "citeyear", "nocite", "ref", "eqref",
+                "autoref", "cref", "Cref", "pageref", "label", "url", "includegraphics", "input",
+                "include", "bibliography", "bibliographystyle", "usepackage", "vspace",
+                "hspace", "documentclass", "addbibresource", "setlength", "newcommand",
+                "renewcommand", "hypersetup", "graphicspath", "begin", "end")
+
+
+def _arg(text: str, i: int) -> tuple[str, int]:
+    """The {…} group starting at text[i] ("{"), and the index after it."""
+    depth, j = 0, i
+    while j < len(text):
+        c = text[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[i + 1:j], j + 1
+        j += 1
+    return text[i + 1:], len(text)
+
+
+def _expand(project: Any, rel: str, seen: set[str], depth: int = 0) -> str:
+    try:
+        text = read(project, rel)
+    except (KeyError, WritingError):
+        return ""
+    seen.add(rel)
+    text = re.sub(r"(?<!\\)%.*", "", text)
+
+    def inc(m: re.Match[str]) -> str:
+        name = m.group(1).strip()
+        target = name if name.endswith(".tex") else name + ".tex"
+        if depth > 5 or target in seen:
+            return ""
+        return "\n" + _expand(project, target, seen, depth + 1) + "\n"
+
+    return re.sub(r"\\(?:input|include|subfile)\{([^}]+)\}", inc, text)
+
+
+def _words(text: str) -> int:
+    t = text
+    for env in _NO_TEXT_ENVS:
+        t = re.sub(rf"\\begin\{{{env}\*?\}}.*?\\end\{{{env}\*?\}}", " ", t, flags=re.S)
+    t = re.sub(r"\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)", " ", t, flags=re.S)
+    t = re.sub(r"(?<!\\)\$.*?(?<!\\)\$", " ", t, flags=re.S)
+    t = re.sub(rf"\\(?:{'|'.join(_NO_ARG_CMDS)})\*?(?:\[[^\]]*\])*(?:\{{[^{{}}]*\}})?", " ", t)
+    t = re.sub(r"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?", " ", t)  # a command's name; its text stays
+    t = re.sub(r"\\.", " ", t).replace("~", " ")
+    return len(re.findall(r"[^\W_](?:[\w'’-]*[^\W_])?", t))
+
+
+def word_count(project: Any) -> dict[str, Any]:
+    """{total, body, abstract, captions, sections: [{title, words}]}"""
+    if not exists(project):
+        return {}
+    text = _expand(project, MAIN, set())
+    m = re.search(r"\\begin\{document\}(.*?)(?:\\end\{document\}|$)", text, flags=re.S)
+    body = m.group(1) if m else text
+    body = re.sub(r"\\begin\{thebibliography\}.*?\\end\{thebibliography\}", " ", body, flags=re.S)
+    body = re.sub(r"\\(?:bibliography|printbibliography)\b(?:\{[^}]*\})?", " ", body)
+    abstract = " ".join(re.findall(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", body, flags=re.S))
+    body = re.sub(r"\\begin\{abstract\}.*?\\end\{abstract\}", " ", body, flags=re.S)
+    captions = []
+    for cm in re.finditer(r"\\caption\*?(?:\[[^\]]*\])?\{", body):
+        captions.append(_arg(body, cm.end() - 1)[0])
+    # Floats' bodies aren't running text; their captions are counted apart.
+    body = re.sub(r"\\begin\{(figure|table|algorithm)\*?\}.*?\\end\{\1\*?\}", " ", body, flags=re.S)
+    sections = []
+    heads = list(re.finditer(r"\\(chapter|section)\*?(?:\[[^\]]*\])?\{", body))
+    starts = [(h.start(), _arg(body, h.end() - 1)) for h in heads]
+    if not starts or starts[0][0] > 0:
+        pre = _words(body[: starts[0][0]] if starts else body)
+        if pre:
+            sections.append({"title": "Before the first section", "words": pre})
+    for i, (pos, (title, after)) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(body)
+        sections.append({"title": re.sub(r"\\[A-Za-z]+\*?|[{}]", "", title).strip() or "Untitled",
+                         "words": _words(body[after:end])})
+    n_body = sum(s["words"] for s in sections)
+    n_abs, n_cap = _words(abstract), sum(_words(c) for c in captions)
+    return {"total": n_body + n_abs + n_cap, "body": n_body, "abstract": n_abs,
+            "captions": n_cap, "sections": sections[:200]}
 
 
 def labels_from_aux(out: Path) -> list[str]:
@@ -782,6 +931,7 @@ def zip_bytes(project: Any) -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(d.rglob("*")):
             rel = p.relative_to(d).as_posix()
-            if p.is_file() and not rel.startswith(BUILD_DIR) and not p.name.endswith(".tmp"):
+            skip = rel.startswith((BUILD_DIR, ".history", SETTINGS)) or p.name.endswith(".tmp")
+            if p.is_file() and not skip:
                 z.write(p, f"writing/{rel}")
     return buf.getvalue()
