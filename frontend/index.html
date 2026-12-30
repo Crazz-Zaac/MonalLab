@@ -579,6 +579,23 @@
             <button type="button" id="wr-more" class="wr-ghost wr-more" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
           </span>
         </div>
+        <!-- Writing's home: every manuscript of the project, its first page, how big
+             it is and how its last compile went. #/writing; #/writing/<id> opens one. -->
+        <div class="wr-home" id="wr-home" hidden>
+          <div class="wr-home-head">
+            <p class="wr-home-sum" id="wr-home-sum"></p>
+            <span class="spacer"></span>
+            <input type="search" id="wr-home-q" class="wr-home-q" placeholder="Filter by title" aria-label="Filter the manuscripts by title" autocomplete="off" />
+            <select id="wr-home-sort" aria-label="Sort the manuscripts">
+              <option value="edited">Last edited</option>
+              <option value="title">Title</option>
+              <option value="words">Longest</option>
+            </select>
+            <button type="button" id="wr-home-import">Import a .zip</button>
+            <button type="button" id="wr-home-new" class="primary">New writing</button>
+          </div>
+          <div class="wr-home-grid" id="wr-home-grid" role="list" aria-label="Manuscripts"></div>
+        </div>
         <div class="wr-empty" id="wr-empty" hidden>
           <h2 id="wr-empty-h">Write your paper here</h2>
           <p class="muted">A LaTeX project in this project's folder, compiled on this computer (nothing leaves it), with the PDF beside the source. Cite papers from your library with <code>\cite{key}</code>; <code>refs.bib</code> is kept in step.</p>

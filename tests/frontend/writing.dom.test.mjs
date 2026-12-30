@@ -70,6 +70,9 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
     if (path === "/api/writing/search") return ok({ more: false, matches: [
       { file: "main.tex", line: 5, col: 4, end: 9, text: "The small model" },
       { file: "sections/method.tex", line: 2, col: 0, end: 5, text: "small data" }] });
+    if (path === "/api/writing/overview") return ok({ manuscripts: mss.map((x, i) => ({ ...x, edited: 1798650000 - i * 3600, class: "article", tex: "auto",
+      pages: x.pdf ? 6 : 0, pdf_at: x.pdf ? 1798640000 : null, stale: false, status: x.pdf ? { ok: true, errors: 0, warnings: 0, missing: 0 } : null,
+      words: 1200 - i * 100, cites: 3, files: 2, pictures: 1, versions: 2, named: i ? "" : "Sent to Christel" })) });
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -99,7 +102,7 @@ async function go(h, hash) {
 
 test("Writing starts from a template, with the compiler found named", async () => {
   const { h, sent } = await app({ exists: false });
-  await go(h, "#/writing");
+  await go(h, "#/writing/new");
   assert.equal(h.$("#wr-empty").hasAttribute("hidden"), false);
   assert.equal(h.$("#wr-body").hasAttribute("hidden"), true);
   assert.equal(h.$("#wr-acts").hasAttribute("hidden"), true, "nothing to compile yet");
@@ -119,7 +122,7 @@ test("Writing starts from a template, with the compiler found named", async () =
 
 test("Without LaTeX it says what to install, and still lets you write", async () => {
   const { h } = await app({ exists: false, engine: null });
-  await go(h, "#/writing");
+  await go(h, "#/writing/new");
   assert.match(h.$("#wr-engine").textContent, /No LaTeX found on this computer: install Tectonic/);
 });
 
@@ -128,7 +131,7 @@ test("Edits are saved, compiled, and problems go to their line", async () => {
     errors: [{ file: "main.tex", line: 3, message: "Undefined control sequence." }],
     warnings: [{ file: "main.tex", line: 3, message: "Citation `nokey' on page 1 undefined" }] };
   const { h, sent, db } = await app({ compile });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   assert.deepEqual([...h.$$("#wr-files .wr-f")].map((n) => n.textContent), ["main.tex", "refs.bibauto"]);
   assert.equal(h.$("#wr-file").textContent, "main.tex");
   const ta = h.$("#view-writing .wr-plain");
@@ -156,7 +159,7 @@ test("Edits are saved, compiled, and problems go to their line", async () => {
 
 test("A clean compile says so, and names keys the library lacks", async () => {
   const { h } = await app({ compile: { ok: true, engine: "latexmk", log: "", errors: [], warnings: [], cited: ["x"], missing: ["x"] } });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   await h.run("wrCompileNow()");
   await h.settle(10);
   assert.equal(h.$("#wr-state").textContent, "Compiled · 1 key not in the library");
@@ -165,7 +168,7 @@ test("A clean compile says so, and names keys the library lacks", async () => {
 
 test("Cite… and Highlight… put the library into the source", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const ta = h.$("#view-writing .wr-plain");
   ta.value = "";
   h.$("#wr-cite").click();
@@ -186,7 +189,7 @@ const rows = (h) => [...h.$$("#wr-files .wr-row")].map((r) => r.textContent);
 
 test("The files are a tree, folders first and folding, like Overleaf's", async () => {
   const { h } = await app({ extra: { "sections/intro.tex": "Hi", "figures/plot.png": "" }, dirs: ["figures", "sections", "sections/old"] });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   assert.deepEqual(rows(h), ["▾figures⋯", "plot.png⋯", "▾sections⋯", "▾old⋯", "intro.tex⋯", "main.tex⋯", "refs.bibauto"],
     "refs.bib, written by the library, has no menu");
   assert.equal(h.$(".wr-row.current").textContent, "main.tex⋯");
@@ -200,7 +203,7 @@ test("The files are a tree, folders first and folding, like Overleaf's", async (
 
 test("A row's menu renames, deletes to the Trash, and adds into its folder", async () => {
   const { h, sent } = await app({ extra: { "sections/intro.tex": "Hi" }, dirs: ["sections"] });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const more = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name)).querySelector(".wr-row-more");
   more("▾sections").click();
   assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent),
@@ -222,7 +225,7 @@ test("A row's menu renames, deletes to the Trash, and adds into its folder", asy
 
 test("Deleting main.tex, or Start over, goes back to the templates", async () => {
   const { h, sent } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.ctx.appConfirm = async () => true;
   h.$("#wr-more").click();
   [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.textContent.startsWith("Start over")).click();
@@ -238,7 +241,7 @@ test("A class this LaTeX lacks says what to install, and offers another template
     errors: [{ file: "main.tex", line: 1, message: "LaTeX Error: File `IEEEtran.cls' not found.", missing_class: "IEEEtran",
       hint: "IEEEtran.cls isn't installed with your LaTeX: it's in the CTAN package ieeetran." }] };
   const { h } = await app({ compile });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   await h.run("wrCompileNow()");
   await h.settle(10);
   assert.match(h.$(".wr-prob-hint").textContent, /CTAN package ieeetran/);
@@ -252,7 +255,7 @@ const tabs = (h) => ["#wr-tab-files", "#wr-tab-pdf"].map((s) => h.$(s).getAttrib
 
 test("Files, source and PDF are each shown or hidden, one of source and PDF always stays", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   assert.deepEqual(shown(h), [true, true, true, true, true]);
   assert.deepEqual(tabs(h), ["Hide the files", "Hide the PDF"]);
   h.$("#wr-pane-files").click();
@@ -278,7 +281,7 @@ test("Files, source and PDF are each shown or hidden, one of source and PDF alwa
 
 test("The PDF bar: zoom steps and fits, the page box, a clean rebuild", async () => {
   const { h, sent } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   assert.equal(h.$("#wr-pdfbar").classList.contains("off"), true, "nothing to zoom before a PDF");
   assert.equal(h.$("#wr-zoom").textContent, "Fit width");
   h.lex("wr").pages = [{ num: 1, scale: 2, wrap: h.$("#wr-pdf") }];
@@ -300,7 +303,7 @@ test("Problems and the Log are tabs over the PDF, with a badge when something go
   const compile = { ok: false, engine: "latexmk", log: "This is pdfTeX… the whole log", cited: [], missing: [], warnings: [],
     errors: [{ file: "main.tex", line: 2, message: "Undefined control sequence." }] };
   const { h } = await app({ compile });
-  await go(h, "#/writing"); // compiles on opening: there's no PDF yet
+  await go(h, "#/writing/paper"); // compiles on opening: there's no PDF yet
   await h.settle(10);
   assert.equal(h.$("#wr-badge").textContent, "1");
   assert.equal(h.$("#wr-badge").classList.contains("bad"), true, "red for an error");
@@ -321,7 +324,7 @@ test("Warnings get an amber badge and leave the PDF in view", async () => {
   const compile = { ok: true, engine: "latexmk", log: "", cited: ["x"], missing: ["x"], errors: [],
     warnings: [{ file: "main.tex", line: 3, message: "Citation `x' on page 1 undefined" }] };
   const { h } = await app({ compile });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.lex("wr").pages = [{ num: 1, scale: 1, wrap: h.$("#wr-pdf") }];
   await h.run("wrCompileNow()");
   await h.settle(10);
@@ -351,7 +354,7 @@ test("Click the title to rename the manuscript; each one has a ⋯ in the menu",
 
 test("The dividers resize with the keyboard, and double-click puts them back", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const split = h.$("#wr-split-main");
   split.dispatchEvent(h.makeEvent("keydown", { key: "ArrowRight" }));
   assert.equal(split.getAttribute("aria-valuenow"), "53");
@@ -388,7 +391,7 @@ test("A project has several manuscripts: New writing, each at its own address, ?
 
 test("Double-clicking a line shows its place in the PDF; the compile menu turns compiling as you type off", async () => {
   const { h, raw } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.lex("wr").pages = [{ num: 1, scale: 1, wrap: h.$("#wr-pdf") }];
   h.$("#view-writing .wr-plain").dispatchEvent(h.makeEvent("dblclick"));
   await h.settle(10);
@@ -422,7 +425,7 @@ test("A .zip imports as a new manuscript, picked or dropped, and says what it ch
 
 test("LaTeX suggestions: commands with their braces, environments with their \\end, labels, pictures, files, packages", async () => {
   const { h } = await app({ extra: { "sections/intro.tex": "", "figures/plot.png": "" } });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.$("#view-writing .wr-plain").value = "\\newcommand{\\model}{GCN}\n\\begin{figure}\\label{fig:plot}\n";
   h.lex("wr").labels = ["sec:intro"];
   const hints = async (before, forced = false) => JSON.parse(await h.run(`JSON.stringify(wrHintsFor(${JSON.stringify(before)}, ${forced}))`));
@@ -459,7 +462,7 @@ const INTERNAL = "application/x-monallab-writing";
 
 test("Drag a file onto a folder (or the top) to move it; drop files from the computer to add them", async () => {
   const { h, raw, sent } = await app({ extra: { "figures/plot.png": "", "notes.tex": "" }, dirs: ["figures", "sections"] });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const row = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name));
   assert.equal(row("notes.tex").getAttribute("draggable"), "true");
   assert.equal(row("refs.bib").hasAttribute("draggable"), false, "the library's refs.bib stays put");
@@ -483,7 +486,7 @@ test("Drag a file onto a folder (or the top) to move it; drop files from the com
 
 test("Dropped on the source: a picture as a figure, a .tex as \\input, on lines of their own", async () => {
   const { h, raw } = await app({ extra: { "figures/plot.png": "", "sections/intro.tex": "" } });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const ta = h.$("#view-writing .wr-plain");
   ta.value = "";
   const drop = (dt) => { ta.dispatchEvent(h.makeEvent("drop", { dataTransfer: dt })); return h.settle(10); };
@@ -503,7 +506,7 @@ test("Dropped on the source: a picture as a figure, a .tex as \\input, on lines 
 
 test("QA: Ctrl+K finds manuscripts and notes; the shortcuts list has Writing's keys; exports say what they download", async () => {
   const { h } = await app({ list: [{ id: "untitled", title: "Fisrt paper", pdf: true }, { id: "second-paper", title: "Second paper", pdf: false }] });
-  await go(h, "#/writing");
+  await go(h, "#/writing/untitled");
   await h.run("loadWritings()");
   h.lex("nb").notes = [{ name: "first-draft", title: "First draft", kind: "md" }];
   h.lex("cmdk").q = "paper";
@@ -527,7 +530,7 @@ test("QA: Ctrl+K finds manuscripts and notes; the shortcuts list has Writing's k
 
 test("QA: a \\\\cite after a word gets a tie; a quoted highlight goes on lines of its own", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.lex("wr").editor.kind = "cm";
   const lines = ["As shown", "More."];
   let cur = { line: 0, ch: 8 }, out = "";
@@ -544,7 +547,7 @@ test("QA: a \\\\cite after a word gets a tie; a quoted highlight goes on lines o
 
 test("#253 History: versions newest first; compare one with now; restore asks, then restores", async () => {
   const { h, raw } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.$("#wr-ptab-history").click();
   await h.settle(10);
   const items = [...h.$$(".wr-hist-item")];
@@ -572,14 +575,14 @@ test("#253 History: versions newest first; compare one with now; restore asks, t
 
 test("#253 the line diff folds long unchanged stretches", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const ops = h.run(`wrDiff("a\\nb\\nc", "a\\nB\\nc\\nd")`).map((o) => o.t + o.s).join(" ");
   assert.equal(ops, "=a -b +B =c +d");
 });
 
 test("#253 the compiler is chosen in Compile's menu; spell check is on and can be turned off; words and pages in the bar", async () => {
   const { h, raw } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   await h.settle(10);
   assert.equal(h.$("#wr-count").textContent, "1,234 words");
   h.$("#wr-count").click();
@@ -605,7 +608,7 @@ test("#253 the compiler is chosen in Compile's menu; spell check is on and can b
 
 test("Spell check reads only the words: not commands, keys, labels, maths, comments, acronyms", async () => {
   const { h } = await app();
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   const words = (line, ctx) => JSON.parse(h.run(`JSON.stringify(wrSpellTokens(${JSON.stringify(line)}, ${JSON.stringify(ctx || {})}))`));
   let r = words("We tset \\textbf{bold} GCNs on $x^2 + abc$ data~\\cite{kipf2017semi} (see \\ref{fig:plot}). % no checkin here");
   assert.deepEqual(r.toks.map((t) => t.word), ["We", "tset", "bold", "on", "data", "see"]);
@@ -624,7 +627,7 @@ test("Outline and Search share the side panel with Files; \\\\refs without a \\\
     warnings: [{ file: "main.tex", line: 4, message: "Reference `fig:gone' on page 1 undefined" }],
     refs_missing: [{ key: "fig:gone", file: "main.tex", line: 4 }] };
   const { h, raw } = await app({ compile, extra: { "sections/method.tex": "" } });
-  await go(h, "#/writing");
+  await go(h, "#/writing/paper");
   h.$("#wr-stab-outline").click();
   await h.settle(10);
   assert.equal(h.$("#wr-files").hasAttribute("hidden"), true);
@@ -650,4 +653,33 @@ test("Outline and Search share the side panel with Files; \\\\refs without a \\\
   h.$("#wr-find-case").click();
   await h.settle(5);
   assert.ok(raw.some((x) => x.includes("q=small&case=true&regex=false")));
+});
+
+
+test("Writing's home: a card per manuscript with its facts and one status line; a filter, a sort, New and Import", async () => {
+  const { h } = await app({ list: [{ id: "untitled", title: "Fisrt paper", pdf: true }, { id: "second-paper", title: "Second paper", pdf: false }] });
+  await go(h, "#/writing");
+  assert.equal(h.$("#wr-home").hasAttribute("hidden"), false);
+  assert.equal(h.$("#wr-body").hasAttribute("hidden"), true, "nothing open on the home page");
+  assert.equal(h.$("#wr-h").textContent, "Writing");
+  assert.equal(h.$("#wr-home-sum").textContent, "2 manuscripts · 2,300 words in all");
+  const cards = [...h.$$(".wr-card")];
+  assert.deepEqual(cards.map((c) => c.querySelector(".wr-card-t").textContent), ["Fisrt paper", "Second paper"]);
+  assert.equal(cards[0].querySelector(".wr-card-link").getAttribute("href"), "#/writing/untitled");
+  assert.deepEqual([...cards[0].querySelectorAll(".wr-card-meta")].map((x) => x.textContent).slice(0, 2),
+    ["article", "1,200 words · 6 pages · 3 citations"]);
+  assert.match(cards[0].querySelector(".wr-card-state").textContent, /^Compiled /);
+  assert.equal(cards[1].querySelector(".wr-card-state").textContent, "Not compiled yet");
+  assert.match(cards[0].textContent, /“Sent to Christel” · 2 versions/);
+  h.$("#wr-home-q").value = "second";
+  h.$("#wr-home-q").dispatchEvent(h.makeEvent("input"));
+  assert.deepEqual([...h.$$(".wr-card-t")].map((c) => c.textContent), ["Second paper"]);
+  h.$("#wr-home-q").value = "";
+  h.$("#wr-home-sort").value = "title";
+  h.$("#wr-home-sort").dispatchEvent(h.makeEvent("change"));
+  assert.deepEqual([...h.$$(".wr-card-t")].map((c) => c.textContent), ["Fisrt paper", "Second paper"]);
+  h.$("#wr-home-new").click();
+  assert.equal(h.win.location.hash, "#/writing/new");
+  await go(h, "#/writing/nope");
+  assert.equal(h.win.location.hash, "#/writing", "an address with no manuscript: the list, not another one");
 });

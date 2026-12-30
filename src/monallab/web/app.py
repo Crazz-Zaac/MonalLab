@@ -1022,6 +1022,13 @@ def create_app(project: Project | None = None) -> FastAPI:
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    @app.get("/api/writing/overview")
+    def writing_overview() -> dict[str, Any]:
+        """Writing's home page: every manuscript of the project, as a card."""
+        wr = _wr()
+        return {"manuscripts": wr.overview(proj), "engine_info": wr.engine(),
+                "folder": str(wr.root(proj))}
+
     @app.get("/api/writing/outline")
     def writing_outline(m: str = "") -> dict[str, Any]:
         """The headings across the manuscript's files, and \\refs with no \\label."""
