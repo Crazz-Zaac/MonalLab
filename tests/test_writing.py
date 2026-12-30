@@ -85,7 +85,7 @@ def test_the_log_gives_errors_with_their_file_and_line():
 
 
 @pytest.mark.skipif(not HAS_TEX, reason="no LaTeX on this machine")
-@pytest.mark.parametrize("prefer", ["latexmk", "pdflatex"])
+@pytest.mark.parametrize("prefer", ["tectonic", "latexmk", "pdflatex"])
 def test_it_compiles_here_with_citations_and_finds_its_way_back(proj, monkeypatch, prefer):
     if not shutil.which(prefer):
         pytest.skip(f"no {prefer}")
