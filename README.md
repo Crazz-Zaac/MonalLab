@@ -320,11 +320,12 @@ its title the first time Writing opens.
   a click to go to the match.
 - A `\ref` whose `\label` is nowhere gets a wavy line, and is listed in Problems where the
   `\ref` is (not where the log says).
-- **Pictures from a run** (a folder's ⋮ in Files, or More): an experiment's outputs folder as
+- **Import diagrams from run** (a folder's ⋮ in Files, or More): an experiment's outputs folder as
   a grid of its plots (PNG, JPEG, PDF, EPS, SVG) to tick, some or all, copied into a folder
   of the manuscript with names LaTeX reads, optionally each put in as a figure. They
   remember their run: when a later run writes a newer plot, the picture is marked
-  *newer* in Files, and **Update from the run** brings it in.
+  *newer* in Files, and **Update from the run** brings it in. **Add a diagram** in the
+  same menu takes a picture from your computer instead.
 - **Drag and drop**: drag a file or folder onto a folder in Files (or the panel's empty
   space, for the top) to move it; drop files or whole folders from your computer there to
   add them. Drop a picture onto the source and it goes in as a figure, a `.tex` file as

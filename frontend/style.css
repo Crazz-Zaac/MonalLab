@@ -2135,9 +2135,9 @@ button.danger.confirm { background: var(--danger-solid); border-color: var(--dan
 .nav-note { display: flex; align-items: center; gap: 8px; }
 .nav-ms { display: flex; align-items: center; gap: 8px; }
 .nav-note[aria-current="page"] { color: var(--text); background: var(--panel-2); }
-.nav-note-ic { flex: none; width: 12px; height: 12px; background: currentColor; opacity: .7;
+.nav-note-ic { flex: none; width: 13px; height: 13px; background: currentColor; opacity: .7;
   -webkit-mask: var(--ic) center / contain no-repeat; mask: var(--ic) center / contain no-repeat;
-  --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M5 6h14M5 12h14M5 18h9'/%3E%3C/svg%3E"); }
+  --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4h16v10l-6 6H4z'/%3E%3Cpath d='M14 20v-6h6M8 9h8'/%3E%3C/svg%3E"); }
 .nav-note.ink .nav-note-ic { --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20l4-1L19 8l-3-3L5 16z'/%3E%3C/svg%3E"); }
 /* A manuscript: a sheet of paper with its corner folded, and lines of text. */
 .nav-ms .nav-note-ic { width: 13px; height: 13px; --ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6'/%3E%3C/svg%3E"); }

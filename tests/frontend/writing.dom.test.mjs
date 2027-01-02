@@ -214,7 +214,7 @@ test("A row's menu renames, deletes to the Trash, and adds into its folder", asy
   const more = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name)).querySelector(".wr-row-more");
   more("▾sections").click();
   assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent),
-    ["New file here…", "New folder here…", "Add a picture here…", "Pictures from a run…", "Rename or move…", "Delete"]);
+    ["New file here…", "New folder here…", "Add a diagram…", "Import diagrams from run…", "Rename or move…", "Delete"]);
   h.ctx.appPrompt = async () => "chapters";
   [...h.$$(".nb-menu .nb-menu-item")][4].click();
   await h.settle(10);
@@ -692,7 +692,7 @@ test("Writing's home: a card per manuscript with its facts and one status line; 
 });
 
 
-test("#242 Pictures from a run: pick some or all of a run's plots, into a folder; newer ones come in with Update", async () => {
+test("#242 Import diagrams from run: pick some or all of a run's plots, into a folder; newer ones come in with Update", async () => {
   const { h, raw, sent } = await app({ extra: { "figures/plot.png": "" }, dirs: ["figures"],
     runSources: [{ file: "figures/plot.png", experiment: "gcn-baseline", title: "GCN baseline", path: "plots/plot.png", state: "changed" }] });
   await go(h, "#/writing/paper");
@@ -714,11 +714,11 @@ test("#242 Pictures from a run: pick some or all of a run's plots, into a folder
   h.$("#wr-runs-all").checked = true;
   h.$("#wr-runs-all").dispatchEvent(h.makeEvent("change"));
   assert.equal(h.$("#wr-runs-count").textContent, "2 of 2 chosen");
-  assert.equal(h.$("#wr-runs-ok").textContent, "Import 2 pictures");
+  assert.equal(h.$("#wr-runs-ok").textContent, "Import 2 diagrams");
   h.$("#wr-runs-ok").click();
   await h.settle(10);
   assert.ok(raw.includes("POST /api/writing/runs/import?m=paper"));
   assert.ok(sent.some((x) => x.includes('"experiment":"gcn-baseline","paths":["plots/loss.png","plots/confusion.pdf"],"dest":"figures"')));
   assert.equal(h.$("#wr-runs").hasAttribute("open"), false);
-  assert.match(h.$("#status").textContent, /^2 pictures from the run in figures\//);
+  assert.match(h.$("#status").textContent, /^2 diagrams from the run in figures\//);
 });
