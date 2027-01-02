@@ -2755,3 +2755,5 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 @container (max-width: 1100px) { .cur-section { display: none !important; } }
 /* Two notes with one title: the date tells them apart. */
 .nav-note .nav-sub-when { flex: none; margin-left: auto; color: var(--muted); font-size: var(--fs-xs); }
+/* A button that reads as a link, inside a line of text ("Use mine"). */
+.linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--sel-text); text-decoration: underline; cursor: pointer; }

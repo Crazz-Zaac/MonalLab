@@ -60,6 +60,11 @@ class NotebookError(ValueError):
     """Input that can't be stored, with a message fit for an API reply."""
 
 
+class NoteChanged(NotebookError):
+    """The note was saved elsewhere (the reader's Notes tab, another window) since
+    the version the save was based on was read: nothing is written."""
+
+
 def folder(project: Any) -> Path:
     d = project.workspace / NOTES_DIR
     old = project.workspace / LEGACY_DIR
@@ -181,6 +186,11 @@ def _stamp(p: Path) -> str:
     return datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
 
 
+def _version(p: Path) -> str:
+    """Which save of the file this is: its modification time to the nanosecond."""
+    return str(p.stat().st_mtime_ns)
+
+
 def list_notes(project: Any) -> list[dict[str, Any]]:
     d = folder(project)
     out = []
@@ -206,7 +216,7 @@ def list_notes(project: Any) -> list[dict[str, Any]]:
             except OSError:
                 continue
             out.append({"name": f.stem, "kind": "md", "title": title_of(text, f.stem),
-                        "updated_at": _stamp(f),
+                        "updated_at": _stamp(f), "version": _version(f),
                         "size": f.stat().st_size, "cites": len(cited_keys(text)),
                         "keys": cited_keys(text)[:200]})
     return sorted(out, key=lambda n: n["updated_at"], reverse=True)
@@ -217,7 +227,7 @@ def get(project: Any, name: str) -> dict[str, Any]:
     if p.is_file():
         text = p.read_text(encoding="utf-8")
         return {"name": name, "kind": "md", "title": title_of(text, name), "text": text,
-                "updated_at": _stamp(p)}
+                "updated_at": _stamp(p), "version": _version(p)}
     q = _ink_path(project, name)
     if not q.is_file():
         raise KeyError(name)
@@ -227,9 +237,14 @@ def get(project: Any, name: str) -> dict[str, Any]:
 
 
 def save(project: Any, name: str, text: str | None = None, *, pages: Any = None,
-         title: str | None = None) -> dict[str, Any]:
+         title: str | None = None, base: str | None = None) -> dict[str, Any]:
+    """Write a note. With ``base`` (the version it was read at), refuse with
+    NoteChanged when it has been saved since, so one place can't overwrite what
+    another wrote without seeing it."""
     p = _path(project, name)
     if p.is_file():
+        if base and _version(p) != base:
+            raise NoteChanged("this note was changed elsewhere since it was opened")
         return _write(p, name, text or "")
     q = _ink_path(project, name)
     if not q.is_file():
@@ -263,7 +278,8 @@ def _write(p: Path, name: str, text: str) -> dict[str, Any]:
     tmp = p.with_suffix(".md.tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(p)
-    return {"name": name, "title": title_of(text, name), "updated_at": _stamp(p)}
+    return {"name": name, "title": title_of(text, name), "updated_at": _stamp(p),
+            "version": _version(p)}
 
 
 def create(project: Any, title: str, kind: str = "md", name: str | None = None) -> dict[str, Any]:

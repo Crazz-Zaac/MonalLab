@@ -792,7 +792,10 @@ async function route() {
   }
   if (r.view === "reader") {
     if (r.paperId !== state.paperId) await openPaper(r.paperId, r.page);
-    else if (r.page) gotoPage(r.page);
+    else {
+      rnRefresh(); // the note may have been written in Notes meanwhile
+      if (r.page) gotoPage(r.page);
+    }
     if (r.hl) flashHighlight(r.hl);
     return;
   }
@@ -1259,7 +1262,7 @@ $("#proj-pick").addEventListener("keydown", (e) => e.stopPropagation());
 // LaTeX export keeps it), $…$ and $$…$$ are math (KaTeX); a highlight goes in
 // as a quote whose citation links back to it, a figure or a plot as a picture
 // with a line saying where it came from. Saved as you type.
-const nb = { notes: [], pandoc: false, folder: "", name: null, text: "", saveTimer: null, renderTimer: null,
+const nb = { notes: [], pandoc: false, folder: "", name: null, text: "", version: null, saveTimer: null, renderTimer: null,
   want: null, all: null, md: null, kind: "md", bust: {} };
 const NB_LAST = () => "monal-nb-last:" + (projView.active || "");
 
@@ -1308,11 +1311,16 @@ async function renderNotesView() {
       } else {
         inkNote.name = null;
         nb.text = note.text;
+        nb.version = note.version || null;
         $("#nb-text").value = note.text;
       }
     } catch (e) { setStatus("Couldn't open the note: " + e.message, "error"); name = null; }
   } else if (!name) {
     nb.name = null;
+  } else if (nb.kind === "md" && !nb.saveTimer) {
+    // The same note again: it may have been written from the reader's Notes
+    // tab meanwhile, so take the saved one if it is newer.
+    await nbTakeSaved(name);
   }
   if (nb.name) {
     setNbLast(nb.name);
@@ -1627,6 +1635,38 @@ function nbEdited() {
   nb.renderTimer = setTimeout(nbRenderPreview, 150);
 }
 
+// The saved copy of the open note, when it is newer than the one being shown
+// (written from the reader's Notes tab, or another window). `mine` is text
+// that lost to it, offered back.
+async function nbTakeSaved(name, mine = null) {
+  let note;
+  try { note = await api(`/api/notes/${encodeURIComponent(name)}`); } catch (e) { return false; }
+  if (nb.name !== name || nb.saveTimer || note.kind !== "md" || note.version === nb.version) return false;
+  nb.text = note.text;
+  nb.version = note.version || null;
+  const ta = $("#nb-text");
+  const at = [ta.selectionStart, ta.selectionEnd];
+  ta.value = note.text;
+  if (ta.setSelectionRange && document.activeElement === ta) ta.setSelectionRange(at[0], at[1]);
+  if (currentView === "notes") nbRenderPreview();
+  if (mine != null) {
+    const st = $("#nb-bar").querySelector(".nb-save");
+    if (st) {
+      st.textContent = "Changed elsewhere; showing that version. ";
+      const back = el("button", "linkish", "Use mine");
+      back.type = "button";
+      back.title = "Put back what you typed here, over the other version";
+      back.addEventListener("click", () => {
+        if (nb.name !== name) return;
+        ta.value = mine;
+        nbEdited();
+      });
+      st.append(back);
+    }
+  }
+  return true;
+}
+
 async function nbSaveNow() {
   clearTimeout(nb.saveTimer);
   nb.saveTimer = null;
@@ -1634,7 +1674,8 @@ async function nbSaveNow() {
   if (!name) return;
   try {
     const out = await api(`/api/notes/${encodeURIComponent(name)}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, base: nb.version || undefined }) });
+    if (nb.name === name && out.version) nb.version = out.version;
     const n = nb.notes.find((x) => x.name === name);
     if (n && (n.title !== out.title)) {
       n.title = out.title;
@@ -1645,6 +1686,7 @@ async function nbSaveNow() {
     const st = $("#nb-bar").querySelector(".nb-save");
     if (st && nb.name === name) st.textContent = "Saved";
   } catch (e) {
+    if (e.status === 409) { await nbTakeSaved(name, text); return; }
     const st = $("#nb-bar").querySelector(".nb-save");
     if (st) st.textContent = "Not saved: " + e.message;
   }
@@ -1713,9 +1755,10 @@ async function nbAppend(block, what, inkItem = null) {
     } else {
       const note = await api(`/api/notes/${encodeURIComponent(t.name)}`);
       const text = note.text.replace(/\s*$/, "") + "\n\n" + block + "\n";
-      await api(`/api/notes/${encodeURIComponent(t.name)}`, {
+      const out = await api(`/api/notes/${encodeURIComponent(t.name)}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
-      if (nb.name === t.name) { nb.text = text; $("#nb-text").value = text; }
+      if (nb.name === t.name) { nb.text = text; nb.version = (out && out.version) || null; $("#nb-text").value = text; }
+      if (rn.name === t.name && !rn.timer) rnRefresh();
     }
     setNbLast(t.name);
     setStatus(`${what} added to “${t.title}” in Notes.`);
@@ -15467,7 +15510,7 @@ function addMoreToggle(card, htext, metaSel = ".hmeta") {
 // type and kept in Notes like any other. It opens with a heading and the paper
 // cited, which stay out of the box here; a highlight's To note adds its quote.
 // Below it, the other notes that cite the paper.
-const rn = { paperId: null, name: null, head: "", exists: false, timer: null };
+const rn = { paperId: null, name: null, head: "", exists: false, timer: null, version: null };
 const rnName = (pid) => ("reading-" + String(pid || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")
   .replace(/^-+|-+$/g, "")).slice(0, 80).replace(/-+$/, "");
 const rnTitle = (p) => "Notes on " + String(p.title || p.paper_id).replace(/\s+/g, " ").trim().slice(0, 180);
@@ -15483,7 +15526,7 @@ async function rnLoad() {
   const p = state.paper;
   if (!p) return;
   if (rn.timer) await rnSaveNow();
-  Object.assign(rn, { paperId: p.paper_id, name: rnName(p.paper_id), head: rnHead(p), exists: false });
+  Object.assign(rn, { paperId: p.paper_id, name: rnName(p.paper_id), head: rnHead(p), exists: false, version: null });
   const ta = $("#rn-text");
   ta.value = "";
   $("#rn-state").textContent = "";
@@ -15500,6 +15543,7 @@ async function rnLoad() {
         rn.head = head;
         ta.value = body;
         rn.exists = true;
+        rn.version = n.version || null;
         rnShowOpen();
         const when = relTime(n.updated_at);
         $("#rn-state").textContent = when ? `Saved ${when === "just now" ? "just now" : when.endsWith("ago") ? when : "on " + when}` : "";
@@ -15507,6 +15551,44 @@ async function rnLoad() {
     } catch (e) { /* shown as empty */ }
   }
   rnRenderOthers(notes);
+}
+
+// The saved note, when it is newer than the one in the box: written in Notes
+// while this paper stayed open, or in another window. Not while you type here.
+// `mine` is text that lost to it, offered back.
+async function rnRefresh(mine = null) {
+  const pid = rn.paperId, name = rn.name;
+  if (!pid || !name || (rn.timer && mine == null)) return;
+  let notes = null;
+  try { notes = await loadNotes(); } catch (e) { return; }
+  if (rn.paperId !== pid) return;
+  rnRenderOthers(notes);
+  if (!notes.some((n) => n.name === name)) return;
+  let n;
+  try { n = await api(`/api/notes/${encodeURIComponent(name)}`); } catch (e) { return; }
+  if (rn.paperId !== pid || n.kind !== "md" || (rn.timer && mine == null)) return;
+  if (n.version === rn.version && mine == null) return;
+  const ta = $("#rn-text");
+  const [head, body] = rnSplit(n.text, pid);
+  rn.head = head;
+  rn.version = n.version || null;
+  rn.exists = true;
+  const at = [ta.selectionStart, ta.selectionEnd];
+  ta.value = body;
+  if (ta.setSelectionRange && document.activeElement === ta) ta.setSelectionRange(at[0], at[1]);
+  rnShowOpen();
+  const st = $("#rn-state");
+  if (mine == null) { st.textContent = "Updated from Notes"; return; }
+  st.textContent = "Changed in Notes meanwhile; showing that version. ";
+  const back = el("button", "linkish", "Use mine");
+  back.type = "button";
+  back.title = "Put back what you typed here, over the other version";
+  back.addEventListener("click", () => {
+    if (rn.paperId !== pid) return;
+    ta.value = mine;
+    rnSchedule();
+  });
+  st.append(back);
 }
 
 function rnShowOpen() {
@@ -15563,10 +15645,27 @@ async function rnSaveNow() {
         rn.head = head;
         if (old.trim() && !body.startsWith(old)) $("#rn-text").value = old.replace(/\s*$/, "\n\n") + body;
       }
+      rn.version = (made && made.version) || null;
       rn.exists = true;
     }
-    await api(`/api/notes/${encodeURIComponent(name)}`, { method: "PUT", headers: json,
-      body: JSON.stringify({ text: rn.head + (rn.paperId === pid ? $("#rn-text").value : body) }) });
+    const text = rn.head + (rn.paperId === pid ? $("#rn-text").value : body);
+    let out;
+    try {
+      out = await api(`/api/notes/${encodeURIComponent(name)}`, { method: "PUT", headers: json,
+        body: JSON.stringify({ text, base: rn.version || undefined }) });
+    } catch (e) {
+      // Written in Notes (or another window) since it was read here: show that
+      // one, with what was typed here a click away.
+      if (e.status === 409 && rn.paperId === pid) { await rnRefresh(rnSplit(text, pid)[1]); return; }
+      throw e;
+    }
+    if (rn.paperId === pid) rn.version = (out && out.version) || rn.version;
+    // The same note open in Notes shows what was written here.
+    if (nb.name === name && !nb.saveTimer && out) {
+      nb.text = text;
+      nb.version = out.version || null;
+      $("#nb-text").value = text;
+    }
     if (rn.paperId === pid) {
       $("#rn-state").textContent = "Saved";
       rnShowOpen();
@@ -15596,6 +15695,13 @@ function rnQuote(h) {
 $("#rn-text").addEventListener("input", rnSchedule);
 $("#rn-text").addEventListener("blur", () => { if (rn.timer) rnSaveNow(); });
 window.addEventListener("pagehide", () => { if (rn.timer) rnSaveNow(); });
+// Back to this window (the note may have been edited in another): the reader's
+// note and the open note in Notes take the saved version if it is newer.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (currentView === "reader") rnRefresh();
+  else if (currentView === "notes" && nb.name && nb.kind === "md") nbTakeSaved(nb.name);
+});
 
 // ---- The paper panel's width: drag its left edge (or arrow keys on it) ----------
 const RD_PANEL_W_KEY = "monal-reader-panel-w";

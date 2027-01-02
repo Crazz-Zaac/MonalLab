@@ -507,6 +507,7 @@ class NoteIn(BaseModel):
     kind: str | None = None
     pages: list[Any] | None = None
     name: str | None = None
+    base: str | None = None  # the version read; a save over a newer one is refused (409)
 
 
 class ProjectIn(BaseModel):
@@ -1300,9 +1301,12 @@ def create_app(project: Project | None = None) -> FastAPI:
     def save_note(name: str, body: NoteIn) -> dict[str, Any]:
         nb = _nb()
         try:
-            return nb.save(proj, name, body.text, pages=body.pages, title=body.title)
+            return nb.save(proj, name, body.text, pages=body.pages, title=body.title,
+                           base=body.base)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no note {name}") from e
+        except nb.NoteChanged as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
         except nb.NotebookError as e:
             raise HTTPException(status_code=413, detail=str(e)) from e
 
