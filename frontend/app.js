@@ -1350,6 +1350,8 @@ try { if (localStorage.getItem(NOTES_FOLD_KEY) === "1") setNotesFolded(true); } 
 function renderNoteList() {
   const box = $("#nav-notes-list");
   box.textContent = "";
+  const seen = new Map();
+  for (const n of nb.notes) seen.set(n.title, (seen.get(n.title) || 0) + 1);
   for (const n of nb.notes) {
     const a = el("a", "navlink nav-sub nav-note" + (n.kind === "ink" ? " ink" : ""));
     a.setAttribute("href", "#/notes/" + encodeURIComponent(n.name));
@@ -1357,6 +1359,8 @@ function renderNoteList() {
     const when = relTime(n.updated_at);
     a.title = `${n.title}: ${n.kind === "ink" ? `handwritten, ${plural(n.pages || 1, "page")}` : n.cites ? `cites ${plural(n.cites, "paper")}` : "typed"}${when ? ", edited " + when : ""}`;
     a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", n.title));
+    // Two notes of one title: when each was last edited tells them apart.
+    if (seen.get(n.title) > 1 && when) a.append(el("span", "nav-sub-when", when));
     box.append(a);
   }
 }
@@ -6591,10 +6595,13 @@ function renderTimeline() {
     items.forEach((it, k) => {
       const cy = mid + (k - (items.length - 1) / 2) * step;
       if (it.sgt) {
-        const c = inkPadSvgEl("circle", { cx, cy, r: 6, class: "tl-dot suggested", tabindex: "-1" }, svg);
+        const what = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${plural(it.sgt.cited_by_library || 1, "of your papers", "of your papers")}`;
+        const c = inkPadSvgEl("circle", { cx, cy, r: 6, class: "tl-dot suggested", tabindex: "0", role: "button",
+          "aria-label": what + ". Opens Suggested" }, svg);
         const t = inkPadSvgEl("title", {}, c);
-        t.textContent = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${plural(it.sgt.cited_by_library || 1, "of your papers", "of your papers")}`;
+        t.textContent = what + " (click for Suggested)";
         c.addEventListener("click", () => setPapersTab("suggested"));
+        c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPapersTab("suggested"); } });
         dots.push({ cx, cy, r: 6 });
         return;
       }
@@ -7800,6 +7807,7 @@ function showUndo(msg, entry, paperId) {
 }
 
 const PANEL_TABS = [
+  ["#tab-notes", "#tabpanel-notes"],
   ["#tab-outline", "#tabpanel-outline"],
   ["#tab-figs", "#tabpanel-figs"],
   ["#tab-cites", "#tabpanel-cites"],
@@ -7807,8 +7815,17 @@ const PANEL_TABS = [
   ["#tab-info", "#tabpanel-info"],
 ];
 
-function selectTab(which) {
-  if (panelFolded()) unfoldPanel(); // showing a tab shows its content
+// The tab you last chose opens the next paper too; Notes to begin with.
+const RD_TAB_KEY = "monal-reader-tab";
+function rememberReaderTab(which) { try { localStorage.setItem(RD_TAB_KEY, which); } catch (e) { /* not kept */ } }
+function rememberedReaderTab() {
+  let t = null;
+  try { t = localStorage.getItem(RD_TAB_KEY); } catch (e) { /* storage blocked */ }
+  return PANEL_TABS.some(([tab]) => tab === t) ? t : "#tab-notes";
+}
+
+function selectTab(which, quiet = false) {
+  if (panelFolded() && !quiet) unfoldPanel(); // showing a tab shows its content
   for (const [tab, panel] of PANEL_TABS) {
     const on = tab === which;
     $(tab).setAttribute("aria-selected", String(on));
@@ -7846,6 +7863,7 @@ async function openPaper(paperId, jumpPage) {
   rememberReading(paperId, jumpPage || 1);
   renderHighlights();
   renderPaperInfo();
+  rnLoad();
   hideCiteCard();
   // Parsed in the background: the first call pays the PDF parse, and markers
   // appear once it lands. Never block opening the paper on it.
@@ -15345,7 +15363,7 @@ function renderHighlights() {
     const meta = el("div", "hmeta");
     // The page leads the card; an ink mark still says what kind of mark it is.
     if (isInk) meta.append(el("span", null, `ink · ${inkVerb(h)}`));
-    const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "note ✎" : "+ note");
+    const edit = el("button", "hl-edit-btn", h.note || (h.tags || []).length ? "Edit note" : "Add note");
     edit.type = "button";
     edit.title = "Add or edit a note and tags (N)";
     edit.addEventListener("click", (ev) => {
@@ -15358,6 +15376,13 @@ function renderHighlights() {
     toClaim.title = "Link this highlight to a claim: supports, challenges or extends it (#102)";
     toClaim.addEventListener("click", (ev) => { ev.stopPropagation(); toggleClaimLinker(card, h); });
     meta.append(toClaim);
+    if (!isInk && (h.text || "").trim()) {
+      const toNote = el("button", "hl-edit-btn hl-tonote-btn", "To note");
+      toNote.type = "button";
+      toNote.title = "Quote this in your note on the paper (Notes tab), with its page";
+      toNote.addEventListener("click", (ev) => { ev.stopPropagation(); rnQuote(h); });
+      meta.append(toNote);
+    }
     if (isInk) {
       // Off the lists, back to page markup only (it stays on the page).
       const off = el("button", "hl-edit-btn hl-pageonly-btn", "page only");
@@ -15427,14 +15452,199 @@ function markHereCards() {
 // Show a "more"/"less" toggle only when the (clamped) text actually overflows.
 function addMoreToggle(card, htext, metaSel = ".hmeta") {
   if (htext.scrollHeight - htext.clientHeight <= 2) return; // fits in the clamp
-  const toggle = el("button", "more", "more");
+  const toggle = el("button", "more", "Show all");
+  toggle.type = "button";
   toggle.addEventListener("click", (ev) => {
     ev.stopPropagation(); // don't trigger the card's jump-to-page
     const clamped = htext.classList.toggle("clamped");
-    toggle.textContent = clamped ? "more" : "less";
+    toggle.textContent = clamped ? "Show all" : "Show less";
   });
   card.insertBefore(toggle, card.querySelector(metaSel));
 }
+
+// ---- Your note on the paper (the reader's Notes tab) ------------------------------
+// A note of its own per paper ("reading-<paper>"), made on the first word you
+// type and kept in Notes like any other. It opens with a heading and the paper
+// cited, which stay out of the box here; a highlight's To note adds its quote.
+// Below it, the other notes that cite the paper.
+const rn = { paperId: null, name: null, head: "", exists: false, timer: null };
+const rnName = (pid) => ("reading-" + String(pid || "").toLowerCase().replace(/[^a-z0-9]+/g, "-")
+  .replace(/^-+|-+$/g, "")).slice(0, 80).replace(/-+$/, "");
+const rnTitle = (p) => "Notes on " + String(p.title || p.paper_id).replace(/\s+/g, " ").trim().slice(0, 180);
+const rnHead = (p) => `# ${rnTitle(p)}\n\n*On [@${p.paper_id}].*\n\n`;
+// [head, body] of a reading note: the head only when it is the one made here.
+function rnSplit(text, pid) {
+  const m = String(text || "").match(/^# [^\n]*\n\n\*On \[@([^\]\s,;]+)\]\.\*\n(\n|$)/);
+  if (m && m[1] === pid) return [m[0].endsWith("\n\n") ? m[0] : m[0] + "\n", text.slice(m[0].length)];
+  return ["", String(text || "")];
+}
+
+async function rnLoad() {
+  const p = state.paper;
+  if (!p) return;
+  if (rn.timer) await rnSaveNow();
+  Object.assign(rn, { paperId: p.paper_id, name: rnName(p.paper_id), head: rnHead(p), exists: false });
+  const ta = $("#rn-text");
+  ta.value = "";
+  $("#rn-state").textContent = "";
+  $("#rn-open").hidden = true;
+  let notes = [];
+  try { notes = await loadNotes(); } catch (e) { /* Notes unavailable: the box still works */ }
+  if (state.paperId !== p.paper_id) return;
+  if (notes.some((n) => n.name === rn.name)) {
+    try {
+      const n = await api(`/api/notes/${encodeURIComponent(rn.name)}`);
+      if (state.paperId !== p.paper_id || rn.name !== n.name) return;
+      if (n.kind === "md") {
+        const [head, body] = rnSplit(n.text, p.paper_id);
+        rn.head = head;
+        ta.value = body;
+        rn.exists = true;
+        rnShowOpen();
+        const when = relTime(n.updated_at);
+        $("#rn-state").textContent = when ? `Saved ${when === "just now" ? "just now" : when.endsWith("ago") ? when : "on " + when}` : "";
+      }
+    } catch (e) { /* shown as empty */ }
+  }
+  rnRenderOthers(notes);
+}
+
+function rnShowOpen() {
+  const a = $("#rn-open");
+  a.setAttribute("href", "#/notes/" + encodeURIComponent(rn.name));
+  a.hidden = false;
+}
+
+function rnRenderOthers(notes) {
+  const box = $("#rn-others");
+  box.textContent = "";
+  const pid = rn.paperId;
+  const others = (notes || []).filter((n) => n.name !== rn.name && (n.keys || []).includes(pid));
+  const own = (notes || []).some((n) => n.name === rn.name) || ($("#rn-text").value || "").trim();
+  $("#rn-count").textContent = String((own ? 1 : 0) + others.length || "");
+  if (!others.length) {
+    box.append(el("p", "muted", `Other notes that cite it with [@${pid}] show here.`));
+    return;
+  }
+  box.append(el("h3", null, others.length === 1 ? "Another note cites it" : `${others.length} other notes cite it`));
+  const ul = el("ul");
+  for (const n of others) {
+    const a = el("a");
+    a.setAttribute("href", "#/notes/" + encodeURIComponent(n.name));
+    a.append(el("span", "nav-note-ic"), el("span", "nav-sub-label", n.title), el("span", "rn-when", relTime(n.updated_at)));
+    const li = el("li");
+    li.append(a);
+    ul.append(li);
+  }
+  box.append(ul);
+}
+
+function rnSchedule() {
+  clearTimeout(rn.timer);
+  $("#rn-state").textContent = "Editing…";
+  rn.timer = setTimeout(rnSaveNow, 700);
+}
+
+async function rnSaveNow() {
+  clearTimeout(rn.timer);
+  rn.timer = null;
+  const pid = rn.paperId, name = rn.name, body = $("#rn-text").value;
+  if (!pid || !name) return;
+  const json = { "Content-Type": "application/json" };
+  try {
+    if (!rn.exists) {
+      if (!body.trim()) { if (rn.paperId === pid) $("#rn-state").textContent = ""; return; }
+      const p = state.paper && state.paper.paper_id === pid ? state.paper : { paper_id: pid };
+      const made = await api("/api/notes", { method: "POST", headers: json,
+        body: JSON.stringify({ title: rnTitle(p), name }) });
+      // Someone made it meanwhile (another window): keep what they wrote, add this.
+      if (made && made.existed && made.text) {
+        const [head, old] = rnSplit(made.text, pid);
+        rn.head = head;
+        if (old.trim() && !body.startsWith(old)) $("#rn-text").value = old.replace(/\s*$/, "\n\n") + body;
+      }
+      rn.exists = true;
+    }
+    await api(`/api/notes/${encodeURIComponent(name)}`, { method: "PUT", headers: json,
+      body: JSON.stringify({ text: rn.head + (rn.paperId === pid ? $("#rn-text").value : body) }) });
+    if (rn.paperId === pid) {
+      $("#rn-state").textContent = "Saved";
+      rnShowOpen();
+    }
+    const notes = await loadNotes().catch(() => null);
+    if (notes && rn.paperId === pid) rnRenderOthers(notes);
+  } catch (e) {
+    if (rn.paperId === pid) $("#rn-state").textContent = "Not saved: " + e.message;
+  }
+}
+
+// A highlight's words as a quote in your note, at the end, with its page.
+function rnQuote(h) {
+  const q = cleanHighlightText(h.text || "").replace(/\s+/g, " ").trim();
+  if (!q || !state.paperId) return;
+  selectTab("#tab-notes");
+  const ta = $("#rn-text");
+  const cite = `[@${state.paperId}${h.page ? ", p. " + h.page : ""}]`;
+  const lead = !ta.value ? "" : ta.value.endsWith("\n\n") ? "" : ta.value.endsWith("\n") ? "\n" : "\n\n";
+  ta.value += `${lead}> ${q} ${cite}\n\n`;
+  ta.focus();
+  if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.scrollTop = ta.scrollHeight;
+  rnSchedule();
+}
+
+$("#rn-text").addEventListener("input", rnSchedule);
+$("#rn-text").addEventListener("blur", () => { if (rn.timer) rnSaveNow(); });
+window.addEventListener("pagehide", () => { if (rn.timer) rnSaveNow(); });
+
+// ---- The paper panel's width: drag its left edge (or arrow keys on it) ----------
+const RD_PANEL_W_KEY = "monal-reader-panel-w";
+const RD_PANEL_MIN = 300, RD_PANEL_MAX = 720;
+function setReaderPanelWidth(w, keep = true) {
+  const v = Math.round(Math.max(RD_PANEL_MIN, Math.min(RD_PANEL_MAX, w)));
+  document.documentElement.style.setProperty("--rd-panel-w", v + "px");
+  $("#panel-resize").setAttribute("aria-valuenow", String(v));
+  if (keep) { try { localStorage.setItem(RD_PANEL_W_KEY, String(v)); } catch (e) { /* not kept */ } }
+  refitReader();
+}
+(function initReaderPanelWidth() {
+  const r = $("#panel-resize");
+  r.setAttribute("aria-valuemin", String(RD_PANEL_MIN));
+  r.setAttribute("aria-valuemax", String(RD_PANEL_MAX));
+  let w = NaN;
+  try { w = Number(localStorage.getItem(RD_PANEL_W_KEY)); } catch (e) { /* storage blocked */ }
+  if (w) document.documentElement.style.setProperty("--rd-panel-w", Math.max(RD_PANEL_MIN, Math.min(RD_PANEL_MAX, w)) + "px");
+  r.setAttribute("aria-valuenow", String(w || 360));
+  const now = () => $("#reader-panel").getBoundingClientRect().width || 360;
+  r.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = now();
+    r.classList.add("dragging");
+    if (r.setPointerCapture) r.setPointerCapture(e.pointerId);
+    const move = (ev) => setReaderPanelWidth(w0 + (x0 - ev.clientX), false);
+    const up = (ev) => {
+      r.removeEventListener("pointermove", move);
+      r.removeEventListener("pointerup", up);
+      r.classList.remove("dragging");
+      setReaderPanelWidth(w0 + (x0 - ev.clientX));
+    };
+    r.addEventListener("pointermove", move);
+    r.addEventListener("pointerup", up);
+  });
+  r.addEventListener("dblclick", () => {
+    document.documentElement.style.setProperty("--rd-panel-w", ""); // the usual width
+    try { localStorage.removeItem(RD_PANEL_W_KEY); } catch (e) { /* not kept */ }
+    r.setAttribute("aria-valuenow", "360");
+    refitReader();
+  });
+  r.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 60 : 20;
+    if (e.key === "ArrowLeft") setReaderPanelWidth(now() + step);
+    else if (e.key === "ArrowRight") setReaderPanelWidth(now() - step);
+    else return;
+    e.preventDefault();
+  });
+})();
 
 async function deleteHighlight(hid) {
   try {
@@ -16352,6 +16562,7 @@ $("#panel-rail").addEventListener("click", togglePanel);
 document.querySelectorAll(".navlink").forEach((a) => {
   if (!a.title) a.title = (a.querySelector("span") || a).textContent.trim();
 });
+selectTab(rememberedReaderTab(), true);
 syncLayoutControls();
 $("#make-highlight").addEventListener("click", () => makeHighlight());
 $("#make-latex").addEventListener("click", latexFromSelection);
@@ -16445,7 +16656,10 @@ document.addEventListener("pointerdown", (e) => {
 $("#ph-newnote").addEventListener("click", () => {
   const b = $("#ph-newnote");
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  const picked = papersView.detail && lib.byId.get(papersView.detail);
   openNbMenu(b, [
+    ...(picked ? [{ label: "On the paper picked", hint: `Your note on “${String(picked.title || picked.paper_id).slice(0, 60)}”, beside it in the reader`,
+      fn: () => { rememberReaderTab("#tab-notes"); location.hash = "#/paper/" + encodeURIComponent(picked.paper_id); } }] : []),
     { label: "Typed note", hint: "Markdown: citations, math, sketches; to Word, PDF or LaTeX", fn: () => { location.hash = "#/notes"; newNote("md"); } },
     { label: "Handwritten note", hint: "Pages to write and draw on with a pen; to PDF", fn: () => { location.hash = "#/notes"; newNote("ink"); } },
   ]);
@@ -17180,7 +17394,7 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
   if (!tab || !tab.id) return;
   // The open tab folds back into the strip; any tab brings it out again.
   if (tab.getAttribute("aria-selected") === "true" && !panelFolded()) foldPanel();
-  else selectTab("#" + tab.id);
+  else { selectTab("#" + tab.id); rememberReaderTab("#" + tab.id); }
   syncLayoutControls();
 });
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
@@ -17192,6 +17406,7 @@ document.querySelector(".tabs").addEventListener("keydown", (e) => {
   const step = e.key === "ArrowRight" ? 1 : -1;
   const next = ids[(here + step + ids.length) % ids.length];
   selectTab(next);
+  rememberReaderTab(next);
   $(next).focus();
   e.preventDefault();
 });

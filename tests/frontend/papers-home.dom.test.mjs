@@ -93,7 +93,7 @@ test("next in your review comes from your own data, as links that do it", async 
   assert.match(h.$("#paper-detail .pd-nudge p").textContent, /haven't used any of them in a claim or a table yet/);
 });
 
-test("the many actions live behind More; New note asks which kind", async () => {
+test("the many actions live behind More; New note asks which kind, or one on the paper picked", async () => {
   const h = await app();
   assert.equal(h.$("#papers-more-menu").hasAttribute("hidden"), true);
   h.$("#papers-more").click();
@@ -101,5 +101,9 @@ test("the many actions live behind More; New note asks which kind", async () => 
   assert.deepEqual([...h.$$("#papers-more-menu button")].filter((b) => !b.hasAttribute("hidden")).map((b) => b.textContent),
     ["Import from Zotero", "Copy bibliography", "Export .bib", "Check arXiv"]);
   h.$("#ph-newnote").click();
-  assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((x) => x.textContent), ["Typed note", "Handwritten note"]);
+  // The paper read last is picked in the pane: a note on it opens beside it.
+  assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((x) => x.textContent), ["On the paper picked", "Typed note", "Handwritten note"]);
+  h.$$(".nb-menu button")[0].click();
+  assert.match(h.ctx.location.hash, /^#\/paper\//);
+  assert.equal(h.ctx.localStorage.getItem("monal-reader-tab"), "#tab-notes");
 });

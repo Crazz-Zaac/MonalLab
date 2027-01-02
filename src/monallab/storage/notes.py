@@ -207,7 +207,8 @@ def list_notes(project: Any) -> list[dict[str, Any]]:
                 continue
             out.append({"name": f.stem, "kind": "md", "title": title_of(text, f.stem),
                         "updated_at": _stamp(f),
-                        "size": f.stat().st_size, "cites": len(cited_keys(text))})
+                        "size": f.stat().st_size, "cites": len(cited_keys(text)),
+                        "keys": cited_keys(text)[:200]})
     return sorted(out, key=lambda n: n["updated_at"], reverse=True)
 
 
@@ -265,9 +266,17 @@ def _write(p: Path, name: str, text: str) -> dict[str, Any]:
     return {"name": name, "title": title_of(text, name), "updated_at": _stamp(p)}
 
 
-def create(project: Any, title: str, kind: str = "md") -> dict[str, Any]:
-    """A new note: Markdown, or (``kind="ink"``) a handwritten one of one page."""
+def create(project: Any, title: str, kind: str = "md", name: str | None = None) -> dict[str, Any]:
+    """A new note: Markdown, or (``kind="ink"``) a handwritten one of one page.
+
+    With ``name`` (a paper's reading note, "reading-<paper>"), the note gets that
+    name; if a note already has it, that note is returned unchanged."""
     title = " ".join(str(title or "").split())[:200] or "Untitled note"
+    if name and _NAME.match(name):
+        if _taken(project, name):
+            return {**get(project, name), "existed": True}
+        if kind != "ink":
+            return {**_write(folder(project) / f"{name}.md", name, f"# {title}\n\n"), "kind": "md"}
     base, n = slug(title), 1
     name = base
     while _taken(project, name):

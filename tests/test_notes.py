@@ -236,3 +236,24 @@ def test_word_export_formats_citations_in_the_style_with_references(proj):
     assert "@kipf2017semi" not in doc
     c.post("/api/notes", json={"title": "Board", "kind": "ink"})
     assert c.get("/api/notes/board/export?format=docx").status_code == 400
+
+
+def test_a_papers_reading_note_has_a_name_of_its_own_and_is_made_once(proj):
+    """The reader's Notes tab: one note per paper, named after it, found again by
+    name; the notes citing a paper are listed with their keys."""
+    c = TestClient(create_app(proj))
+    made = c.post("/api/notes",
+                  json={"title": "Notes on GCNs", "name": "reading-kipf2017semi"}).json()
+    assert made["name"] == "reading-kipf2017semi" and made["title"] == "Notes on GCNs"
+    text = "# Notes on GCNs\n\n*On [@kipf2017semi].*\n\nScales linearly.\n"
+    assert c.put("/api/notes/reading-kipf2017semi", json={"text": text}).status_code == 200
+    again = c.post("/api/notes", json={"title": "Other", "name": "reading-kipf2017semi"}).json()
+    assert again["existed"] is True and again["text"] == text
+    c.post("/api/notes", json={"title": "Related work"})
+    c.put("/api/notes/related-work", json={"text": NOTE})
+    listed = {n["name"]: n for n in c.get("/api/notes").json()["notes"]}
+    assert listed["reading-kipf2017semi"]["keys"] == ["kipf2017semi"]
+    assert listed["related-work"]["keys"] == ["kipf2017semi", "nobody2020x"]
+    # A name that isn't one falls back to the title's.
+    odd = c.post("/api/notes", json={"title": "Odd one", "name": "../x"}).json()
+    assert odd["name"] == "odd-one"

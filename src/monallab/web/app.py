@@ -506,6 +506,7 @@ class NoteIn(BaseModel):
     text: str | None = None
     kind: str | None = None
     pages: list[Any] | None = None
+    name: str | None = None
 
 
 class ProjectIn(BaseModel):
@@ -1285,7 +1286,8 @@ def create_app(project: Project | None = None) -> FastAPI:
 
     @app.post("/api/notes")
     def create_note(body: NoteIn) -> dict[str, Any]:
-        return _nb().create(proj, body.title or "", "ink" if body.kind == "ink" else "md")
+        return _nb().create(proj, body.title or "", "ink" if body.kind == "ink" else "md",
+                            name=body.name)
 
     @app.get("/api/notes/{name}")
     def get_note(name: str) -> dict[str, Any]:

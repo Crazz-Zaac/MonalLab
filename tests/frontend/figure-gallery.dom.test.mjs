@@ -432,34 +432,34 @@ test("every panel tab can be opened by clicking it", () => {
   }
 });
 
-test("a click on the open tab folds the panel to its icons; any tab opens it again", () => {
+test("Notes is open to begin with; a click on the open tab folds the panel to its icons; any tab opens it again", () => {
   const h = load();
   const root = h.document.documentElement;
-  assert.equal(h.$("#tab-hl").getAttribute("aria-expanded"), "true");
-  assert.equal(h.$("#tab-hl").title, "Highlights (click to fold)");
+  assert.equal(h.$("#tab-notes").getAttribute("aria-expanded"), "true");
+  assert.equal(h.$("#tab-notes").title, "Notes (click to fold)");
 
-  h.$("#tab-hl").click();
+  h.$("#tab-notes").click();
 
   assert.equal(root.getAttribute("data-panel"), "folded", "the strip stays, its content is put away");
   assert.equal(h.ctx.localStorage.getItem("monal-panel"), "folded", "remembered");
-  assert.equal(h.$("#tab-hl").getAttribute("aria-expanded"), "false");
-  assert.equal(h.$("#tab-hl").title, "Highlights");
+  assert.equal(h.$("#tab-notes").getAttribute("aria-expanded"), "false");
+  assert.equal(h.$("#tab-notes").title, "Notes");
 
-  h.$("#tab-hl").click(); // the same tab brings it back
+  h.$("#tab-notes").click(); // the same tab brings it back
   assert.equal(root.getAttribute("data-panel"), null);
-  assert.equal(h.$("#tab-hl").getAttribute("aria-expanded"), "true");
+  assert.equal(h.$("#tab-notes").getAttribute("aria-expanded"), "true");
 
-  h.$("#tab-hl").click();
+  h.$("#tab-notes").click();
   h.$("#tab-figs").click(); // or another one, opened to that tab
   assert.equal(root.getAttribute("data-panel"), null);
   assert.equal(h.$("#tab-figs").getAttribute("aria-selected"), "true");
   assert.equal(h.$("#tabpanel-figs").hidden, false);
-  assert.equal(h.$("#tab-hl").getAttribute("aria-expanded"), "false");
+  assert.equal(h.$("#tab-notes").getAttribute("aria-expanded"), "false");
 });
 
 test("a folded panel opens by itself when something needs it shown", () => {
   const h = load();
-  h.$("#tab-hl").click();
+  h.$("#tab-notes").click();
   assert.equal(h.document.documentElement.getAttribute("data-panel"), "folded");
   h.run('selectTab("#tab-figs")'); // e.g. adding a figure by hand
   assert.equal(h.document.documentElement.getAttribute("data-panel"), null);

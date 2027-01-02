@@ -436,6 +436,13 @@ To give the page more width, collapse the left menu to an icon rail (`L`, or
 **» Hide** in its tab strip). Each comes back from its rail, and both choices are
 remembered across reloads. In fit-to-width or fit-page mode, the page re-fits to
 the new width.
+Drag the panel's left edge to widen it (double-click it for the usual width).
+
+The panel's first tab, **Notes**, is your note on the paper while you read it:
+type and it is kept as a note in Notes ("Notes on <title>", citing the paper), with
+**Open in Notes** for the full editor. **To note** on a highlight quotes it at the
+end, with its page (`> … [@key, p. 3]`). Below, the other notes that cite the
+paper. The tab you open last is the one the next paper opens on.
 
 ## Visualization
 
