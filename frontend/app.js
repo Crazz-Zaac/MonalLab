@@ -14758,13 +14758,17 @@ function exPairs(item, key, label, hint) {
 // what it is to this experiment (method from, tests, baseline, data, related).
 function exLinks(item) {
   const box = el("fieldset", "ex-links");
-  box.append(el("legend", null, "Builds on"));
+  // Optional: many runs build on no paper at all. Empty, it is one line and a
+  // button; the pickers open when asked for.
+  const legend = el("legend", null, "Builds on ");
+  legend.append(el("span", "ex-optional", "optional"));
+  box.append(legend);
   const list = el("ul", "ex-link-list");
   const resolved = new Map((item.resolved || []).map((r) => [`${r.kind}|${r.paper_id}|${r.highlight_id}|${r.claim_id}`, r]));
   const key = (l) => `${l.kind}|${l.paper_id}|${l.highlight_id}|${l.claim_id}`;
   const draw = () => {
     list.innerHTML = "";
-    if (!item.links.length) list.append(el("li", "muted ex-none", "No papers, highlights or claims linked yet."));
+    if (!item.links.length) list.append(el("li", "muted ex-none", "Nothing linked. If it builds on or tests a paper, a highlight or a claim, link it here."));
     item.links.forEach((l, i) => {
       const r = resolved.get(key(l)) || {};
       const li = el("li", "ex-link" + (r.missing ? " missing" : ""));
@@ -14876,6 +14880,15 @@ function exLinks(item) {
   });
   add.append(kindSel, paperSel, hlSel, claimSel, go);
   box.append(add);
+  if (!item.links.length) {
+    add.hidden = true;
+    const open = exButton("Link a paper, highlight or claim…", null, () => {
+      open.remove();
+      add.hidden = false;
+      kindSel.focus();
+    }, "ex-add ex-link-open");
+    box.append(open);
+  }
   sync();
   return box;
 }

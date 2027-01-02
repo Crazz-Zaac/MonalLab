@@ -269,3 +269,19 @@ test("a new experiment is a draft until it has a title of its own: then Create e
   assert.match(h.$("#status").textContent, /“New experiment 2” created, with its folder/);
   assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
 });
+
+test("linking papers, highlights or claims is optional: empty, one line and a button that opens the pickers", async () => {
+  const { h } = await app();
+  const exView = h.lex("exView");
+  exView.kind = "experiment";
+  const box = h.lex("exLinks")({ id: "solo", title: "Solo run", links: [], resolved: [] });
+  assert.match(box.querySelector("legend").textContent, /Builds on optional/);
+  assert.equal(box.querySelector(".ex-link-add").hidden, true);
+  const open = box.querySelector(".ex-link-open");
+  assert.equal(open.textContent, "Link a paper, highlight or claim…");
+  open.click();
+  assert.equal(box.querySelector(".ex-link-add").hidden, false);
+  assert.equal(box.querySelector(".ex-link-open"), null);
+  const linked = h.lex("exLinks")({ id: "x", title: "X", links: [{ kind: "claim", claim_id: "c1", role: "tests", paper_id: "", highlight_id: "" }], resolved: [] });
+  assert.equal(!!linked.querySelector(".ex-link-add").hidden, false, "with links, the pickers show");
+});

@@ -2835,3 +2835,5 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .ex-actbar-acts { display: flex; gap: 8px; flex: none; }
 /* Messages sit above the action bar, not over its buttons. */
 body:has(#view-experiments:not([hidden]) .ex-actbar) .toast { inset-block-end: 92px; }
+.ex-optional { margin-left: 4px; font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+.ex-link-add[hidden] { display: none; }
