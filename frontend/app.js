@@ -2139,8 +2139,155 @@ $("#nb-new").addEventListener("click", () => {
 $("#nb-empty-md").addEventListener("click", () => newNote("md"));
 $("#nb-empty-ink").addEventListener("click", () => newNote("ink"));
 $("#nb-text").addEventListener("input", nbEdited);
+// ---- Markdown formatting (#269) --------------------------------------------------
+// Each action takes the text and the selection and says what to put where:
+// { start, end, text, selStart, selEnd }, the range [start, end) replaced by
+// text and the selection after it. Inline marks toggle (bold on bold text takes
+// it off); line actions (headings, lists, quotes) work on whole lines.
+const MD_INLINE = { bold: "**", italic: "*", strike: "~~", code: "`" };
+function mdLineRange(v, s, e) {
+  const a = v.lastIndexOf("\n", s - 1) + 1;
+  let b = v.indexOf("\n", e > s && v[e - 1] === "\n" ? e - 1 : e);
+  if (b < 0) b = v.length;
+  return [a, b];
+}
+function mdInline(v, s, e, m) {
+  const sel = v.slice(s, e);
+  // Already marked just outside the selection: take the marks off.
+  if (v.slice(s - m.length, s) === m && v.slice(e, e + m.length) === m
+    && !(m === "*" && (v[s - 2] === "*" || v[e + 1] === "*"))) {
+    return { start: s - m.length, end: e + m.length, text: sel, selStart: s - m.length, selEnd: e - m.length };
+  }
+  // Marked inside the selection: the same.
+  if (sel.length >= 2 * m.length && sel.startsWith(m) && sel.endsWith(m)
+    && !(m === "*" && sel.startsWith("**") && !sel.startsWith("***"))) {
+    const inner = sel.slice(m.length, sel.length - m.length);
+    return { start: s, end: e, text: inner, selStart: s, selEnd: s + inner.length };
+  }
+  // Nothing selected: the word the caret is in, or an empty pair to type into.
+  if (s === e) {
+    const word = /[\p{L}\p{N}_-]/u;
+    let a = s, b = e;
+    while (a > 0 && word.test(v[a - 1])) a--;
+    while (b < v.length && word.test(v[b])) b++;
+    if (a < b) return { start: a, end: b, text: m + v.slice(a, b) + m, selStart: s + m.length, selEnd: s + m.length };
+    return { start: s, end: e, text: m + m, selStart: s + m.length, selEnd: s + m.length };
+  }
+  // Spaces at the edges stay outside the marks (**word **is not bold).
+  const lead = sel.length - sel.trimStart().length, trail = sel.length - sel.trimEnd().length;
+  const core = sel.trim();
+  return { start: s, end: e, text: sel.slice(0, lead) + m + core + m + sel.slice(sel.length - trail),
+    selStart: s + lead + m.length, selEnd: s + lead + m.length + core.length };
+}
+function mdLines(v, s, e, kind) {
+  const [a, b] = mdLineRange(v, s, e);
+  const lines = v.slice(a, b).split("\n");
+  const heading = /^(#{1,6})\s+/;
+  const pre = {
+    ul: [/^\s*[-*+]\s+(?!\[[ xX]\]\s)/, () => "- "],
+    ol: [/^\s*\d+[.)]\s+/, (i) => `${i + 1}. `],
+    task: [/^\s*[-*+]\s+\[[ xX]\]\s+/, () => "- [ ] "],
+    quote: [/^>\s?/, () => "> "],
+  };
+  let out;
+  if (/^h[1-6]$/.test(kind)) {
+    const level = Number(kind[1]);
+    const all = lines.every((l) => { const m = l.match(heading); return m && m[1].length === level; });
+    out = lines.map((l) => {
+      const bare = l.replace(heading, "");
+      return all || !l.trim() ? bare : "#".repeat(level) + " " + bare;
+    });
+  } else {
+    const [re, mk] = pre[kind];
+    const text = lines.filter((l) => l.trim());
+    const all = text.length && text.every((l) => re.test(l));
+    // Lists take the place of one another: bullets to numbers, numbers to tasks.
+    const other = Object.entries(pre).filter(([k]) => k !== kind && k !== "quote").map(([, [r]]) => r);
+    let n = 0;
+    out = lines.map((l) => {
+      if (!l.trim()) return l;
+      if (all) return l.replace(re, "");
+      let bare = l.replace(heading, "");
+      if (kind !== "quote") for (const r of other) bare = bare.replace(r, "");
+      return mk(n++) + bare.replace(/^\s+/, "");
+    });
+  }
+  const text = out.join("\n");
+  return { start: a, end: b, text, selStart: a, selEnd: a + text.length };
+}
+// A block on lines of its own: blank lines around it, as Markdown wants.
+function mdBlock(v, s, e, block, selIn = null) {
+  const before = v.slice(0, s), after = v.slice(e);
+  const pre = !before ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const post = !after ? "\n" : after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+  const text = pre + block + post;
+  const at = s + pre.length;
+  return { start: s, end: e, text, selStart: at + (selIn ? selIn[0] : block.length), selEnd: at + (selIn ? selIn[1] : block.length) };
+}
+function mdFormat(v, s, e, act) {
+  if (MD_INLINE[act]) return mdInline(v, s, e, MD_INLINE[act]);
+  if (/^h[1-6]$/.test(act) || ["ul", "ol", "task", "quote"].includes(act)) return mdLines(v, s, e, act);
+  if (act === "link") {
+    const sel = v.slice(s, e);
+    if (/^https?:\/\/\S+$/.test(sel.trim())) {
+      return { start: s, end: e, text: `[text](${sel.trim()})`, selStart: s + 1, selEnd: s + 5 };
+    }
+    const label = sel || "text";
+    const text = `[${label}](https://)`;
+    const u = s + label.length + 3;
+    return { start: s, end: e, text, selStart: sel ? u : s + 1, selEnd: sel ? u + 8 : s + 1 + label.length };
+  }
+  if (act === "block") {
+    const [a, b] = s === e ? [s, e] : mdLineRange(v, s, e);
+    const inner = v.slice(a, b);
+    const fenced = inner.match(/^```[^\n]*\n([\s\S]*)\n```$/);
+    if (fenced) return { start: a, end: b, text: fenced[1], selStart: a, selEnd: a + fenced[1].length };
+    const block = "```\n" + inner + "\n```";
+    return mdBlock(v, a, b, block, [4, 4 + inner.length]);
+  }
+  if (act === "table") {
+    const block = "| Column | Column |\n| --- | --- |\n|  |  |";
+    return mdBlock(v, s, e, block, [2, 8]);
+  }
+  if (act === "hr") return mdBlock(v, s, e, "---");
+  return null;
+}
+// Put it in the note as one step that Undo takes back.
+function mdApply(act) {
+  const ta = $("#nb-text");
+  if (!ta || nb.kind !== "md" || !nb.name) return;
+  const v = ta.value;
+  const s = typeof ta.selectionStart === "number" ? ta.selectionStart : v.length;
+  const e = typeof ta.selectionEnd === "number" ? ta.selectionEnd : s;
+  const r = mdFormat(v, s, e, act);
+  if (!r) return;
+  ta.focus();
+  let done = false;
+  try {
+    ta.setSelectionRange(r.start, r.end);
+    done = typeof document.execCommand === "function" && document.execCommand("insertText", false, r.text);
+  } catch (err) { done = false; }
+  if (!done || ta.value !== v.slice(0, r.start) + r.text + v.slice(r.end)) {
+    ta.value = v.slice(0, r.start) + r.text + v.slice(r.end);
+  }
+  try { ta.setSelectionRange(r.selStart, r.selEnd); } catch (err) { /* not focusable here */ }
+  nbEdited();
+}
+document.querySelectorAll("#nb-fmt [data-md]").forEach((b) => {
+  b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection in the note
+  b.addEventListener("click", () => mdApply(b.dataset.md));
+});
+const MD_KEYS = { b: "bold", i: "italic", e: "code", k: "link" };
 $("#nb-text").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); nbSaveNow(); }
+  else if (e.ctrlKey || e.metaKey) {
+    const k = String(e.key).toLowerCase();
+    let act = null;
+    if (!e.shiftKey && !e.altKey) act = MD_KEYS[k] || null;
+    else if (e.shiftKey && !e.altKey) act = { x: "strike", 7: "ol", "&": "ol", 8: "ul", "*": "ul", 9: "quote", "(": "quote" }[k] || null;
+    else if (e.altKey && !e.shiftKey && /^[1-3]$/.test(k)) act = "h" + k;
+    if (act) { e.preventDefault(); mdApply(act); }
+  }
   e.stopPropagation(); // typing here is writing, not shortcuts
 });
 $("#nb-pick-q").addEventListener("input", renderNbPick);
@@ -14234,11 +14381,27 @@ async function exCodeCard() {
   let c = null;
   try { c = await api(`/api/projects/${projUrlId(projView.active)}/code`); } catch (e) { return box; }
   if (c.code_dir) {
+    // A card as plain as the one that asked for it: the folder every
+    // experiment's own folder goes in should not be a footnote.
     box.classList.add("set");
-    box.append(el("span", "ex-code-label", "Code"), el("code", "ex-code-path", c.path));
-    if (!c.exists) box.append(el("span", "ex-code-warn", "not there any more"));
-    else if (c.git) box.append(el("span", "ex-code-git", "Git"));
-    const ch = el("button", "linkish", "Change…");
+    if (!c.exists) box.classList.add("missing");
+    const ic = el("span", "ex-code-icon");
+    ic.setAttribute("aria-hidden", "true");
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    const fp = document.createElementNS(SVG_NS, "path");
+    fp.setAttribute("d", "M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z");
+    svg.append(fp);
+    ic.append(svg);
+    const txt = el("div", "ex-code-text");
+    const head = el("div", "ex-code-head");
+    head.append(el("strong", "ex-code-label", "Code folder"));
+    if (!c.exists) head.append(el("span", "ex-code-warn", "Not there any more"));
+    else if (c.git) head.append(el("span", "ex-code-git", "Git repo"));
+    txt.append(head, el("code", "ex-code-path", c.path),
+      el("p", "ex-code-sub", c.exists ? "New experiments get their folder in experiments/ here." : "Pick it again, or another folder."));
+    box.append(ic, txt);
+    const ch = el("button", c.exists ? null : "primary", "Change…");
     ch.type = "button";
     ch.addEventListener("click", () => openCodeFolder(projView.active, () => renderExperimentsView()));
     box.append(ch);
@@ -14369,6 +14532,16 @@ async function renderExperimentsView() {
       el("td", null, e.datasets.map((d) => dsName.get(d) || d).join(", ")),
       el("td", "ex-n", String(e.links.length || "")));
     const tdDel = el("td", "ex-row-acts");
+    // Its code, straight from the list; a row without a folder says how to get one.
+    if (e.folder) {
+      const vs = exButton("Open in VS Code", `Its folder, ${e.folder}, in VS Code`, () => exOpenVSCode(e), "ex-vs");
+      tdDel.append(vs);
+    } else {
+      const no = el("a", "ex-nofolder", "No folder");
+      no.setAttribute("href", "#/experiments/" + encodeURIComponent(e.id));
+      no.title = "Give it a folder from its page (Edit)";
+      tdDel.append(no);
+    }
     tdDel.append(exDeleteButton("experiment", () => [e], "Delete", () => renderExperimentsView()));
     tr.append(tdDel);
     tb.append(tr);
@@ -15077,6 +15250,14 @@ function exrTree(item) {
   return box;
 }
 
+async function exOpenVSCode(item) {
+  try {
+    const r = await api(`/api/experiments/${encodeURIComponent(item.id)}/vscode`, { method: "POST" });
+    if (r.opened) setStatus(`Opening “${item.title || item.id}” in VS Code…`);
+    else window.location.href = vscodeUrl(r.path);
+  } catch (e) { setStatus("Couldn't open it: " + e.message, "error"); }
+}
+
 function exrHeadRead(item) {
   const head = el("header", "exr-head");
   const top = el("div", "exr-top");
@@ -15087,13 +15268,7 @@ function exrHeadRead(item) {
   crumbs.append(up, el("span", "exr-sep", "/"), el("span", "exr-here", item.title || item.id));
   const acts = el("div", "exr-acts");
   if (item.folder) {
-    acts.append(exButton("Open in VS Code", "The code, with the terminal in this experiment's folder", async () => {
-      try {
-        const r = await api(`/api/experiments/${encodeURIComponent(item.id)}/vscode`, { method: "POST" });
-        if (r.opened) setStatus("Opening it in VS Code…");
-        else window.location.href = vscodeUrl(r.path);
-      } catch (e) { setStatus("Couldn't open it: " + e.message, "error"); }
-    }));
+    acts.append(exButton("Open in VS Code", "The code, with the terminal in this experiment's folder", () => exOpenVSCode(item)));
   }
   acts.append(exButton("Edit", "Change it; nothing is saved until Save (E)", () => exRecEdit(), "primary exr-edit"));
   const more = el("button", "exr-more", "⋯");
@@ -15565,9 +15740,18 @@ function usesLinks(uses) {
   return box;
 }
 
-document.querySelectorAll("[data-ex-export]").forEach((b) => b.addEventListener("click", () => {
-  window.location.setAttribute("href", `/api/experiments/export?format=${encodeURIComponent(b.dataset.exExport)}`);
-}));
+// Export the whole log: a table for a spreadsheet, or Markdown (with [@key]
+// citations) to paste into a paper or a note.
+$("#ex-export").addEventListener("click", () => {
+  const b = $("#ex-export");
+  if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }
+  openNbMenu(b, [
+    { label: "As a table (.csv)", hint: "One row per experiment, a column per setting and result: for a spreadsheet",
+      fn: () => { window.location.setAttribute("href", "/api/experiments/export?format=csv"); } },
+    { label: "As Markdown (.md)", hint: "Each experiment written out, its sources cited as [@key]: for a paper or a note",
+      fn: () => { window.location.setAttribute("href", "/api/experiments/export?format=md"); } },
+  ]);
+});
 
 // ---- Credits for exported figures (#105) --------------------------------------------
 

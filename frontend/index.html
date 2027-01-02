@@ -565,10 +565,8 @@
             <h1 id="ex-h">Experiments</h1>
             <span class="muted" id="ex-count"></span>
             <span class="spacer"></span>
-            <div class="seg" role="group" aria-label="Export the log">
-              <button type="button" data-ex-export="csv" title="One row per experiment, a column per setting and result">CSV</button>
-              <button type="button" data-ex-export="md" title="The log in Markdown, with pandoc citations [@key] for its sources">Markdown</button>
-            </div>
+            <button type="button" id="ex-export" aria-haspopup="menu" aria-expanded="false"
+                    title="Download every experiment: as a table, or as Markdown for a paper or notes">Export all…</button>
           </div>
           <div id="ex-body"></div>
         </div>
@@ -742,8 +740,31 @@
             <h1 id="nb-h" class="visually-hidden">Notes</h1>
             <div class="nb-bar" id="nb-bar"></div>
             <div class="nb-panes" id="nb-panes">
+              <div class="nb-edit">
+              <!-- Markdown formatting (#269): on the selection, toggled, one undo each. -->
+              <div class="nb-fmt" id="nb-fmt" role="toolbar" aria-label="Formatting" aria-controls="nb-text">
+                <button type="button" data-md="bold" aria-label="Bold" title="Bold (Ctrl B)"><b>B</b></button>
+                <button type="button" data-md="italic" aria-label="Italic" title="Italic (Ctrl I)"><i>I</i></button>
+                <button type="button" data-md="strike" aria-label="Strikethrough" title="Strikethrough (Ctrl Shift X)"><s>S</s></button>
+                <button type="button" data-md="code" aria-label="Code" title="Code in a line (Ctrl E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></button>
+                <span class="nb-fmt-sep" aria-hidden="true"></span>
+                <button type="button" data-md="h1" aria-label="Heading 1" title="Heading 1 (Ctrl Alt 1)">H1</button>
+                <button type="button" data-md="h2" aria-label="Heading 2" title="Heading 2 (Ctrl Alt 2)">H2</button>
+                <button type="button" data-md="h3" aria-label="Heading 3" title="Heading 3 (Ctrl Alt 3)">H3</button>
+                <span class="nb-fmt-sep" aria-hidden="true"></span>
+                <button type="button" data-md="ul" aria-label="Bulleted list" title="Bulleted list (Ctrl Shift 8)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg></button>
+                <button type="button" data-md="ol" aria-label="Numbered list" title="Numbered list (Ctrl Shift 7)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 4.5h1.5V9M3.5 14.5c.4-.6 2.6-.9 2.6.5 0 1-2.6 2-2.6 3h2.8"/></svg></button>
+                <button type="button" data-md="task" aria-label="Task list" title="Task list"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="5" rx="1"/><path d="M4.8 7l1.2 1.2 2-2.2M12 7h8M12 17h8"/><rect x="3.5" y="14.5" width="5" height="5" rx="1"/></svg></button>
+                <button type="button" data-md="quote" aria-label="Quote" title="Quote (Ctrl Shift 9)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6v12M9 8h10M9 12h10M9 16h6"/></svg></button>
+                <button type="button" data-md="block" aria-label="Code block" title="Code block"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 9.5L7 12l2.5 2.5M14.5 9.5L17 12l-2.5 2.5"/></svg></button>
+                <span class="nb-fmt-sep" aria-hidden="true"></span>
+                <button type="button" data-md="link" aria-label="Link" title="Link (Ctrl K)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
+                <button type="button" data-md="table" aria-label="Table" title="Table"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M3 15h18M12 5v14"/></svg></button>
+                <button type="button" data-md="hr" aria-label="Line" title="A line across (horizontal rule)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/></svg></button>
+              </div>
               <textarea id="nb-text" class="nb-text" spellcheck="true" aria-label="The note, in Markdown"
                         placeholder="Write in Markdown. [@key] cites a paper, $x^2$ is math; Insert puts in a highlight or a citation."></textarea>
+              </div>
               <article id="nb-preview" class="nb-preview" aria-label="Preview" aria-live="off"></article>
             </div>
             <div class="nb-ink" id="nb-ink" hidden>

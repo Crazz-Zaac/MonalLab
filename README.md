@@ -245,6 +245,12 @@ Each project has its notes (Literature → Notes, listed under Notes in the menu
 Markdown, one plain `.md` file each in `notes/` (in a project,
 `projects/<id>/notes/`), written on the left and shown on the right.
 
+- The bar above the text formats the selection: bold, italic, strikethrough, code,
+  headings 1–3, bulleted, numbered and task lists, quote, code block, link, table and a
+  line across. Each one toggles (bold on bold text takes it off), lists and headings
+  take whole lines, and Ctrl+Z takes each back in one step. Keys (Cmd on a Mac):
+  Ctrl+B bold, Ctrl+I italic, Ctrl+E code, Ctrl+K link, Ctrl+Shift+X strikethrough,
+  Ctrl+Shift+7 / 8 numbered / bulleted list, Ctrl+Shift+9 quote, Ctrl+Alt+1–3 headings.
 - `[@kipf2017semi]`, `[@kipf2017semi, p. 3]` or `[see @a; @b]` cite papers (pandoc's
   syntax), shown as "(Kipf & Welling, 2017, p. 3)"; `$…$` and `$$…$$` are math (KaTeX).
 - **Insert a highlight** puts in a quote whose citation links back to the highlight;
@@ -371,7 +377,9 @@ and Visualization:
   Its folder is one in the project's code folder or a folder or repo you already have
   (only `outputs/` is added to it), shown as a tree beside it. Compare runs side by side (differences marked), log a run from a
   file a script writes (`{"settings": {...}, "results": {...}}` JSON, or a `key,value` CSV),
-  and export the log as CSV or Markdown with `[@key]` citations.
+  and **Export all…** every experiment as a table (`.csv`, a column per setting and result)
+  or as Markdown with `[@key]` citations. **Open in VS Code** on a row opens that
+  experiment's folder.
 - **Outputs** — each experiment can name the folder its run writes plots, images or
   videos to (relative to the project folder, or a full path). **Open in Visualization**
   shows them, and new plots appear as the run writes them; from Compare, **Compare
