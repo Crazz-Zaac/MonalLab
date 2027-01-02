@@ -465,6 +465,17 @@ class WritingNewIn(BaseModel):
     title: str | None = None
 
 
+class WritingRunImportIn(BaseModel):
+    experiment: str
+    paths: list[str]
+    dest: str = "figures"
+    prefix: bool = False
+
+
+class WritingRunUpdateIn(BaseModel):
+    files: list[str] = []
+
+
 class WritingVersionIn(BaseModel):
     label: str = ""
 
@@ -1022,6 +1033,66 @@ def create_app(project: Project | None = None) -> FastAPI:
         except wr.WritingError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
+    # --- pictures from a run's outputs folder (#242) ---
+    @app.get("/api/writing/runs")
+    def writing_runs_list() -> dict[str, Any]:
+        """The experiments with an outputs folder, to take pictures from."""
+        from ..storage import writing_runs
+
+        return {"runs": writing_runs.runs(proj)}
+
+    @app.get("/api/writing/runs/{exp_id}/figures")
+    def writing_run_figures(exp_id: str) -> dict[str, Any]:
+        """The pictures of a run LaTeX can include (PNG, JPEG, PDF, EPS; SVG shown)."""
+        from ..storage import writing_runs
+
+        try:
+            return writing_runs.figures(proj, exp_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no experiment {exp_id}") from e
+
+    @app.get("/api/writing/runs/{exp_id}/file")
+    def writing_run_file(exp_id: str, path: str) -> FileResponse:
+        """One picture of a run, to show before importing it."""
+        import mimetypes
+
+        from ..storage import writing_runs
+
+        try:
+            fp = writing_runs.figure_file(proj, exp_id, path)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail="no such picture") from e
+        kind = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+        return FileResponse(fp, media_type=kind, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/writing/runs/import")
+    def writing_run_import(body: WritingRunImportIn, m: str = "") -> dict[str, Any]:
+        """Copy pictures of a run into a folder of the manuscript."""
+        from ..storage import writing_runs
+
+        ms = _ms(m)
+        try:
+            return writing_runs.import_figures(proj, ms, body.experiment, body.paths,
+                                               body.dest, body.prefix)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"not found: {e.args[0]}") from e
+        except writing_runs.RunsError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/writing/runs/sources")
+    def writing_run_sources(m: str = "") -> dict[str, Any]:
+        """The manuscript's pictures that came from runs: same, changed or gone there."""
+        from ..storage import writing_runs
+
+        return {"figures": writing_runs.from_runs(proj, _ms(m))}
+
+    @app.post("/api/writing/runs/update")
+    def writing_run_update(body: WritingRunUpdateIn, m: str = "") -> dict[str, Any]:
+        """Bring pictures up to date with their runs."""
+        from ..storage import writing_runs
+
+        return writing_runs.update(proj, _ms(m), body.files or None)
+
     @app.get("/api/writing/overview")
     def writing_overview() -> dict[str, Any]:
         """Writing's home page: every manuscript of the project, as a card."""
@@ -1137,7 +1208,11 @@ def create_app(project: Project | None = None) -> FastAPI:
         try:
             ms = _ms(m)
             _snap(ms, f"before renaming {body.src}", force=True)
-            return {"path": wr.rename(ms, body.src, body.dst)}
+            out = {"path": wr.rename(ms, body.src, body.dst)}
+            from ..storage import writing_runs
+
+            writing_runs.renamed(ms, body.src, body.dst)  # where its pictures came from
+            return out
         except KeyError as e:
             raise HTTPException(status_code=400, detail=f"not a name here: {e.args[0]}") from e
         except wr.WritingError as e:

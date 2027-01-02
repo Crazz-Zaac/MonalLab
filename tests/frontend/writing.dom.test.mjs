@@ -17,7 +17,7 @@ const PAPERS = [
 const HLS = [{ paper_id: "kipf2017semi", title: "Semi-supervised GCN", id: "h_1", text: "Scales linearly in the edges & nodes.", page: 3, kind: "text" }];
 const TEMPLATES = [{ id: "article", name: "Article", hint: "A plain LaTeX article" }, { id: "ieee", name: "IEEE conference", hint: "IEEEtran", available: false, needs: "ieeetran" }];
 
-async function app({ exists = true, engine = "latexmk", compile = null, extra = {}, dirs = [],
+async function app({ exists = true, engine = "latexmk", compile = null, extra = {}, dirs = [], runSources = [],
   list = [{ id: "paper", title: "Small models", pdf: false }] } = {}) {
   const h = load();
   await h.settle(5);
@@ -73,6 +73,13 @@ async function app({ exists = true, engine = "latexmk", compile = null, extra = 
     if (path === "/api/writing/overview") return ok({ manuscripts: mss.map((x, i) => ({ ...x, edited: 1798650000 - i * 3600, class: "article", tex: "auto",
       pages: x.pdf ? 6 : 0, pdf_at: x.pdf ? 1798640000 : null, stale: false, status: x.pdf ? { ok: true, errors: 0, warnings: 0, missing: 0 } : null,
       words: 1200 - i * 100, cites: 3, files: 2, pictures: 1, versions: 2, named: i ? "" : "Sent to Christel" })) });
+    if (path === "/api/writing/runs") return ok({ runs: [{ id: "gcn-baseline", title: "GCN baseline", date: "2026-12-30", status: "done", outputs: "runs/gcn", exists: true }] });
+    if (path === "/api/writing/runs/gcn-baseline/figures") return ok({ id: "gcn-baseline", title: "GCN baseline", folder: "runs/gcn", exists: true, truncated: false, files: [
+      { path: "plots/loss.png", size: 20480, mtime: Date.now() - 60000, ext: "png" },
+      { path: "plots/confusion.pdf", size: 40960, mtime: Date.now() - 3600000, ext: "pdf" }] });
+    if (path === "/api/writing/runs/import") { const b = JSON.parse(opts.body); return ok({ imported: b.paths.map((x) => "figures/" + x.split("/").pop()), notes: [] }); }
+    if (path === "/api/writing/runs/sources") return ok({ figures: runSources });
+    if (path === "/api/writing/runs/update") return ok({ updated: ["figures/plot.png"] });
     if (path === "/api/writing/title") { const t = JSON.parse(opts.body).title; mss.find((x) => x.id === want).title = t; return ok({ title: t }); }
     if (path === "/api/writing/duplicate") { mss.unshift({ id: want + "-copy", title: "copy", pdf: false }); return ok({ id: want + "-copy" }); }
     if (path === "/api/writing/folder") return ok({ path: decodeURIComponent(url.split("path=")[1]) });
@@ -207,9 +214,9 @@ test("A row's menu renames, deletes to the Trash, and adds into its folder", asy
   const more = (name) => [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith(name)).querySelector(".wr-row-more");
   more("▾sections").click();
   assert.deepEqual([...h.$$(".nb-menu .nb-menu-label")].map((n) => n.textContent),
-    ["New file here…", "New folder here…", "Add a picture here…", "Rename or move…", "Delete"]);
+    ["New file here…", "New folder here…", "Add a picture here…", "Pictures from a run…", "Rename or move…", "Delete"]);
   h.ctx.appPrompt = async () => "chapters";
-  [...h.$$(".nb-menu .nb-menu-item")][3].click();
+  [...h.$$(".nb-menu .nb-menu-item")][4].click();
   await h.settle(10);
   assert.ok(sent.includes('POST /api/writing/rename {"src":"sections","dst":"chapters"}'));
   h.ctx.appConfirm = async () => true;
@@ -534,7 +541,7 @@ test("QA: a \\\\cite after a word gets a tie; a quoted highlight goes on lines o
   h.lex("wr").editor.kind = "cm";
   const lines = ["As shown", "More."];
   let cur = { line: 0, ch: 8 }, out = "";
-  h.lex("wr").editor.cm = { getCursor: () => cur, getLine: (i) => lines[i], setCursor: (c) => { cur = c; }, replaceRange() {} };
+  h.lex("wr").editor.cm = { getCursor: () => cur, getLine: (i) => lines[i], getValue: () => lines.join("\n"), setCursor: (c) => { cur = c; }, replaceRange() {} };
   h.lex("wr").editor.insert = (t) => { out += t; };
   assert.equal(h.run("wrTie()"), "~");
   cur = { line: 0, ch: 3 };
@@ -682,4 +689,36 @@ test("Writing's home: a card per manuscript with its facts and one status line; 
   assert.equal(h.win.location.hash, "#/writing/new");
   await go(h, "#/writing/nope");
   assert.equal(h.win.location.hash, "#/writing", "an address with no manuscript: the list, not another one");
+});
+
+
+test("#242 Pictures from a run: pick some or all of a run's plots, into a folder; newer ones come in with Update", async () => {
+  const { h, raw, sent } = await app({ extra: { "figures/plot.png": "" }, dirs: ["figures"],
+    runSources: [{ file: "figures/plot.png", experiment: "gcn-baseline", title: "GCN baseline", path: "plots/plot.png", state: "changed" }] });
+  await go(h, "#/writing/paper");
+  await h.settle(10);
+  const row = [...h.$$("#wr-files .wr-row")].find((r) => r.textContent.startsWith("plot.png"));
+  assert.equal(row.querySelector(".wr-f-run").textContent, "newer", "a picture with a newer version in its run");
+  row.querySelector(".wr-row-more").click();
+  assert.equal(h.$(".nb-menu .nb-menu-label").textContent, "Update from the run");
+  h.$(".nb-menu .nb-menu-item").click();
+  await h.settle(10);
+  assert.ok(sent.includes('POST /api/writing/runs/update {"files":["figures/plot.png"]}'));
+  await h.run(`wrOpenRuns("figures")`);
+  await h.settle(10);
+  assert.equal(h.$("#wr-runs").hasAttribute("open"), true);
+  assert.deepEqual([...h.$$(".wr-run-name")].map((n) => n.textContent), ["plots/loss.png", "plots/confusion.pdf"]);
+  assert.equal(h.$$(".wr-run-thumb img").length, 1, "a picture of the PNG; the PDF says PDF");
+  assert.equal(h.$(".wr-run-kind").textContent, "PDF");
+  assert.equal(h.$("#wr-runs-ok").disabled, true, "nothing chosen yet");
+  h.$("#wr-runs-all").checked = true;
+  h.$("#wr-runs-all").dispatchEvent(h.makeEvent("change"));
+  assert.equal(h.$("#wr-runs-count").textContent, "2 of 2 chosen");
+  assert.equal(h.$("#wr-runs-ok").textContent, "Import 2 pictures");
+  h.$("#wr-runs-ok").click();
+  await h.settle(10);
+  assert.ok(raw.includes("POST /api/writing/runs/import?m=paper"));
+  assert.ok(sent.some((x) => x.includes('"experiment":"gcn-baseline","paths":["plots/loss.png","plots/confusion.pdf"],"dest":"figures"')));
+  assert.equal(h.$("#wr-runs").hasAttribute("open"), false);
+  assert.match(h.$("#status").textContent, /^2 pictures from the run in figures\//);
 });

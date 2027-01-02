@@ -3116,6 +3116,7 @@ async function wrReset() {
   $("#wr-pdf").textContent = "";
   $("#wr-problems").textContent = "";
   $("#wr-log").textContent = "";
+  wr.runSources = [];
   wr.count = null; wr.version = null; wr.versions = []; wr.outline = []; wr.refsMissing = []; wr.labels = []; wr.labelsKnown = false;
   $("#wr-find-results").textContent = ""; $("#wr-find-n").textContent = "";
   $("#wr-count").setAttribute("hidden", "");
@@ -3183,6 +3184,7 @@ async function renderWritingView() {
   if (!wr.dirty) await wrOpen(wr.file);
   wr.editor.refresh();
   wrLoadOutline(); // the labels of every file, for \ref; the outline if it shows
+  wrLoadRunSources();
   if (!wr.count) api(`/api/writing/count?${wrM()}`).then((c) => { wr.count = c; wrShowCount(); }).catch(() => {});
   if (wr.info.pdf && !wr.pdf) wrShowPdf();
   else if (!wr.info.pdf && !wr.compiling && wr.info.engine) wrCompileNow();
@@ -3298,6 +3300,13 @@ function wrRenderFiles() {
       if (!f.generated) wrDraggable(r, f.path, f.kind);
       if (f.path === wr.file) b.setAttribute("aria-current", "true");
       if (f.generated) { b.title = "Written from the library on every compile"; b.append(el("span", "wr-f-tag", "auto")); }
+      const run = (wr.runSources || []).find((x) => x.file === f.path);
+      if (run) {
+        const tag = el("span", "wr-f-run" + (run.state === "changed" ? " changed" : ""), run.state === "changed" ? "newer" : "run");
+        tag.title = run.state === "changed" ? `The run “${run.title}” has a newer ${run.path}: Update from the run in its menu`
+          : run.state === "gone" ? `From “${run.title}” (${run.path}), which isn't there any more` : `From the run “${run.title}”: ${run.path}`;
+        b.append(tag);
+      }
       more.setAttribute("aria-label", `More for ${f.path}`);
       const menu = () => wrRowMenu(more, f);
       if (f.generated) more.remove();
@@ -3316,9 +3325,12 @@ function wrRowMenu(button, item) {
   if (folder) {
     items.push({ label: "New file here…", fn: () => wrNewFile(item.path) },
       { label: "New folder here…", fn: () => wrNewFolder(item.path) },
-      { label: "Add a picture here…", fn: () => wrPickPicture(item.path) }, { sep: true });
+      { label: "Add a picture here…", fn: () => wrPickPicture(item.path) },
+      { label: "Pictures from a run…", hint: "An experiment's plots, some or all", fn: () => wrOpenRuns(item.path) }, { sep: true });
   }
   if (item.kind === "picture") items.push({ label: "Put it in the text", hint: "As a figure, at the cursor", fn: () => wrInsertPicture(item.path) }, { sep: true });
+  const run = (wr.runSources || []).find((x) => x.file === item.path);
+  if (run && run.state === "changed") items.unshift({ label: "Update from the run", hint: `The newer ${run.path} of “${run.title}”`, fn: () => wrUpdateFromRuns([item.path]) }, { sep: true });
   items.push({ label: "Rename or move…", fn: () => wrRename(item.path) },
     { label: "Delete", hint: item.path === "main.tex" ? "Writing then starts over from a template; the other files stay" : "To the Trash, where you can restore it",
       fn: () => wrDelete(item.path, folder), danger: true });
@@ -3334,7 +3346,24 @@ function wrInsertPicture(path) {
 // A block (a figure, an \input) on lines of its own, never in the middle of a sentence.
 function wrInsertBlock(text) {
   if (wr.editor && wr.editor.kind === "cm") {
-    const cm = wr.editor.cm, cur = cm.getCursor(), line = cm.getLine(cur.line);
+    const cm = wr.editor.cm;
+    // Outside the document's body (the preamble, after \end{document}): a figure
+    // there breaks the compile, so it goes at the end of the body instead.
+    const all = cm.getValue().split("\n");
+    const begin = all.findIndex((l) => /^\s*\\begin\{document\}/.test(l));
+    const end = all.findIndex((l) => /^\s*\\end\{document\}/.test(l));
+    if (begin >= 0 && end > begin) {
+      const at = cm.getCursor().line;
+      if (at <= begin || at >= end) {
+        let to = end;
+        const back = all.findIndex((l, i) => i > begin && i < end && /^\s*\\(bibliographystyle|bibliography|printbibliography)\b/.test(l));
+        if (back > 0) to = back;
+        cm.setCursor({ line: to, ch: 0 });
+        wr.editor.insert(text.endsWith("\n") ? text : text + "\n");
+        return;
+      }
+    }
+    const cur = cm.getCursor(), line = cm.getLine(cur.line);
     const before = line.slice(0, cur.ch);
     if (line.trim()) {
       // In a sentence: after its line, so the sentence stays whole.
@@ -4669,6 +4698,9 @@ function wrMoreMenu() {
       },
     })),
     { label: "Save a version…", hint: "A named point to come back to, in History", fn: wrSaveVersion },
+    { label: "Pictures from a run…", hint: "An experiment's plots into figures/", fn: () => wrOpenRuns("figures") },
+    ...((wr.runSources || []).some((x) => x.state === "changed")
+      ? [{ label: "Update pictures from their runs", hint: `${plural(wr.runSources.filter((x) => x.state === "changed").length, "picture")} newer there`, fn: () => wrUpdateFromRuns() }] : []),
     { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
     { label: "Delete this manuscript…", hint: "To the Trash, where you can restore it", fn: wrDeleteThis, danger: true },
@@ -4813,6 +4845,163 @@ try {
 
 } catch (e) { wr.auto = true; }
 $("#wr-new-file").addEventListener("click", () => wrNewFile(""));
+
+// ---- Pictures from a run (#242) ----------------------------------------------------
+// An experiment's outputs folder, as a grid to tick; the pictures are copied into a
+// folder of the manuscript (so it still compiles anywhere) and remember where they
+// came from, so a newer plot from a later run can be brought in with Update.
+const wrRuns = { runs: [], files: [], exp: "", picked: new Set() };
+
+async function wrOpenRuns(dest = "figures") {
+  try { wrRuns.runs = (await api("/api/writing/runs")).runs || []; }
+  catch (e) { setStatus("Couldn't list the runs: " + e.message, "error"); return; }
+  if (!wrRuns.runs.length) {
+    setStatus("No experiment has an outputs folder yet: set one in the Experiment log, then its plots can come here.", "error");
+    return;
+  }
+  const sel = $("#wr-runs-exp");
+  sel.textContent = "";
+  for (const r of wrRuns.runs) {
+    const o = el("option", null, `${r.title}${r.date ? ` (${r.date})` : ""}${r.exists ? "" : ", folder not found"}`);
+    o.value = r.id;
+    sel.append(o);
+  }
+  if (!wrRuns.runs.some((r) => r.id === wrRuns.exp)) wrRuns.exp = wrRuns.runs[0].id;
+  sel.value = wrRuns.exp;
+  const dsel = $("#wr-runs-dest");
+  dsel.textContent = "";
+  for (const d of ["", ...new Set(["figures", ...(wr.info.dirs || [])])]) {
+    const o = el("option", null, d ? d + "/" : "The top folder");
+    o.value = d;
+    dsel.append(o);
+  }
+  dsel.value = dest;
+  $("#wr-runs-q").value = "";
+  $("#wr-runs-note").textContent = "";
+  const d = $("#wr-runs");
+  if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", "");
+  await wrLoadRunFigures();
+}
+
+async function wrLoadRunFigures() {
+  wrRuns.exp = $("#wr-runs-exp").value;
+  wrRuns.picked = new Set();
+  $("#wr-runs-grid").textContent = "";
+  let r;
+  try { r = await api(`/api/writing/runs/${encodeURIComponent(wrRuns.exp)}/figures`); }
+  catch (e) { $("#wr-runs-note").textContent = "Couldn't read the run: " + e.message; return; }
+  wrRuns.files = r.files || [];
+  $("#wr-runs-note").textContent = !r.exists ? `The folder ${r.folder} isn't on this computer.`
+    : !wrRuns.files.length ? "No pictures in this run's folder (PNG, JPEG, PDF, EPS or SVG)."
+    : r.truncated ? "A large folder: the first 2000 pictures are shown." : "";
+  wrDrawRunFigures();
+}
+
+function wrDrawRunFigures() {
+  const grid = $("#wr-runs-grid");
+  grid.textContent = "";
+  const q = ($("#wr-runs-q").value || "").trim().toLowerCase();
+  const shown = wrRuns.files.filter((f) => !q || f.path.toLowerCase().includes(q));
+  const newest = Math.max(0, ...wrRuns.files.map((f) => f.mtime));
+  for (const f of shown) {
+    const lab = el("label", "wr-run-pic");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = wrRuns.picked.has(f.path);
+    box.setAttribute("aria-label", f.path);
+    box.addEventListener("change", () => { if (box.checked) wrRuns.picked.add(f.path); else wrRuns.picked.delete(f.path); wrRunsCount(); });
+    const th = el("span", "wr-run-thumb");
+    if (["png", "jpg", "jpeg", "svg"].includes(f.ext)) {
+      const img = el("img");
+      img.setAttribute("loading", "lazy");
+      img.setAttribute("alt", "");
+      img.setAttribute("src", `/api/writing/runs/${encodeURIComponent(wrRuns.exp)}/file?path=${encodeURIComponent(f.path)}&t=${f.mtime}`);
+      th.append(img);
+    } else {
+      th.append(el("span", "wr-run-kind", f.ext.toUpperCase()));
+      if (f.ext === "pdf") wrRunPdfThumb(th, f);
+    }
+    const fresh = newest - f.mtime < 10 * 60 * 1000 && wrRuns.files.length > 1; // the run's latest plots
+    lab.append(box, th, el("span", "wr-run-name", f.path),
+      el("span", "wr-run-meta" + (fresh ? " new" : ""), `${relTime(new Date(f.mtime).toISOString())} · ${Math.max(1, Math.round(f.size / 1024))} KB`));
+    lab.title = f.path;
+    grid.append(lab);
+  }
+  wrRunsCount();
+}
+
+// A PDF plot's first page, drawn small (pdf.js); its name stays until then.
+async function wrRunPdfThumb(th, f) {
+  if (typeof pdfjsLib === "undefined") return;
+  try {
+    const doc = await pdfjsLib.getDocument({ url: `/api/writing/runs/${encodeURIComponent(wrRuns.exp)}/file?path=${encodeURIComponent(f.path)}&t=${f.mtime}` }).promise;
+    const page = await doc.getPage(1);
+    const vp1 = page.getViewport({ scale: 1 });
+    const w = 300 / vp1.width;
+    const vp = page.getViewport({ scale: w });
+    const c = document.createElement("canvas");
+    c.width = vp.width; c.height = vp.height;
+    await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+    th.textContent = "";
+    th.append(c);
+    doc.destroy();
+  } catch (e) { /* the name will do */ }
+}
+
+function wrRunsCount() {
+  const n = wrRuns.picked.size, all = wrRuns.files.length;
+  $("#wr-runs-count").textContent = n ? `${n} of ${all} chosen` : `Select all ${all}`;
+  $("#wr-runs-all").checked = n > 0 && n === all;
+  $("#wr-runs-ok").disabled = !n;
+  $("#wr-runs-ok").textContent = n ? `Import ${plural(n, "picture")}` : "Import";
+}
+
+function wrCloseRuns() {
+  const d = $("#wr-runs");
+  if (typeof d.close === "function" && d.open) d.close(); else d.removeAttribute("open");
+}
+
+async function wrImportRun() {
+  const dest = $("#wr-runs-dest").value;
+  const paths = wrRuns.files.map((f) => f.path).filter((p) => wrRuns.picked.has(p));
+  $("#wr-runs-ok").disabled = true;
+  try {
+    const r = await api(`/api/writing/runs/import?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ experiment: wrRuns.exp, paths, dest, prefix: !!$("#wr-runs-prefix").checked }) });
+    wrCloseRuns();
+    if (dest) wr.closed.delete(dest);
+    await wrRefreshFiles();
+    wrLoadRunSources();
+    if ($("#wr-runs-insert").checked) for (const p of r.imported) if (!/\.svg$/i.test(p)) wrInsertPicture(p);
+    setStatus([`${plural(r.imported.length, "picture")} from the run in ${dest ? dest + "/" : "the top folder"}`, ...(r.notes || [])].join(". ") + ".");
+  } catch (e) { $("#wr-runs-note").textContent = "Couldn't import them: " + e.message; $("#wr-runs-ok").disabled = false; }
+}
+
+$("#wr-runs-exp").addEventListener("change", wrLoadRunFigures);
+$("#wr-runs-q").addEventListener("input", wrDrawRunFigures);
+$("#wr-runs-all").addEventListener("change", () => {
+  wrRuns.picked = $("#wr-runs-all").checked ? new Set(wrRuns.files.map((f) => f.path)) : new Set();
+  wrDrawRunFigures();
+});
+$("#wr-runs-cancel").addEventListener("click", wrCloseRuns);
+$("#wr-runs-ok").addEventListener("click", wrImportRun);
+
+// Which pictures came from a run, and which have a newer version there.
+async function wrLoadRunSources() {
+  try { wr.runSources = (await api(`/api/writing/runs/sources?${wrM()}`)).figures || []; }
+  catch (e) { wr.runSources = []; }
+  wrRenderFiles();
+}
+
+async function wrUpdateFromRuns(files = null) {
+  try {
+    const r = await api(`/api/writing/runs/update?${wrM()}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ files: files || [] }) });
+    await wrLoadRunSources();
+    setStatus(r.updated.length ? `${plural(r.updated.length, "picture")} brought up to date from the run.` : "Every picture is as in its run.");
+    if (r.updated.length) wrCompileNow();
+  } catch (e) { setStatus("Couldn't update them: " + e.message, "error"); }
+}
 
 // ---- The side panel: Files, Outline, Search ----------------------------------------
 function wrSideTab(tab) {
