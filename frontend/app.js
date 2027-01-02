@@ -14712,14 +14712,18 @@ function exLinks(item) {
 
   // Adding: pick the kind, then the paper (and highlight) or the claim.
   const add = el("div", "ex-link-add");
-  const kindSel = el("select");
-  kindSel.setAttribute("aria-label", "Link a");
-  for (const [v, t] of [["paper", "Paper"], ["highlight", "Highlight"], ["claim", "Claim"]]) {
+  const kindSel = el("select", "ex-kind-pick");
+  kindSel.setAttribute("aria-label", "What to link");
+  // Nothing chosen to begin with: first what kind of thing, then which one.
+  const k0 = el("option", null, "Choose what to link…");
+  k0.value = "";
+  kindSel.append(k0);
+  for (const [v, t] of [["paper", "A paper"], ["highlight", "A highlight in a paper"], ["claim", "A claim"]]) {
     const o = el("option", null, t);
     o.value = v;
     kindSel.append(o);
   }
-  kindSel.value = "paper";
+  kindSel.value = "";
   const paperSel = el("select", "ex-paper-pick");
   paperSel.setAttribute("aria-label", "Paper");
   const papers = [...lib.papers].sort((a, b) => (a.title || a.paper_id).localeCompare(b.title || b.paper_id));
@@ -14764,9 +14768,10 @@ function exLinks(item) {
     claimSel.value = "";
   };
   const sync = () => {
-    paperSel.hidden = kindSel.value === "claim";
+    paperSel.hidden = !kindSel.value || kindSel.value === "claim";
     hlSel.hidden = kindSel.value !== "highlight";
     claimSel.hidden = kindSel.value !== "claim";
+    go.disabled = !kindSel.value;
     if (kindSel.value === "highlight") fillHighlights();
     if (kindSel.value === "claim") fillClaims();
   };
@@ -14774,6 +14779,7 @@ function exLinks(item) {
   paperSel.addEventListener("change", fillHighlights);
   const go = exButton("Link", "Link it to this " + (exView.kind === "experiment" ? "experiment" : "dataset"), () => {
     const kind = kindSel.value;
+    if (!kind) { setStatus("Choose what to link first."); return; }
     const link = { kind, paper_id: "", highlight_id: "", claim_id: "", role: kind === "claim" ? "tests" : "related", note: "" };
     if (kind === "claim") { if (!claimSel.value) { setStatus("Choose a claim first."); return; } link.claim_id = claimSel.value; }
     else {
@@ -14792,15 +14798,24 @@ function exLinks(item) {
     exSaveSoon();
     draw();
   });
-  add.append(kindSel, paperSel, hlSel, claimSel, go);
+  const acts = el("div", "ex-link-acts");
+  acts.append(go);
+  add.append(kindSel, paperSel, hlSel, claimSel, acts);
   box.append(add);
   if (!item.links.length) {
     add.hidden = true;
     const open = exButton("Link a paper, highlight or claim…", null, () => {
-      open.remove();
+      open.hidden = true;
       add.hidden = false;
       kindSel.focus();
     }, "ex-add ex-link-open");
+    const close = exButton("Cancel", "Close, linking nothing", () => {
+      add.hidden = true;
+      open.hidden = false;
+      kindSel.value = "";
+      sync();
+    }, "linkish");
+    acts.append(close);
     box.append(open);
   }
   sync();
@@ -15260,14 +15275,19 @@ function renderExEdit(body) {
   title.setAttribute("aria-label", "Title");
   title.addEventListener("input", () => { const f = document.querySelector(".exr-folder-choice .code-opt-hint"); if (f && exView.codeDir && !d.folder) f.textContent = `${exView.codeDir}/experiments/${exSlug(d.title) || "its-name"}`; });
   title.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
-  const meta = el("div", "exr-meta");
+  // Plain labelled fields: Title, then Status and Date side by side.
+  const field = (label, input, cls = "") => { const l = el("label", "exr-field " + cls); l.append(el("span", "exr-flabel", label), input); return l; };
+  const meta = el("div", "exr-fields");
+  const status = el("select", "ex-input exr-status-sel");
+  for (const [v, t] of Object.entries(EX_STATUS)) { const o = el("option", null, t); o.value = v; status.append(o); }
+  status.value = d.status;
+  status.addEventListener("change", () => { d.status = status.value; exRecChanged(); });
   const date = exInput(d, "date", { type: "date" });
   date.classList.add("exr-date");
-  date.setAttribute("aria-label", "Date");
-  const dl = el("label", "exr-date-l");
-  dl.append(el("span", null, "Date"), date);
-  meta.append(exrStatus(d), dl);
-  head.append(bar, title, meta);
+  meta.append(field("Status", status), field("Date", date));
+  const form = el("div", "exr-formhead");
+  form.append(field("Title", title, "exr-field-title"), meta);
+  head.append(bar, form);
 
   const grid = el("div", "exr-grid");
   const page = el("div", "exr-page");

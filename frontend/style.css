@@ -2969,3 +2969,28 @@ a.exr-chip:hover { border-color: var(--sel); }
 .code-opt.off { opacity: .55; cursor: default; }
 .exr-path.code-path { margin-left: 24px; width: calc(100% - 24px); }
 .exr-change .ex-input { width: 100%; box-sizing: border-box; font-size: var(--fs-s); }
+
+/* ---- Edit page, calmer: a light bar, labelled fields, nothing wider than its card ---- */
+.exr-editbar { background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.exr-editbar .exr-cancel { background: var(--panel); color: var(--text); border-color: var(--line); }
+.exr-editbar .exr-cancel:hover { border-color: var(--muted); }
+.exr-editbar-state { color: var(--muted); }
+.exr-formhead { display: grid; gap: 14px; max-width: 760px; margin-top: 18px; }
+.exr-field { display: grid; gap: 6px; }
+.exr-flabel { font-size: var(--fs-s); font-weight: 600; color: var(--text); }
+.exr.editing .exr-field .exr-title.ex-input { margin: 0; width: 100%; font-size: var(--fs-xl, 22px); }
+.exr-fields { display: flex; flex-wrap: wrap; gap: 16px; }
+.exr-fields .exr-field { min-width: 180px; }
+.exr-status-sel.ex-input, .exr-fields .exr-date.ex-input { height: 36px; padding: 0 10px; font-size: var(--fs-m); width: 200px; }
+.exr-card .ex-links { min-width: 0; }
+.exr-card .ex-link-add { display: grid; gap: 8px; border-top: 0; padding-top: 0; }
+.exr-card .ex-link-add[hidden] { display: none; }
+.exr-card .ex-link-add select { width: 100%; height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); }
+.exr-card .ex-link-add select[hidden] { display: none; }
+.ex-link-acts { display: flex; align-items: center; gap: 12px; }
+.ex-link-open[hidden] { display: none; }
+.ex-kind-pick { min-width: 0; }
+.exr.editing .exr-field .exr-title.ex-input { height: auto; min-height: 44px; padding: 6px 10px; line-height: 1.25; box-sizing: border-box; }
+.exr-folder-choice > .linkish { justify-self: start; margin: 0; }
+.exr-field-title { width: 100%; }

@@ -119,7 +119,8 @@ test("New experiment opens an unsaved draft: nothing is made until Create experi
   h.$("#ex-body .ex-link-open").click();
   const linkBox = h.$("#ex-body .ex-link-add");
   assert.equal(linkBox.querySelector(".ex-paper-pick").value, "", "no paper picked for you");
-  const kind = linkBox.querySelector("select");
+  const kind = linkBox.querySelector(".ex-kind-pick");
+  assert.equal(kind.value, "", "nothing chosen for you");
   kind.value = "claim";
   kind.dispatchEvent({ type: "change" });
   await h.settle(10);
@@ -300,7 +301,16 @@ test("linking papers, highlights or claims is optional: empty, one line and a bu
   assert.equal(open.textContent, "Link a paper, highlight or claim…");
   open.click();
   assert.equal(box.querySelector(".ex-link-add").hidden, false);
-  assert.equal(box.querySelector(".ex-link-open"), null);
+  assert.equal(open.hidden, true, "the button gives way to the pickers");
+  // Nothing chosen to begin with: what to link, then which one.
+  const kind = box.querySelector(".ex-kind-pick");
+  assert.equal(kind.value, "");
+  assert.equal([...kind.querySelectorAll("option")][0].textContent, "Choose what to link…");
+  assert.equal(box.querySelector(".ex-paper-pick").hidden, true, "no paper list until a kind is chosen");
+  const cancel = [...box.querySelectorAll(".ex-link-acts button")].find((b) => b.textContent === "Cancel");
+  cancel.click();
+  assert.equal(box.querySelector(".ex-link-add").hidden, true);
+  assert.equal(open.hidden, false);
   const linked = h.lex("exLinks")({ id: "x", title: "X", links: [{ kind: "claim", claim_id: "c1", role: "tests", paper_id: "", highlight_id: "" }], resolved: [] });
   assert.equal(!!linked.querySelector(".ex-link-add").hidden, false, "with links, the pickers show");
 });
