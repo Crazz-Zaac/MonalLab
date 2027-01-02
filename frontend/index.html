@@ -314,7 +314,11 @@
       <section id="view-papers" class="view papers-home" aria-labelledby="papers-h" hidden>
         <div class="ph-bar">
           <label for="papers-q" class="visually-hidden">Filter papers</label>
-          <input id="papers-q" type="search" class="ph-search" placeholder="Filter papers by title, author, venue or year (Ctrl K: search everything)" autocomplete="off" />
+          <span class="ph-search-wrap">
+            <input id="papers-q" type="search" class="ph-search" placeholder="Filter by title, author, venue or year" autocomplete="off" />
+            <button type="button" id="papers-cmdk" class="ph-search-kbd" title="Search everything: papers, highlights, notes (Ctrl K)"
+                    aria-label="Search everything (Ctrl K)"><kbd>Ctrl K</kbd></button>
+          </span>
           <button type="button" id="ph-newnote" title="A typed or a handwritten note, in this project">New note</button>
           <button type="button" id="papers-add" class="primary"
                   title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">Add paper</button>
@@ -345,6 +349,14 @@
         </div>
         <div class="ph-body">
         <div class="ph-main">
+          <div class="ph-scope">
+            <div class="ptabs" role="tablist" aria-label="Papers" id="papers-tabs">
+              <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
+                      aria-selected="true" data-tab="library">In this project <span class="chip-n" id="ptab-library-n"></span></button>
+              <button type="button" role="tab" id="ptab-suggested" aria-controls="ppanel-suggested"
+                      aria-selected="false" tabindex="-1" data-tab="suggested">Suggested <span class="chip-n" id="ptab-suggested-n"></span></button>
+            </div>
+          </div>
           <section class="ph-timeline" id="papers-timeline" aria-labelledby="papers-h">
             <div class="ph-tl-head">
               <h1 id="papers-h">Your literature</h1>
@@ -365,12 +377,7 @@
             </label>
             <span class="spacer"></span>
             <span class="muted ph-count" id="papers-count"></span>
-            <div class="ptabs" role="tablist" aria-label="Papers" id="papers-tabs">
-              <button type="button" role="tab" id="ptab-library" aria-controls="ppanel-library"
-                      aria-selected="true" data-tab="library">In this project <span class="chip-n" id="ptab-library-n"></span></button>
-              <button type="button" role="tab" id="ptab-suggested" aria-controls="ppanel-suggested"
-                      aria-selected="false" tabindex="-1" data-tab="suggested">Suggested <span class="chip-n" id="ptab-suggested-n"></span></button>
-            </div>
+
           </div>
           <div class="ppanel" role="tabpanel" id="ppanel-suggested" aria-labelledby="ptab-suggested" hidden>
             <div class="ptab-acts" data-tab="suggested" hidden>
@@ -946,12 +953,15 @@
         </main>
 
         <aside class="panel" id="reader-panel" aria-label="This paper">
+          <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" tabindex="0"
+               aria-label="Width of the paper panel" title="Drag to widen the panel; double-click for its usual width"></div>
           <div class="panel-head">
           <div class="tabs" role="tablist" aria-label="Paper panel" aria-orientation="vertical">
+            <button type="button" role="tab" id="tab-notes" aria-controls="tabpanel-notes" aria-selected="true" title="Notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v10l-6 6H4z"/><path d="M14 20v-6h6M8 9h8"/></svg><span class="tab-label">Notes</span> <span id="rn-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-outline" aria-controls="tabpanel-outline" aria-selected="false" tabindex="-1" title="Outline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span class="tab-label">Outline</span> <span id="outline-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-figs" aria-controls="tabpanel-figs" aria-selected="false" tabindex="-1" title="Figures"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/></svg><span class="tab-label">Figures</span> <span id="figs-count" class="count"></span></button>
-            <button type="button" role="tab" id="tab-cites" aria-controls="tabpanel-cites" aria-selected="false" tabindex="-1" title="Citations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6"/></svg><span class="tab-label">Citations</span> <span id="cites-count" class="count"></span></button>
-            <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="true" title="Highlights"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg><span class="tab-label">Highlights</span> <span id="hl-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-cites" aria-controls="tabpanel-cites" aria-selected="false" tabindex="-1" title="Citations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v16h3M16 4h3v16h-3M11 9.5l1.5-1.5v8"/></svg><span class="tab-label">Citations</span> <span id="cites-count" class="count"></span></button>
+            <button type="button" role="tab" id="tab-hl" aria-controls="tabpanel-hl" aria-selected="false" tabindex="-1" title="Highlights"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h6M14 4l6 6-9 9H5v-6z"/></svg><span class="tab-label">Highlights</span> <span id="hl-count" class="count"></span></button>
             <button type="button" role="tab" id="tab-info" aria-controls="tabpanel-info" aria-selected="false" tabindex="-1" title="Info"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg><span class="tab-label">Info</span> <span class="count"></span></button>
           </div>
           <!-- Outside the tablist: it is not a tab. -->
@@ -959,7 +969,19 @@
                   aria-expanded="true" title="Hide this panel to widen the page (P)"><span aria-hidden="true">»</span> <span class="tab-label">Hide</span></button>
           </div>
           <div class="panel-body">
-          <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel">
+          <!-- Your own note on this paper, kept as a note in Notes (reading-<paper>),
+               and the other notes that cite it. -->
+          <div id="tabpanel-notes" role="tabpanel" aria-labelledby="tab-notes" class="tabpanel rn">
+            <div class="rn-head">
+              <h2 class="rn-title">Your note on this paper</h2>
+              <a id="rn-open" class="rn-open" href="#/notes" hidden>Open in Notes</a>
+            </div>
+            <textarea id="rn-text" class="rn-text" spellcheck="true" aria-label="Your note on this paper"
+                      placeholder="Write as you read. It's kept as a note in Notes that cites this paper; a highlight's To note puts its quote here."></textarea>
+            <p id="rn-state" class="rn-state muted" aria-live="polite"></p>
+            <div id="rn-others" class="rn-others"></div>
+          </div>
+          <div id="tabpanel-hl" role="tabpanel" aria-labelledby="tab-hl" class="tabpanel" hidden>
             <div id="highlights" class="highlights"></div>
           </div>
           <div id="tabpanel-outline" role="tabpanel" aria-labelledby="tab-outline" class="tabpanel" hidden>

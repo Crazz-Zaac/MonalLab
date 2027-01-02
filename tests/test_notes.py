@@ -236,3 +236,45 @@ def test_word_export_formats_citations_in_the_style_with_references(proj):
     assert "@kipf2017semi" not in doc
     c.post("/api/notes", json={"title": "Board", "kind": "ink"})
     assert c.get("/api/notes/board/export?format=docx").status_code == 400
+
+
+def test_a_papers_reading_note_has_a_name_of_its_own_and_is_made_once(proj):
+    """The reader's Notes tab: one note per paper, named after it, found again by
+    name; the notes citing a paper are listed with their keys."""
+    c = TestClient(create_app(proj))
+    made = c.post("/api/notes",
+                  json={"title": "Notes on GCNs", "name": "reading-kipf2017semi"}).json()
+    assert made["name"] == "reading-kipf2017semi" and made["title"] == "Notes on GCNs"
+    text = "# Notes on GCNs\n\n*On [@kipf2017semi].*\n\nScales linearly.\n"
+    assert c.put("/api/notes/reading-kipf2017semi", json={"text": text}).status_code == 200
+    again = c.post("/api/notes", json={"title": "Other", "name": "reading-kipf2017semi"}).json()
+    assert again["existed"] is True and again["text"] == text
+    c.post("/api/notes", json={"title": "Related work"})
+    c.put("/api/notes/related-work", json={"text": NOTE})
+    listed = {n["name"]: n for n in c.get("/api/notes").json()["notes"]}
+    assert listed["reading-kipf2017semi"]["keys"] == ["kipf2017semi"]
+    assert listed["related-work"]["keys"] == ["kipf2017semi", "nobody2020x"]
+    # A name that isn't one falls back to the title's.
+    odd = c.post("/api/notes", json={"title": "Odd one", "name": "../x"}).json()
+    assert odd["name"] == "odd-one"
+
+
+def test_a_save_based_on_an_older_version_is_refused(proj):
+    """The reader's Notes tab and Notes edit one file: each saves on the version
+    it read, and a save over a newer one is refused instead of overwriting it."""
+    c = TestClient(create_app(proj))
+    c.post("/api/notes", json={"title": "Plan"})
+    v0 = c.get("/api/notes/plan").json()["version"]
+    one = c.put("/api/notes/plan", json={"text": "# Plan\n\nFrom the reader.\n", "base": v0})
+    assert one.status_code == 200
+    v1 = one.json()["version"]
+    assert v1 != v0
+    late = c.put("/api/notes/plan", json={"text": "# Plan\n\nStale.\n", "base": v0})
+    assert late.status_code == 409
+    assert c.get("/api/notes/plan").json()["text"] == "# Plan\n\nFrom the reader.\n"
+    on_top = {"text": "# Plan\n\nOn top.\n", "base": v1}
+    assert c.put("/api/notes/plan", json=on_top).status_code == 200
+    # Without a base, as before: the save goes through.
+    assert c.put("/api/notes/plan", json={"text": "# Plan\n"}).status_code == 200
+    listed = c.get("/api/notes").json()["notes"][0]
+    assert listed["version"] == c.get("/api/notes/plan").json()["version"]

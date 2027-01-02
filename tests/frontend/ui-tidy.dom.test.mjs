@@ -189,10 +189,11 @@ test("Show details opens the panel beside the list, with its highlights and tags
 
 test("the reader's tabs keep their names (for screen readers and tooltips) and plain counts", async () => {
   const h = await app();
-  // Highlights after Citations, Info last; Highlights is still the one open first.
-  assert.deepEqual([...h.$$('.tabs [role="tab"]')].map((t) => t.id), ["tab-outline", "tab-figs", "tab-cites", "tab-hl", "tab-info"]);
-  assert.equal(h.$("#tab-hl").getAttribute("aria-selected"), "true");
-  for (const [id, name] of [["tab-hl", "Highlights"], ["tab-outline", "Outline"], ["tab-figs", "Figures"],
+  // Notes first and open first (your note on the paper), Highlights after
+  // Citations, Info last.
+  assert.deepEqual([...h.$$('.tabs [role="tab"]')].map((t) => t.id), ["tab-notes", "tab-outline", "tab-figs", "tab-cites", "tab-hl", "tab-info"]);
+  assert.equal(h.$("#tab-notes").getAttribute("aria-selected"), "true");
+  for (const [id, name] of [["tab-notes", "Notes"], ["tab-hl", "Highlights"], ["tab-outline", "Outline"], ["tab-figs", "Figures"],
     ["tab-cites", "Citations"], ["tab-info", "Info"]]) {
     assert.equal(h.$("#" + id).querySelector(".tab-label").textContent, name);
     assert.equal(h.$("#" + id).getAttribute("title"), name);
