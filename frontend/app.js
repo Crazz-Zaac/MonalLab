@@ -14261,6 +14261,8 @@ async function exCodeCard() {
 
 async function renderExperimentsView() {
   const r = parseRoute();
+  // An experiment's page has its own header (its name); the log's is for the log.
+  $("#view-experiments").classList.toggle("is-record", !!r.id && r.id !== "compare");
   await loadExData(true);
   const body = $("#ex-body");
   body.innerHTML = "";
@@ -14462,10 +14464,11 @@ function exFolderBox(item) {
     if (item.folder) {
       const path = el("code", "ex-folder-path", item.folder);
       path.title = "Its folder, in the project's code folder";
-      const cp = exButton("Copy path", "Its folder's path, for a terminal", async () => {
+      const cp = exButton("Copy", "Copy its folder's path, for a terminal", async () => {
         try { await navigator.clipboard.writeText(item.folder); setStatus("Path copied."); }
         catch (e) { setStatus("Couldn't copy: " + e.message, "error"); }
       });
+      cp.classList.add("linkish", "ex-folder-copy");
       box.append(path, cp);
       return;
     }
@@ -14554,19 +14557,34 @@ async function exCreateDraft(item) {
 
 function exActBar(item) {
   const bar = el("div", "ex-actbar");
-  bar.setAttribute("role", "region");
-  bar.setAttribute("aria-label", "Save and next steps");
   const state_ = el("span", "ex-save", "");
   state_.setAttribute("aria-live", "polite");
   exView.saveEl = state_;
   exSaveState("idle");
   const acts = el("div", "ex-actbar-acts");
+  const more = el("button", "exr-more", "⋯");
+  more.type = "button";
+  more.setAttribute("aria-label", "More for this experiment");
+  more.setAttribute("aria-haspopup", "menu");
+  more.addEventListener("click", () => {
+    if (nbMenuOpen && nbMenuOpen.button === more) { closeNbMenu(); return; }
+    openNbMenu(more, [
+      ...(projView.projects.length > 1 ? [{ label: "Copy to project…", hint: "With the datasets it uses", fn: async () => {
+        if (exView.saveTimer) await exSaveNow();
+        copyToProject({ experiments: [item.id] }, `“${item.title || item.id}”`);
+      } }] : []),
+      { label: "Export as Markdown", hint: "This experiment, with [@key] citations", fn: () => {
+        window.location.setAttribute("href", `/api/experiments/export?format=md&ids=${encodeURIComponent(item.id)}`);
+      } },
+      { label: "Sources as .bib", hint: "The papers it builds on", disabled: !item.links.some((l) => l.paper_id), fn: () => {
+        window.location.setAttribute("href", `/api/experiments/${encodeURIComponent(item.id)}/bib`);
+      } },
+      { sep: true },
+      { label: "Delete experiment…", hint: "To the trash; its folder on disk stays", danger: true, fn: () => exDeleteRecord(item) },
+    ]);
+  });
   const redraw = () => {
     acts.textContent = "";
-    const done = exButton("Done", "Back to the experiment log (everything is saved)", async () => {
-      if (exView.saveTimer) await exSaveNow();
-      location.hash = "#/experiments";
-    });
     let primary = null;
     if (exIsDraft(item)) {
       primary = exButton("Create experiment", exView.codeDir
@@ -14591,15 +14609,28 @@ function exActBar(item) {
         } catch (e) { setStatus("Couldn't make it: " + e.message, "error"); }
       }, "primary");
     }
-    if (!primary) done.classList.add("primary");
-    acts.append(done);
     if (primary) acts.append(primary);
+    acts.append(more);
   };
   bar.redraw = redraw;
   redraw();
   bar.append(state_, acts);
   exView.actBar = bar;
   return bar;
+}
+
+async function exDeleteRecord(item) {
+  if (!await appConfirm({ title: `Delete “${item.title || item.id}”?`,
+    message: "It goes to the trash, where Restore brings it back. Its folder on disk stays as it is.",
+    ok: "Delete experiment", danger: true })) return;
+  clearTimeout(exView.saveTimer);
+  exView.saveTimer = null;
+  try {
+    const r = await api(`/api/experiments/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    exView.item = null;
+    location.hash = "#/experiments";
+    showUndo(`Moved “${r.title || item.title}” to the trash.`, r.entry);
+  } catch (e) { setStatus(`Couldn't delete it: ${e.message}`, "error"); }
 }
 
 // What the server made for it (its folder, and outputs when none was set).
@@ -14893,6 +14924,276 @@ function exLinks(item) {
   return box;
 }
 
+// ---- An experiment, as a page of a lab notebook ---------------------------------
+// The thinking on the page (question, settings, datasets, results, notes), the
+// files and links in the margin; a header with its name, its status as a
+// reading circle, what is saved, and one next step (the rest behind ⋯).
+
+function exrSection(title, hint, ...content) {
+  const sec = el("section", "exr-sec");
+  const h = el("h2", "exr-h", title);
+  sec.append(h);
+  if (hint) sec.append(el("p", "exr-hint", hint));
+  sec.append(...content);
+  return sec;
+}
+
+// A text box that grows with what is in it.
+function exrArea(item, key, placeholder, label) {
+  const ta = exInput(item, key, { multiline: true, placeholder });
+  ta.classList.add("exr-area");
+  ta.rows = 2;
+  ta.setAttribute("aria-label", label);
+  const fit = () => { ta.style.height = "auto"; ta.style.height = Math.max(ta.scrollHeight || 0, 44) + "px"; };
+  ta.addEventListener("input", fit);
+  setTimeout(fit, 0);
+  return ta;
+}
+
+// Name and value rows you type into; the empty last row adds one, Backspace on
+// an empty row takes it away, Enter goes to the next row.
+function exrTable(item, key, label, { numeric = false } = {}) {
+  const tbl = el("div", "exr-kv" + (numeric ? " numeric" : ""));
+  tbl.setAttribute("role", "table");
+  tbl.setAttribute("aria-label", label);
+  const draw = (focus = null) => {
+    tbl.textContent = "";
+    const rows = [...item[key], null]; // null: the row that adds one
+    rows.forEach((pair, i) => {
+      const row = el("div", "exr-kv-row" + (pair ? "" : " ghost"));
+      row.setAttribute("role", "row");
+      const k = el("input", "exr-k");
+      const v = el("input", "exr-v");
+      k.value = pair ? pair[0] : "";
+      v.value = pair ? pair[1] : "";
+      k.placeholder = pair ? "name" : (i ? "Add a row" : numeric ? "e.g. F1" : "e.g. learning rate");
+      v.placeholder = pair ? "value" : (numeric ? "e.g. 0.91" : "e.g. 0.01");
+      k.setAttribute("aria-label", `${label}, row ${i + 1}: name`);
+      v.setAttribute("aria-label", `${label}, row ${i + 1}: value`);
+      k.spellcheck = false;
+      v.spellcheck = false;
+      const typed = (which) => {
+        if (pair) { pair[which] = which ? v.value : k.value; exSaveSoon(); return; }
+        // The empty row, typed into: it becomes a row, and a new empty one follows.
+        const made = [k.value, v.value];
+        item[key].push(made);
+        exSaveSoon();
+        draw([item[key].length - 1, which]);
+      };
+      k.addEventListener("input", () => typed(0));
+      v.addEventListener("input", () => typed(1));
+      const keys = (e, which) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const next = tbl.querySelectorAll(".exr-kv-row")[i + (which ? 1 : 0)];
+          const inp = next && next.querySelectorAll("input")[which ? 0 : 1];
+          if (inp) inp.focus();
+        } else if (e.key === "Backspace" && pair && !k.value && !v.value) {
+          e.preventDefault();
+          item[key].splice(i, 1);
+          exSaveSoon();
+          draw([Math.max(0, i - 1), 1]);
+        }
+      };
+      k.addEventListener("keydown", (e) => keys(e, 0));
+      v.addEventListener("keydown", (e) => keys(e, 1));
+      row.append(k, v);
+      if (pair) {
+        const del = exButton("×", `Remove ${pair[0] || "this row"}`, () => { item[key].splice(i, 1); exSaveSoon(); draw(); }, "exr-kv-del");
+        del.setAttribute("aria-label", `Remove ${label.toLowerCase()} row ${i + 1}`);
+        row.append(del);
+      } else row.append(el("span", "exr-kv-del-space"));
+      tbl.append(row);
+    });
+    if (focus) {
+      const r = tbl.querySelectorAll(".exr-kv-row")[focus[0]];
+      const inp = r && r.querySelectorAll("input")[focus[1]];
+      if (inp) {
+        inp.focus();
+        if (inp.setSelectionRange) inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+  };
+  draw();
+  return tbl;
+}
+
+// The datasets it uses, as chips; the others to add from a list.
+function exrDatasets(item) {
+  const box = el("div", "exr-chips");
+  const draw = () => {
+    box.textContent = "";
+    for (const id of item.datasets) {
+      const d = exView.datasets.find((x) => x.id === id);
+      const chip = el("span", "exr-chip");
+      const a = el("a", null, d ? d.name : id);
+      a.setAttribute("href", "#/datasets/" + encodeURIComponent(id));
+      const x = exButton("×", `Not used by this experiment`, () => {
+        item.datasets = item.datasets.filter((z) => z !== id);
+        exSaveSoon();
+        draw();
+      }, "exr-chip-x");
+      x.setAttribute("aria-label", `Remove ${d ? d.name : id}`);
+      chip.append(a, x);
+      box.append(chip);
+    }
+    const rest = exView.datasets.filter((d) => !item.datasets.includes(d.id));
+    if (rest.length) {
+      const sel = el("select", "exr-add-ds");
+      sel.setAttribute("aria-label", "Add a dataset it uses");
+      const o0 = el("option", null, item.datasets.length ? "+ Add" : "+ Add a dataset");
+      o0.value = "";
+      sel.append(o0);
+      for (const d of rest) { const o = el("option", null, d.name); o.value = d.id; sel.append(o); }
+      sel.addEventListener("change", () => {
+        if (!sel.value) return;
+        item.datasets = [...new Set([...item.datasets, sel.value])];
+        exSaveSoon();
+        draw();
+      });
+      box.append(sel);
+    } else if (!exView.datasets.length) {
+      const a = el("a", "exr-hint", "Register a dataset");
+      a.setAttribute("href", "#/datasets");
+      box.append(el("span", "exr-hint", "None registered yet. "), a);
+    }
+  };
+  draw();
+  return box;
+}
+
+function exrStatus(item) {
+  const grp = el("div", "exr-status");
+  grp.setAttribute("role", "radiogroup");
+  grp.setAttribute("aria-label", "Status");
+  const btns = [];
+  const pick = (v, focus) => {
+    item.status = v;
+    for (const b of btns) {
+      const on = b.dataset.value === v;
+      b.setAttribute("aria-checked", String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    }
+    exSaveSoon();
+  };
+  for (const [v, t] of Object.entries(EX_STATUS)) {
+    const b = el("button", "exr-st exr-st-" + v);
+    b.type = "button";
+    b.dataset.value = v;
+    b.setAttribute("role", "radio");
+    const mark = el("span", "exr-st-mark");
+    mark.setAttribute("aria-hidden", "true");
+    b.append(mark, el("span", null, t));
+    b.addEventListener("click", () => pick(v, false));
+    b.addEventListener("keydown", (e) => {
+      const keys = Object.keys(EX_STATUS);
+      const at = keys.indexOf(v);
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); pick(keys[(at + 1) % keys.length], true); }
+      if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); pick(keys[(at + keys.length - 1) % keys.length], true); }
+    });
+    btns.push(b);
+    grp.append(b);
+  }
+  for (const b of btns) { const on = b.dataset.value === item.status; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
+  return grp;
+}
+
+function renderExRecord(body, item) {
+  const rec = el("article", "exr");
+  const head = el("header", "exr-head");
+  const top = el("div", "exr-top");
+  const crumbs = el("nav", "exr-crumbs");
+  crumbs.setAttribute("aria-label", "Breadcrumb");
+  const up = el("a", null, "Experiments");
+  up.setAttribute("href", "#/experiments");
+  const here = el("span", "exr-here", item.title || item.id);
+  crumbs.append(up, el("span", "exr-sep", "/"), here);
+  top.append(crumbs, exActBar(item));
+  const title = exInput(item, "title", { placeholder: "Name this experiment" });
+  title.classList.add("ex-title-input", "exr-title");
+  title.setAttribute("aria-label", "Title");
+  const folderNow = async () => {
+    if (item.folder || exTitleIsDefault(item.title)) return;
+    if (exView.item !== item || item.folder) return;
+    try { await exMakeFolder(item); } // saved first, as done: under its title's id
+    catch (e) { /* no code folder yet: the Files card says how to set one */ }
+  };
+  title.addEventListener("change", folderNow);
+  title.addEventListener("input", () => { here.textContent = item.title || item.id; if (exView.actBar) exView.actBar.redraw(); });
+  title.addEventListener("keydown", (e) => { if (e.key === "Enter") title.blur(); });
+  if (exTitleIsDefault(item.title)) setTimeout(() => { title.focus(); if (title.select) title.select(); }, 0);
+  const meta = el("div", "exr-meta");
+  const date = exInput(item, "date", { type: "date" });
+  date.classList.add("exr-date");
+  date.setAttribute("aria-label", "Date");
+  const dl = el("label", "exr-date-l");
+  dl.append(el("span", null, "Date"), date);
+  meta.append(exrStatus(item), dl);
+  head.append(top, title, meta);
+
+  const grid = el("div", "exr-grid");
+  const page = el("div", "exr-page");
+  page.append(
+    exrSection("Question it tests", null, exrArea(item, "question", "e.g. Does data augmentation help on a small training set?", "Question it tests")),
+    exrSection("Settings", "What you ran it with", exrTable(item, "settings", "Settings")),
+    exrSection("Datasets", null, exrDatasets(item)));
+  const results = exrSection("Results", "What came out", exrTable(item, "results", "Results", { numeric: true }));
+  if (item.table && item.table.columns.length) {
+    const t = el("table", "ex-table ex-small");
+    const hr = el("tr");
+    for (const c of item.table.columns) hr.append(el("th", null, c));
+    t.append(hr);
+    for (const r of item.table.rows) {
+      const tr = el("tr");
+      for (const c of r) tr.append(el("td", null, c));
+      t.append(tr);
+    }
+    const wrap = el("div", "ex-wrap exr-rtable");
+    wrap.append(t);
+    results.append(wrap, exButton("Remove the table", null, () => { item.table = null; exSaveSoon(); renderExperimentsView(); }, "linkish"));
+  }
+  const imp = el("label", "linkish exr-import");
+  imp.title = "Settings and results from a file a script wrote (JSON or key,value CSV), into this experiment";
+  const file = el("input");
+  file.type = "file";
+  file.accept = ".json,.csv,application/json,text/csv";
+  file.addEventListener("change", async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    if (exView.saveTimer) await exSaveNow();
+    try {
+      await api("/api/experiments/import", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ into: item.id, filename: f.name, text: await f.text() }) });
+      setStatus(`Settings and results from ${f.name} added.`);
+      renderExperimentsView();
+    } catch (err) {
+      setStatus("Couldn't import " + f.name + ": " + err.message, "error");
+    }
+  });
+  imp.append("Add settings and results from a file…", file);
+  results.append(imp);
+  page.append(results, exrSection("Notes", null, exrArea(item, "notes", "What you saw, what to try next…", "Notes")));
+
+  const margin = el("aside", "exr-margin");
+  margin.setAttribute("aria-label", "Files and sources");
+  const files = el("section", "exr-card");
+  files.append(el("h2", "exr-h", "Files"), exFolderBox(item));
+  const [outField, outRow] = exOutputsField(item);
+  const plots = el("div", "exr-plots");
+  plots.append(el("span", "ex-label", "Plots"), outRow);
+  const change = el("details", "exr-change");
+  change.append(el("summary", null, "Outputs folder"), outField);
+  plots.append(change);
+  files.append(plots);
+  const links = el("section", "exr-card");
+  links.append(exLinks(item));
+  margin.append(files, links);
+  grid.append(page, margin);
+  rec.append(head, grid);
+  body.append(rec);
+}
+
 async function renderExEditor(body, kind, id) {
   const coll = kind === "experiment" ? "experiments" : "datasets";
   let item;
@@ -14914,6 +15215,7 @@ async function renderExEditor(body, kind, id) {
   exView.folderBox = null;
   exView.codeDir = "";
   exView.claims = null;
+  if (kind === "experiment") { renderExRecord(body, item); return; }
   const back = el("a", "ex-back", kind === "experiment" ? "← All experiments" : "← All datasets");
   back.setAttribute("href", "#/" + coll);
   const state_ = el("span", "ex-save muted", "");
@@ -15065,7 +15367,6 @@ async function renderExEditor(body, kind, id) {
   }
   form.append(foot);
   body.append(form);
-  if (kind === "experiment") body.append(exActBar(item));
 }
 
 // Ctrl/Cmd+S on an experiment or dataset saves now (it saves as you type anyway).
