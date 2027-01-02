@@ -3375,8 +3375,8 @@ function wrRowMenu(button, item) {
   if (folder) {
     items.push({ label: "New file here…", fn: () => wrNewFile(item.path) },
       { label: "New folder here…", fn: () => wrNewFolder(item.path) },
-      { label: "Add a picture here…", fn: () => wrPickPicture(item.path) },
-      { label: "Pictures from a run…", hint: "An experiment's plots, some or all", fn: () => wrOpenRuns(item.path) }, { sep: true });
+      { label: "Add a diagram…", hint: "A picture from your computer", fn: () => wrPickPicture(item.path) },
+      { label: "Import diagrams from run…", hint: "An experiment's plots, some or all", fn: () => wrOpenRuns(item.path) }, { sep: true });
   }
   if (item.kind === "picture") items.push({ label: "Put it in the text", hint: "As a figure, at the cursor", fn: () => wrInsertPicture(item.path) }, { sep: true });
   const run = (wr.runSources || []).find((x) => x.file === item.path);
@@ -4748,9 +4748,9 @@ function wrMoreMenu() {
       },
     })),
     { label: "Save a version…", hint: "A named point to come back to, in History", fn: wrSaveVersion },
-    { label: "Pictures from a run…", hint: "An experiment's plots into figures/", fn: () => wrOpenRuns("figures") },
+    { label: "Import diagrams from run…", hint: "An experiment's plots into figures/", fn: () => wrOpenRuns("figures") },
     ...((wr.runSources || []).some((x) => x.state === "changed")
-      ? [{ label: "Update pictures from their runs", hint: `${plural(wr.runSources.filter((x) => x.state === "changed").length, "picture")} newer there`, fn: () => wrUpdateFromRuns() }] : []),
+      ? [{ label: "Update diagrams from their runs", hint: `${plural(wr.runSources.filter((x) => x.state === "changed").length, "diagram")} newer there`, fn: () => wrUpdateFromRuns() }] : []),
     { sep: true },
     { label: "Start over…", hint: "Another template; this manuscript goes to the Trash", fn: wrStartOver, danger: true },
     { label: "Delete this manuscript…", hint: "To the Trash, where you can restore it", fn: wrDeleteThis, danger: true },
@@ -4942,8 +4942,8 @@ async function wrLoadRunFigures() {
   catch (e) { $("#wr-runs-note").textContent = "Couldn't read the run: " + e.message; return; }
   wrRuns.files = r.files || [];
   $("#wr-runs-note").textContent = !r.exists ? `The folder ${r.folder} isn't on this computer.`
-    : !wrRuns.files.length ? "No pictures in this run's folder (PNG, JPEG, PDF, EPS or SVG)."
-    : r.truncated ? "A large folder: the first 2000 pictures are shown." : "";
+    : !wrRuns.files.length ? "No diagrams in this run's folder (PNG, JPEG, PDF, EPS or SVG)."
+    : r.truncated ? "A large folder: the first 2000 diagrams are shown." : "";
   wrDrawRunFigures();
 }
 
@@ -5003,7 +5003,7 @@ function wrRunsCount() {
   $("#wr-runs-count").textContent = n ? `${n} of ${all} chosen` : `Select all ${all}`;
   $("#wr-runs-all").checked = n > 0 && n === all;
   $("#wr-runs-ok").disabled = !n;
-  $("#wr-runs-ok").textContent = n ? `Import ${plural(n, "picture")}` : "Import";
+  $("#wr-runs-ok").textContent = n ? `Import ${plural(n, "diagram")}` : "Import";
 }
 
 function wrCloseRuns() {
@@ -5023,7 +5023,7 @@ async function wrImportRun() {
     await wrRefreshFiles();
     wrLoadRunSources();
     if ($("#wr-runs-insert").checked) for (const p of r.imported) if (!/\.svg$/i.test(p)) wrInsertPicture(p);
-    setStatus([`${plural(r.imported.length, "picture")} from the run in ${dest ? dest + "/" : "the top folder"}`, ...(r.notes || [])].join(". ") + ".");
+    setStatus([`${plural(r.imported.length, "diagram")} from the run in ${dest ? dest + "/" : "the top folder"}`, ...(r.notes || [])].join(". ") + ".");
   } catch (e) { $("#wr-runs-note").textContent = "Couldn't import them: " + e.message; $("#wr-runs-ok").disabled = false; }
 }
 
