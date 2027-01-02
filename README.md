@@ -455,6 +455,15 @@ folder…** to change it. MonalLab adds `README.md` (with a suggested layout),
 `.gitignore` and `.monallab/project.json` (which project this is, for VS Code and
 `monal run`) only where missing, and never changes or deletes anything there.
 
+Each experiment gets its own folder there, `experiments/<id>/`, once its title is
+typed: a `README.md` with its question and settings (written once), `outputs/`
+(its outputs folder, unless one was set: Visualization reads its plots from
+there), and `<id>.code-workspace`. **Open in VS Code** on the experiment opens
+that workspace, the whole repo with the terminal in the experiment's folder:
+with VS Code's `code` command when it is on the PATH, else through a `vscode://`
+link. Experiments from before get **Create its folder**. Deleting an experiment
+leaves its folder as it is.
+
 ## Visualization
 
 The app's Experiments space holds, below the experiment log and datasets,

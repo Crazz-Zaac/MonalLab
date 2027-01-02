@@ -10,7 +10,12 @@ it only what is missing, and never changes or deletes anything there:
     <code>/README.md                the project's name and a suggested layout
     <code>/.gitignore               caches, environments and run outputs
 
-Each experiment's own folder, ``experiments/<id>/``, is #265.
+Each experiment gets its own folder in it (#265), made once its title is
+real, written only where missing:
+
+    experiments/<id>/README.md               its question and settings, once
+    experiments/<id>/outputs/                its plots: what Visualization shows
+    experiments/<id>/<id>.code-workspace     the repo, with the terminal here
 """
 from __future__ import annotations
 
@@ -188,3 +193,87 @@ def clear(project: Any, pid: str) -> dict[str, Any]:
     item["code_dir"] = ""
     pm._write(project, item)
     return get(project, pid)
+
+
+# --- each experiment's folder (#265) ---------------------------------------------------
+
+def _rel_to_library(project: Any, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(project.root.resolve()).as_posix()
+    except ValueError:
+        return str(path.resolve())
+
+
+def _exp_readme(item: dict[str, Any]) -> str:
+    lines = [f"# {item.get('title') or item['id']}", ""]
+    if item.get("question"):
+        lines += [item["question"], ""]
+    if item.get("date"):
+        lines += [f"Started {item['date']}.", ""]
+    if item.get("settings"):
+        lines += ["## Settings", ""] + [f"- {k}: {v}" for k, v in item["settings"]] + [""]
+    lines += ["Plots and other results go in `outputs/`: MonalLab shows them on the",
+              "experiment's Plots tab. This README is written once; it is yours to edit.", ""]
+    return "\n".join(lines)
+
+
+def _workspace(code: Path, exp_dir: Path) -> str:
+    rel = exp_dir.relative_to(code).as_posix()
+    up = "/".join([".."] * len(exp_dir.relative_to(code).parts)) or "."
+    return json.dumps({
+        "folders": [{"path": up}],
+        # The whole repo in the explorer, the terminal in this experiment's folder.
+        "settings": {"terminal.integrated.cwd": "${workspaceFolder}/" + rel},
+    }, indent=2) + "\n"
+
+
+def make_experiment_folder(project: Any, pid: str, item: dict[str, Any]) -> dict[str, Any]:
+    """Make the experiment's folder in the code folder (what is missing), and
+    return the fields to save on it: ``folder``, and ``outputs`` unless one is
+    set already. CodeFolderError when the project has no code folder there."""
+    c = get(project, pid)
+    if not c["code_dir"]:
+        raise CodeFolderError("the project has no code folder yet")
+    if not c["exists"]:
+        raise CodeFolderError(f"the code folder {c['path']} is not there")
+    code = Path(c["path"])
+    d = code / "experiments" / item["id"]
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "outputs").mkdir(exist_ok=True)
+    made: list[str] = []
+    _write_missing(d / "README.md", _exp_readme(item), made, code)
+    _write_missing(d / f"{item['id']}.code-workspace", _workspace(code, d), made, code)
+    fields = {"folder": _rel_to_library(project, d)}
+    if not (item.get("outputs") or "").strip():
+        fields["outputs"] = _rel_to_library(project, d / "outputs")
+    return {"fields": fields, "made": made, "path": str(d)}
+
+
+def workspace_file(project: Any, item: dict[str, Any]) -> Path | None:
+    """The experiment's .code-workspace, if its folder has one."""
+    from . import experiments as ex
+
+    d = ex.folder_dir(project, item)
+    f = d / f"{item['id']}.code-workspace" if d else None
+    return f if f and f.is_file() else None
+
+
+def open_in_vscode(project: Any, item: dict[str, Any]) -> dict[str, Any]:
+    """Open the experiment's workspace in VS Code with its ``code`` command, when
+    there is one; else say so, and the page uses a vscode:// link instead."""
+    from . import experiments as ex
+
+    ws = workspace_file(project, item)
+    d = ex.folder_dir(project, item)
+    if ws is None and (d is None or not d.is_dir()):
+        raise CodeFolderError("the experiment has no folder yet")
+    target = ws or d
+    exe = shutil.which("code") or shutil.which("codium")
+    if not exe:
+        return {"opened": False, "path": str(target)}
+    try:
+        subprocess.Popen([exe, str(target)], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return {"opened": False, "path": str(target)}
+    return {"opened": True, "path": str(target)}

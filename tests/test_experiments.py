@@ -278,3 +278,16 @@ def test_deleting_an_experiment_or_dataset_moves_it_to_the_trash_and_restore_put
     client.post("/api/experiments", json={"title": "ResNet-18"})
     assert client.post(f"/api/trash/{r['entry']}/restore").status_code == 409
     assert client.delete("/api/experiments/nope").status_code == 404
+
+
+def test_a_title_being_typed_doesnt_name_the_experiment_yet(proj):
+    """#265: "Lear" on the way to "Learning rate sweep" would become its id (and
+    its folder's name): while the page says it is typing, the id waits."""
+    from monallab.storage import experiments as ex
+
+    e = ex.create(proj, "experiment", {"title": "New experiment"})
+    mid = ex.update(proj, "experiment", e["id"], {**e, "title": "Lear", "_typing": True})
+    assert mid["id"] == "new-experiment" and mid["title"] == "Lear"
+    done = ex.update(proj, "experiment", mid["id"], {**mid, "title": "Learning rate sweep"})
+    assert done["id"] == "learning-rate-sweep"
+    assert "_typing" not in done

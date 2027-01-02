@@ -71,3 +71,65 @@ def test_another_project_gets_its_own_code_folder_and_forgetting_leaves_it(clien
                       .read_text())["name"] == "GNN survey"
     gone = c.put(f"/api/projects/{made['id']}/code", json={"mode": "none"}).json()
     assert gone["code_dir"] == "" and (p.root / "projects" / made["id"] / "code").is_dir()
+
+
+# --- each experiment's folder (#265) ---------------------------------------------------
+
+def test_an_experiment_gets_its_folder_once_its_title_is_done(client):
+    c, p = client
+    c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
+    e = c.post("/api/experiments", json={"title": "New experiment"}).json()
+    assert e["folder"] == "" and not (p.root / "code" / "experiments").exists(), \
+        "no folder under a placeholder name"
+    e = c.put(f"/api/experiments/{e['id']}", json={**e, "title": "LR sweep",
+              "question": "Does a smaller rate help?", "settings": [["lr", "0.01"]]}).json()
+    assert e["folder"] == "", "not while the title is being typed"
+    early = c.post("/api/experiments/new-experiment/folder")
+    assert early.status_code in (404, 422)
+    e = c.post(f"/api/experiments/{e['id']}/folder").json()  # the title is done
+    d = p.root / "code" / "experiments" / "lr-sweep"
+    assert e["id"] == "lr-sweep" and e["folder"] == "code/experiments/lr-sweep"
+    assert e["outputs"] == "code/experiments/lr-sweep/outputs" and (d / "outputs").is_dir()
+    readme = (d / "README.md").read_text()
+    assert readme.startswith("# LR sweep\n\nDoes a smaller rate help?") and "- lr: 0.01" in readme
+    ws = json.loads((d / "lr-sweep.code-workspace").read_text())
+    assert ws["folders"] == [{"path": "../.."}]
+    assert ws["settings"]["terminal.integrated.cwd"] == "${workspaceFolder}/experiments/lr-sweep"
+    # Its outputs are read from there.
+    (d / "outputs" / "loss.png").write_bytes(b"\x89PNG")
+    files = c.get("/api/experiments/lr-sweep/outputs").json()["files"]
+    assert [f["path"] for f in files] == ["loss.png"]
+    # Saved again: nothing rewritten.
+    (d / "README.md").write_text("mine")
+    c.put("/api/experiments/lr-sweep", json={**e, "notes": "x"})
+    assert (d / "README.md").read_text() == "mine"
+
+
+def test_an_outputs_folder_already_set_is_kept_and_older_experiments_make_theirs(client):
+    c, p = client
+    e = c.post("/api/experiments", json={"title": "Baseline", "outputs": "runs/base"}).json()
+    assert e["folder"] == "", "no code folder yet: nothing made"
+    no = c.post(f"/api/experiments/{e['id']}/folder")
+    assert no.status_code == 422 and "no code folder" in no.json()["detail"]
+    c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
+    e = c.post(f"/api/experiments/{e['id']}/folder").json()
+    assert e["folder"] == "code/experiments/baseline" and e["outputs"] == "runs/base"
+
+
+def test_open_in_vscode_uses_the_code_command_or_says_where_the_workspace_is(client, monkeypatch):
+    import monallab.storage.codefolder as cf
+
+    c, p = client
+    c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
+    e = c.post("/api/experiments", json={"title": "Run A"}).json()
+    assert e["folder"] == "code/experiments/run-a", "made under a real title: at once"
+    ws = p.root / "code" / "experiments" / "run-a" / "run-a.code-workspace"
+    monkeypatch.setattr(cf.shutil, "which", lambda name: None)
+    assert c.post("/api/experiments/run-a/vscode").json() == {"opened": False, "path": str(ws)}
+    ran = []
+    monkeypatch.setattr(cf.shutil, "which",
+                        lambda name: "/usr/bin/code" if name == "code" else None)
+    monkeypatch.setattr(cf.subprocess, "Popen", lambda args, **kw: ran.append(args))
+    assert c.post("/api/experiments/run-a/vscode").json()["opened"] is True
+    assert ran == [["/usr/bin/code", str(ws)]]
+    assert e["id"] == "run-a"

@@ -2819,3 +2819,8 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .code-opt-label { font-weight: 500; }
 .ex-code-label { color: var(--muted); }
 .code-fields.bare { border: 0; padding: 0; margin-top: 12px; }
+/* An experiment's own folder (#265). */
+.ex-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 4px 0 14px; }
+.ex-folder .ex-label { flex-basis: 100%; }
+.ex-folder-path { font-size: var(--fs-s); color: var(--text); padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); overflow-wrap: anywhere; }
+.ex-folder-none { font-size: var(--fs-s); }

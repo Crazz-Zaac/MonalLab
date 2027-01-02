@@ -14446,6 +14446,77 @@ function renderExCompare(body, ids) {
 
 // Where the run writes its plots: typed as a path, checked on the server (the
 // browser can't read a folder by its path), and opened in Visualization.
+// The experiment's own folder in the project's code folder (#265): where it is,
+// and Open in VS Code (the repo, with the terminal in this folder). Made by
+// the server when the title is real; older experiments get Create its folder.
+const vscodeUrl = (p) => {
+  let q = String(p || "").replace(/\\/g, "/");
+  if (!q.startsWith("/")) q = "/" + q;
+  return "vscode://file" + encodeURI(q);
+};
+function exFolderBox(item) {
+  const box = el("div", "ex-folder");
+  const draw = async () => {
+    box.textContent = "";
+    box.append(el("span", "ex-label", "Folder"));
+    if (item.folder) {
+      const path = el("code", "ex-folder-path", item.folder);
+      path.title = "Its folder, in the project's code folder";
+      const vs = exButton("Open in VS Code", "The project's code, with the terminal in this experiment's folder", async () => {
+        if (exView.saveTimer) await exSaveNow();
+        try {
+          const r = await api(`/api/experiments/${encodeURIComponent(item.id)}/vscode`, { method: "POST" });
+          if (r.opened) setStatus("Opening it in VS Code…");
+          else window.location.href = vscodeUrl(r.path);
+        } catch (e) { setStatus("Couldn't open it: " + e.message, "error"); }
+      }, "primary");
+      const cp = exButton("Copy path", "Its folder's path, for a terminal", async () => {
+        try { await navigator.clipboard.writeText(item.folder); setStatus("Path copied."); }
+        catch (e) { setStatus("Couldn't copy: " + e.message, "error"); }
+      });
+      box.append(path, vs, cp);
+      return;
+    }
+    let c = null;
+    try { c = await api(`/api/projects/${projUrlId(projView.active)}/code`); } catch (e) { c = null; }
+    if (exView.item !== item) return;
+    if (c && c.code_dir && c.exists) {
+      const mk = exButton("Create its folder", `In ${c.path}/experiments, with a README, outputs/ and a VS Code workspace`, async () => {
+        if (exView.saveTimer) await exSaveNow();
+        try {
+          const out = await api(`/api/experiments/${encodeURIComponent(item.id)}/folder`, { method: "POST" });
+          exTakeFolder(item, out);
+          setStatus(`Its folder: ${out.folder}.`);
+        } catch (e) { setStatus("Couldn't make it: " + e.message, "error"); }
+      });
+      box.append(el("span", "muted ex-folder-none", "None yet."), mk);
+    } else {
+      const set = el("button", "linkish", "Set the project's code folder…");
+      set.type = "button";
+      set.addEventListener("click", () => openCodeFolder(projView.active, () => draw()));
+      box.append(el("span", "muted ex-folder-none", "Experiments get a folder once the project has a code folder. "), set);
+    }
+  };
+  box.redraw = draw;
+  draw();
+  exView.folderBox = box;
+  return box;
+}
+
+// What the server made for it (its folder, and outputs when none was set).
+function exTakeFolder(item, out) {
+  if (!out || exView.item !== item) return;
+  let changed = false;
+  if (out.folder && out.folder !== item.folder) { item.folder = out.folder; changed = true; }
+  if (out.outputs && out.outputs !== item.outputs) {
+    item.outputs = out.outputs;
+    const inp = document.querySelector(".ex-form input[data-key=outputs]");
+    if (inp) inp.value = out.outputs;
+    changed = true;
+  }
+  if (changed && exView.folderBox) exView.folderBox.redraw();
+}
+
 function exOutputsField(item) {
   const input = exInput(item, "outputs", { placeholder: "e.g. runs/lr-0.01/plots, or a full path" });
   const state_ = el("span", "ex-out-state muted", "");
@@ -14497,8 +14568,13 @@ async function exSaveNow() {
   if (!item) return;
   const coll = kind === "experiment" ? "experiments" : "datasets";
   try {
+    // While its title is being typed, a new item keeps its first id: the title
+    // names it (and its folder) once it is done, not after its first letters.
+    const act = document.activeElement;
+    const typing = !!(act && act.classList && act.classList.contains("ex-title-input"));
     const out = await api(`/api/${coll}/${encodeURIComponent(item.id)}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(typing ? { ...item, _typing: true } : item) });
     item.updated_at = out.updated_at;
     if (out.id && out.id !== item.id) {
       // Named for its first real title (new-experiment -> resnet-18): the
@@ -14506,6 +14582,7 @@ async function exSaveNow() {
       item.id = out.id;
       if (exView.item === item && typeof history !== "undefined" && history.replaceState) history.replaceState(null, "", `#/${coll}/${encodeURIComponent(out.id)}`);
     }
+    if (kind === "experiment") exTakeFolder(item, out);
     if (exView.saveEl && exView.item === item) exView.saveEl.textContent = "Saved";
   } catch (e) {
     if (exView.saveEl) exView.saveEl.textContent = "Not saved: " + e.message;
@@ -14523,6 +14600,7 @@ function exInput(item, key, { type = "text", multiline = false, placeholder = ""
   const input = el(multiline ? "textarea" : "input", multiline ? "ex-textarea" : "ex-input");
   if (!multiline) input.type = type;
   input.value = item[key] || "";
+  input.dataset.key = key;
   if (placeholder) input.placeholder = placeholder;
   input.addEventListener("input", () => { item[key] = input.value; exSaveSoon(); });
   return input;
@@ -14734,6 +14812,20 @@ async function renderExEditor(body, kind, id) {
   if (kind === "experiment") {
     const title = exInput(item, "title");
     title.classList.add("ex-title-input");
+    // The title done (it loses focus, or Enter): its folder is made then, if
+    // the project has a code folder, so a half-typed title names nothing.
+    const folderNow = async () => {
+      if (item.folder || !item.title || /^(new experiment|untitled)/i.test(item.title.trim())) return;
+      clearTimeout(exView.saveTimer);
+      await exSaveNow(); // now under its title's id (the focus has left, or Enter: saved as done)
+      if (exView.item !== item || item.folder) return;
+      try {
+        const out = await api(`/api/experiments/${encodeURIComponent(item.id)}/folder`, { method: "POST" });
+        exTakeFolder(item, out);
+      } catch (e) { /* no code folder yet: the Folder row says how to set one */ }
+    };
+    title.addEventListener("change", folderNow);
+    title.addEventListener("keydown", (e) => { if (e.key === "Enter") title.blur(); }); // done: change, then its folder
     form.append(exField("Title", title));
     const meta = el("div", "ex-row");
     meta.append(exField("Date", exInput(item, "date", { type: "date" })));
@@ -14747,6 +14839,7 @@ async function renderExEditor(body, kind, id) {
     status.addEventListener("change", () => { item.status = status.value; exSaveSoon(); });
     meta.append(exField("Status", status));
     form.append(meta);
+    form.append(exFolderBox(item));
     form.append(exField("Question it tests", exInput(item, "question", { multiline: true, placeholder: "e.g. Does data augmentation help on a small training set?" })));
     form.append(exPairs(item, "settings", "Settings", "What you ran it with: model, chunk size, top-k, seed…"));
     form.append(exPairs(item, "results", "Results", "What came out: F1, latency, cost…"));

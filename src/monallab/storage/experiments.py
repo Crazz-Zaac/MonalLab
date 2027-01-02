@@ -162,6 +162,9 @@ def normalize_experiment(raw: Any, eid: str) -> dict[str, Any]:
         "table": _table(raw.get("table")),
         "notes": _text(raw.get("notes")),
         "outputs": _text(raw.get("outputs"), 1000),
+        # Its own folder in the project's code folder (#265): experiments/<id>,
+        # as a path (relative to the library unless outside it); "" until made.
+        "folder": _text(raw.get("folder"), 1000),
         "datasets": [d for d in dict.fromkeys(_text(x, 80) for x in raw.get("datasets") or [])
                      if _ID.match(d)],
         "links": _links(raw.get("links")),
@@ -259,7 +262,9 @@ def update(project: Any, kind: str, iid: str, raw: Any) -> dict[str, Any]:
         raise KeyError(iid)
     raw = raw if isinstance(raw, dict) else {}
     new_id = iid
-    if _PLACEHOLDER.match(iid):
+    # "_typing": the title is still being typed (the page says so), so it doesn't
+    # name the file yet: "Lear" would become the id of "Learning rate sweep".
+    if _PLACEHOLDER.match(iid) and not raw.get("_typing"):
         base = slug(_text(raw.get("title") if kind == "experiment" else raw.get("name"), 300))
         if not _PLACEHOLDER.match(base):
             new_id, n = base, 2
@@ -516,6 +521,15 @@ MAX_OUTPUTS = 2000
 # lists it again every few seconds: pointed at a big tree (a home folder),
 # a listing would otherwise walk all of it each time.
 MAX_SCANNED = 50000
+
+
+def folder_dir(project: Any, item: dict[str, Any]) -> Path | None:
+    """The experiment's own folder (#265), as stored; None when it has none."""
+    raw = (item.get("folder") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    return (p if p.is_absolute() else project.root / p).resolve()
 
 
 def outputs_dir(project: Any, item: dict[str, Any]) -> Path | None:

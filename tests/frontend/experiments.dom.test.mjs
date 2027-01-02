@@ -200,3 +200,37 @@ test("Compare offers the runs' plots side by side once two have an outputs folde
   plots().click();
   assert.equal(h.win.location.hash, "#/visualization/compare?experiments=resnet-18,resnet-50&compare=1");
 });
+
+test("#265: an experiment's folder, with Open in VS Code; without the code command, a vscode:// link", async () => {
+  const { h } = await app();
+  const sent = [];
+  let opened = false;
+  h.ctx.fetch = (url, opts = {}) => {
+    sent.push(`${opts.method || "GET"} ${url}`);
+    const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
+    if (url.endsWith("/vscode")) return ok({ opened, path: "/home/r/code/experiments/lr sweep/lr-sweep.code-workspace" });
+    if (url.endsWith("/folder")) return ok({ id: "lr-sweep", folder: "code/experiments/lr-sweep", outputs: "code/experiments/lr-sweep/outputs" });
+    if (/\/code$/.test(url)) return ok({ code_dir: "code", path: "/home/r/code", exists: true });
+    return ok([]);
+  };
+  const exView = h.lex("exView");
+  const item = { id: "lr-sweep", title: "LR sweep", folder: "", outputs: "" };
+  exView.item = item;
+  const box = h.lex("exFolderBox")(item);
+  await h.settle(5);
+  const btn = (t) => [...box.querySelectorAll("button")].find((b) => b.textContent === t);
+  btn("Create its folder").click();
+  await h.settle(5);
+  assert.equal(item.folder, "code/experiments/lr-sweep");
+  assert.equal(item.outputs, "code/experiments/lr-sweep/outputs", "outputs follow when none was set");
+  assert.equal(box.querySelector(".ex-folder-path").textContent, "code/experiments/lr-sweep");
+  btn("Open in VS Code").click();
+  await h.settle(5);
+  assert.equal(h.win.location.href, "vscode://file/home/r/code/experiments/lr%20sweep/lr-sweep.code-workspace");
+  opened = true;
+  h.win.location.href = "";
+  btn("Open in VS Code").click();
+  await h.settle(5);
+  assert.equal(h.win.location.href, "", "the code command opened it: no link");
+  assert.match(h.$("#status").textContent, /Opening it in VS Code/);
+});

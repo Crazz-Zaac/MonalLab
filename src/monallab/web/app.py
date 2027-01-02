@@ -857,7 +857,8 @@ def create_app(project: Project | None = None) -> FastAPI:
             return {collection: items, "statuses": list(ex.STATUSES), "roles": list(ex.LINK_ROLES)}
 
         def create_item(body: dict[str, Any]) -> dict[str, Any]:
-            return _ex().create(proj, kind, body)
+            item = _ex().create(proj, kind, body)
+            return _with_folder(item) if kind == "experiment" else item
 
         def get_item(item_id: str) -> dict[str, Any]:
             ex = _ex()
@@ -906,6 +907,55 @@ def create_app(project: Project | None = None) -> FastAPI:
         app.put(base + "/{item_id}")(put_item)
         app.delete(base + "/{item_id}")(delete_item)
         app.get(base + "/{item_id}/bib")(item_bib)
+
+    # An experiment's own folder (#265), in the project's code folder when there
+    # is one: made with an experiment created under a real title (an import),
+    # and for one being edited when its title is done (the page asks then, so
+    # a title half typed doesn't name a folder).
+    def _with_folder(item: dict[str, Any], force: bool = False) -> dict[str, Any]:
+        from ..storage import codefolder as cf
+
+        ex = _ex()
+        if item.get("folder") or (not force and ex._PLACEHOLDER.match(item["id"])):
+            return item
+        try:
+            out = cf.make_experiment_folder(proj, proj.active, item)
+        except cf.CodeFolderError:
+            if force:
+                raise
+            return item
+        return ex.update(proj, "experiment", item["id"], {**item, **out["fields"]})
+
+    @app.post("/api/experiments/{item_id}/folder")
+    def make_experiment_folder(item_id: str) -> dict[str, Any]:
+        """Create its folder in the code folder, for an experiment made before it had one."""
+        from ..storage import codefolder as cf
+
+        ex = _ex()
+        item = ex.get(proj, "experiment", item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+        if ex._PLACEHOLDER.match(item_id):
+            raise HTTPException(status_code=422,
+                                detail="give it a title first: the folder is named after it")
+        try:
+            return _with_folder(item, force=True)
+        except cf.CodeFolderError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.post("/api/experiments/{item_id}/vscode")
+    def open_experiment_in_vscode(item_id: str) -> dict[str, Any]:
+        """Open its workspace in VS Code (its `code` command, on this machine). Without
+        one, ``opened`` is false and the page opens a vscode:// link to ``path``."""
+        from ..storage import codefolder as cf
+
+        item = _ex().get(proj, "experiment", item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+        try:
+            return cf.open_in_vscode(proj, item)
+        except cf.CodeFolderError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     _collection_routes("experiments")
     _collection_routes("datasets")
