@@ -220,6 +220,28 @@
         <div class="app-dialog-acts"><button type="button" id="nb-pick-cancel">Cancel</button></div>
       </dialog>
 
+      <!-- Writing (#242): pictures from an experiment run, into a manuscript folder. -->
+      <dialog id="wr-runs" class="app-dialog wr-runs" aria-labelledby="wr-runs-title">
+        <h2 id="wr-runs-title">Pictures from a run</h2>
+        <div class="wr-runs-top">
+          <label class="wr-runs-field">Run <select id="wr-runs-exp" aria-label="The experiment run"></select></label>
+          <label class="wr-runs-field">Into <select id="wr-runs-dest" aria-label="The folder they go into"></select></label>
+          <span class="spacer"></span>
+          <input type="search" id="wr-runs-q" placeholder="Filter" aria-label="Filter the pictures" autocomplete="off" />
+        </div>
+        <div class="wr-runs-bar">
+          <label class="wr-runs-all"><input type="checkbox" id="wr-runs-all" /> <span id="wr-runs-count">Select all</span></label>
+          <label class="wr-runs-opt"><input type="checkbox" id="wr-runs-prefix" /> Put the run's name in front</label>
+          <label class="wr-runs-opt"><input type="checkbox" id="wr-runs-insert" /> Insert a figure for each</label>
+        </div>
+        <div id="wr-runs-grid" class="wr-runs-grid" role="group" aria-label="Pictures of the run"></div>
+        <p class="wr-runs-note" id="wr-runs-note"></p>
+        <div class="app-dialog-acts">
+          <button type="button" id="wr-runs-cancel">Cancel</button>
+          <button type="button" id="wr-runs-ok" class="primary" disabled>Import</button>
+        </div>
+      </dialog>
+
       <!-- A sketch in a Markdown note: drawn here, saved as an SVG that keeps
            its strokes (Redraw opens it again) with a PNG beside it for LaTeX. -->
       <dialog id="nb-sketch" class="app-dialog nb-sketch" aria-labelledby="nb-sketch-title">

@@ -1011,7 +1011,8 @@ def zip_bytes(project: Any) -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(d.rglob("*")):
             rel = p.relative_to(d).as_posix()
-            skip = rel.startswith((BUILD_DIR, ".history", SETTINGS)) or p.name.endswith(".tmp")
+            skip = rel.startswith((BUILD_DIR, ".history", SETTINGS, ".sources.json")) \
+                or p.name.endswith(".tmp")
             if p.is_file() and not skip:
                 z.write(p, f"writing/{rel}")
     return buf.getvalue()

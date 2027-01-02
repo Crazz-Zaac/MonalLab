@@ -1796,6 +1796,33 @@ button.danger-solid { background: var(--danger-solid); color: var(--on-danger); 
 }
 .nb-pick-list button:hover, .nb-pick-list button:focus-visible { background: var(--panel-2); }
 .nb-pick-list .nb-pick-meta { display: block; font-size: var(--fs-s); color: var(--muted); }
+/* Pictures from a run: a grid of the run's plots to tick, then Import. */
+.wr-runs { width: min(920px, 94vw); }
+.wr-runs-top, .wr-runs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+.wr-runs-field { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--muted); }
+.wr-runs-field select { max-width: 18rem; }
+#wr-runs-q { width: 12rem; }
+.wr-runs-all, .wr-runs-opt { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); }
+.wr-runs-opt { color: var(--muted); }
+.wr-runs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 52vh; overflow-y: auto;
+  margin-top: 12px; padding: 2px; }
+.wr-run-pic { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1.5px solid var(--line); border-radius: 10px;
+  background: var(--panel); cursor: pointer; font-size: var(--fs-xs); color: var(--text); text-align: left; }
+.wr-run-pic:hover { border-color: color-mix(in srgb, var(--sel) 55%, var(--line)); }
+.wr-run-pic:has(input:checked) { border-color: var(--sel); background: color-mix(in srgb, var(--sel) 10%, var(--panel)); }
+.wr-run-pic input { position: absolute; top: 10px; left: 10px; z-index: 1; }
+.wr-run-thumb { aspect-ratio: 4 / 3; display: grid; place-items: center; overflow: hidden; border-radius: 6px; background: var(--paper); }
+.wr-run-thumb img, .wr-run-thumb canvas { max-width: 100%; max-height: 100%; object-fit: contain; }
+#wr-runs-q, .wr-runs-field select { min-height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-s); }
+.wr-run-kind { font-family: var(--font-code); font-size: var(--fs-s); font-weight: 600; color: color-mix(in srgb, var(--paper) 45%, black); }
+.wr-run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); }
+.wr-run-meta { color: var(--muted); }
+.wr-run-meta.new { color: var(--sel-text); font-weight: 600; }
+.wr-runs-note { min-height: 1.2em; margin: 8px 0 0; font-size: var(--fs-xs); color: var(--muted); }
+/* Pictures in Files that came from a run: a mark, amber when the run has a newer one. */
+.wr-f-run { margin-left: auto; flex: none; font-size: var(--fs-2xs); color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; }
+.wr-f-run.changed { color: var(--bg); background: var(--warn); border-color: var(--warn); }
 #nb-pick-q { width: 100%; box-sizing: border-box; margin-top: 10px; }
 @media (max-width: 1100px) { .nb-panes { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); } .nb-text { border-right: 0; border-bottom: 1px solid var(--line); } }
 
