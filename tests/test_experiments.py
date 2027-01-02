@@ -305,3 +305,24 @@ def test_any_title_but_the_first_one_names_it_new_experiment_2_too(proj):
     assert two["id"] == "new-experiment-2"
     later = ex.update(proj, "experiment", two["id"], {**two, "title": "Other"})
     assert later["id"] == "new-experiment-2", "named once: the id stays after that"
+
+
+def test_an_experiments_outputs_say_which_papers_it_is_linked_to(proj):
+    """#74: Visualization shows, beside a run's folder, the papers the run is
+    linked to (directly or through a highlight), once each; a paper no longer
+    in the library is left out."""
+    from fastapi.testclient import TestClient
+
+    from monallab.web import create_app
+
+    client = TestClient(create_app(proj))
+    e = client.post("/api/experiments", json={"title": "ResNet run", "outputs": "runs/x", "links": [
+        {"kind": "paper", "paper_id": "he2016resnet", "role": "method"},
+        {"kind": "highlight", "paper_id": "he2016resnet", "highlight_id": "h_0001"},
+        {"kind": "paper", "paper_id": "fisher1936iris", "role": "data"},
+        {"kind": "paper", "paper_id": "gone2020", "role": "related"},
+    ]}).json()
+    r = client.get(f"/api/experiments/{e['id']}/outputs").json()
+    assert [p["id"] for p in r["papers"]] == ["he2016resnet", "fisher1936iris"]
+    assert r["papers"][0]["title"] == "Deep Residual Learning"
+    assert r["papers"][0]["label"].startswith("He")

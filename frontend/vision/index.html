@@ -172,6 +172,9 @@ label.ck{display:inline-flex;gap:4px;align-items:center;cursor:pointer}
 #vtip{position:absolute;bottom:20px;transform:translateX(-50%);background:#000;border:1px solid var(--bd);border-radius:6px;padding:3px;pointer-events:none;z-index:6;
   display:flex;flex-direction:column;align-items:center;gap:2px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
 .fchip .dsb{margin-left:6px;padding:0 6px;border-radius:99px;font-size:11px;border:1px dashed currentColor;background:none;color:inherit;text-decoration:none;cursor:pointer}
+.fchip:has(.pap){max-width:380px}
+.fchip>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchip .dsb.pap{border-style:solid;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
 .cvdb{margin-left:6px;padding:1px 7px;border-radius:99px;font-size:11px;background:#e69f00;color:#000;white-space:nowrap}.cvdb[hidden]{display:none}
 #bCvdSide[aria-pressed="true"]{outline:2px solid #e69f00;outline-offset:-2px}
 #vtip[hidden]{display:none}#vtip canvas{display:block;width:160px;height:90px;border-radius:3px}
@@ -871,18 +874,22 @@ function runHandle(id,name,title){
         m.set(parts[parts.length-1],{name:parts[parts.length-1],f})}
       for(const n of top.values())yield n.kids?dirH(n.name,n.kids):fileH(n.f)}};
   return root}
-async function openRuns(ids,compare){
+async function openRuns(ids,compare,file){
   closeAll();const roots=[];
   for(const id of ids){let d;
     try{const r=await fetch(RUNAPI(id),{cache:'no-store'});if(!r.ok)throw new Error(r.status===404?'no such experiment':'the server said '+r.status);d=await r.json()}
     catch(e){toast('Could not open the outputs of '+id+': '+e.message);continue}
     if(!d.exists){toast(d.folder?'The outputs folder of “'+d.title+'” is not there: '+d.folder:'“'+d.title+'” has no outputs folder yet: set one in its record');continue}
     let name=String(d.title||id).replace(/[\/\\]/g,'-').trim()||id;if(S.roots.some(r=>r.name===name))name+=' ('+id+')';
-    const h=runHandle(id,name,d.title);await addRoot(h,'run:'+id);const r=S.roots.find(x=>x.handle===h);if(r)roots.push(r);
+    const h=runHandle(id,name,d.title);h._run.papers=Array.isArray(d.papers)?d.papers:[];await addRoot(h,'run:'+id);const r=S.roots.find(x=>x.handle===h);if(r)roots.push(r);
     if(!d.files.length)toast('“'+d.title+'” has no plots, images or videos yet: they appear here as the run writes them')}
   if(!roots.length)return;
   S.dirSel=roots[0].name;refreshView();
-  if(compare&&roots.length>1)pairRuns(roots);else setMode('lib')}
+  if(compare&&roots.length>1)pairRuns(roots);
+  else{setMode('lib');
+    /* One plot asked for (a note's link back to it): open it. */
+    if(file){const r=roots[0],o=S.items.find(x=>x.root===r.id&&x.src===r.name+'/'+file)||V.list.find(x=>x.root===r.id&&x.src===r.name+'/'+file);
+      if(o)openSel([o.id]);else toast('“'+file+'” is no longer in the outputs of '+r.name)}}}
 /* Runs side by side: the same plot (by its path in each run's folder) in each
    pane, and ←/→ steps through the first run, the others following by name. */
 function pairRuns(roots){
@@ -895,13 +902,16 @@ function pairRuns(roots){
     setPane(P,null);if(!roots[i])return;P.dir=roots[i].name+(fdir?'/'+fdir:'');P.empty.textContent='No “'+first+'” in '+roots[i].name});
   applyMode()}
 addEventListener('message',e=>{const m=e.data&&e.data.monalOpen;if(e.origin!==location.origin||e.source!==parent||!m)return;
-  const ids=(Array.isArray(m.experiments)?m.experiments:[]).map(String).filter(Boolean).slice(0,9);if(ids.length)openRuns(ids,!!m.compare)});
+  const ids=(Array.isArray(m.experiments)?m.experiments:[]).map(String).filter(Boolean).slice(0,9);if(ids.length)openRuns(ids,!!m.compare,typeof m.file==='string'?m.file:'')});
 function renderFolders(){const box=$('#folders');if(!box)return;box.textContent='';
   const chip=(label,title,close)=>{const c=document.createElement('span'),t=document.createElement('span'),x=document.createElement('button');c.className='fchip';
     t.textContent=label;c.title=title;x.textContent='×';x.title='Close: take these files out of view (nothing is deleted)';x.onclick=close;c.append(t,x);box.append(c)};
   for(const r of S.roots){const n=S.items.filter(o=>o.root===r.id).length+V.list.filter(o=>o.root===r.id).length;chip('📁 '+r.name,r.name+' · '+n+' files (subfolders included)',()=>closeRoot(r));
     const c=box.lastChild,ds=DS.byFolder.get(r.name),run=r.handle._run;
-    if(run){const a=document.createElement('a');a.className='dsb';a.href='../#/experiments/'+encodeURIComponent(run.id);a.target='_top';a.textContent='Experiment';a.title='The outputs of “'+run.title+'”: open its record';c.insertBefore(a,c.lastChild);c.title='Outputs of the experiment “'+run.title+'” (read-only here) · '+n+' files'}
+    if(run){const a=document.createElement('a');a.className='dsb';a.href='../#/experiments/'+encodeURIComponent(run.id);a.target='_top';a.textContent='Experiment';a.title='The outputs of “'+run.title+'”: open its record';c.insertBefore(a,c.lastChild);c.title='Outputs of the experiment “'+run.title+'” (read-only here) · '+n+' files';
+      /* The papers the run is linked to (#74), each opening in the reader. */
+      const ps=run.papers||[];for(const p of ps.slice(0,3)){const pa=document.createElement('a');pa.className='dsb pap';pa.href='../#/paper/'+encodeURIComponent(p.id);pa.target='_top';pa.textContent=p.label||p.id;pa.title='Linked paper: '+p.title+' (open in the reader)';c.insertBefore(pa,c.lastChild)}
+      if(ps.length>3){const m=document.createElement('a');m.className='dsb pap';m.href='../#/experiments/'+encodeURIComponent(run.id);m.target='_top';m.textContent='+'+(ps.length-3);m.title=ps.slice(3).map(p=>p.title).join('; ');c.insertBefore(m,c.lastChild)}}
     else if(ds){const a=document.createElement('a');a.className='dsb';a.href='../#/datasets/'+encodeURIComponent(ds.id);a.target='_top';a.textContent='Dataset: '+ds.name;a.title='This folder is the dataset “'+ds.name+'”: open its record';c.insertBefore(a,c.lastChild)}
     else{const b=document.createElement('button');b.type='button';b.className='dsb';b.textContent='+ Dataset';b.title='Register this folder as a dataset in the project';b.onclick=()=>registerDataset(r);c.insertBefore(b,c.lastChild)}}
   const loose=S.items.filter(o=>!o.root).length+V.list.filter(o=>!o.root).length;
@@ -1447,7 +1457,7 @@ function openSaveAnnotated(){const P=panes[S.active],o=S.byId.get(P.id);if(!o||!
 async function annotatedToNotebook(P,o){let b;try{b=await renderAnnotated(P,o,'image/png')}catch(e){toast('Not added: '+e.message);return}
   try{const res=await fetch('../api/note-assets?hint='+encodeURIComponent(stem(o.name)),{method:'POST',headers:{'Content-Type':'image/png'},body:b});
     if(!res.ok)throw new Error('the server said '+res.status);const{path}=await res.json(),r=rootOf(o),run=r&&r.handle._run;
-    const src={path,name:o.name,file:o.src,annotations:o.annos.length,experiment:run?{id:run.id,title:run.title}:null};
+    const src={path,name:o.name,file:o.src,rel:run&&r?o.src.slice(r.name.length+1):'',annotations:o.annos.length,experiment:run?{id:run.id,title:run.title}:null};
     if(parent!==window)parent.postMessage({monalNotebook:src},location.origin);else toast('Saved for Notes: '+path)}
   catch(e){toast('Not added: '+e.message)}}
 async function saveAnnotatedNew(P,o,name,type,inFolder){let b;try{b=await renderAnnotated(P,o,type)}catch(e){toast('Not saved: '+e.message);return}

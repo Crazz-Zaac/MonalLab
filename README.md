@@ -476,6 +476,14 @@ the browser's File System Access API (Chromium-based browsers; others fall back
 to a folder upload). Nothing is uploaded to the server: the page is static and
 makes no network calls.
 
+Papers and runs link both ways. A paper's Info tab lists the experiments that use
+it, and **Link to an experiment…** adds one, with what the run does with it
+(method, baseline, data, related). An experiment's outputs opened in
+Visualization show its linked papers beside the folder, each opening in the
+reader. An annotated plot saved for Notes goes to the note in use (after you
+write in a paper's note in the reader, that one), and its file name links back
+to the plot in Visualization.
+
 ```bash
 monal serve --open --visualization   # opens Visualization directly
 ```

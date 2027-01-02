@@ -269,3 +269,41 @@ test("a new experiment is a draft until it has a title of its own: then Create e
   assert.match(h.$("#status").textContent, /“New experiment 2” created, with its folder/);
   assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
 });
+
+
+test("#74: a paper is linked to an experiment from its Info tab, with what the run does with it", async () => {
+  const { h } = await app();
+  const sent = [];
+  const runs = { "resnet-18": { id: "resnet-18", title: "ResNet-18", links: [{ kind: "claim", claim_id: "c-small", role: "tests" }],
+    resolved: [], cite_keys: [] } };
+  h.ctx.fetch = (url, opts = {}) => {
+    const method = opts.method || "GET";
+    sent.push({ url, method, body: opts.body ? JSON.parse(opts.body) : null });
+    const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
+    if (url === "/api/experiments") return ok({ experiments: [{ id: "resnet-18", title: "ResNet-18" }, { id: "old", title: "Old run" }] });
+    if (url === "/api/experiments/resnet-18" && method === "GET") return ok(runs["resnet-18"]);
+    if (url === "/api/experiments/resnet-18" && method === "PUT") return ok({ id: "resnet-18" });
+    if (url.startsWith("/api/uses")) return ok({ experiments: [{ id: "resnet-18", title: "ResNet-18", status: "done", roles: ["baseline"] }], datasets: [] });
+    return ok([]);
+  };
+  const state = h.lex("state");
+  state.paper = { paper_id: "he2016resnet", title: "ResNet", authors: [], highlights: [],
+    uses: { experiments: [{ id: "old", title: "Old run", status: "done", roles: ["method"] }], datasets: [] } };
+  h.lex("renderPaperInfo")();
+  const link = h.$("#paper-info .info-ex-link button");
+  assert.equal(link.textContent, "Link to an experiment…");
+  link.click();
+  await h.settle(5);
+  const sels = [...h.$$("#paper-info .info-ex-sel")];
+  assert.deepEqual([...sels[0].querySelectorAll("option")].map((o) => o.value), ["resnet-18"], "not the ones it is already in");
+  assert.deepEqual([...sels[1].querySelectorAll("option")].map((o) => o.textContent), ["Method from", "Baseline from", "Data from", "Related"]);
+  sels[0].value = "resnet-18";
+  sels[1].value = "baseline";
+  [...h.$$("#paper-info .info-ex-link button")].find((b) => b.textContent === "Link").click();
+  await h.settle(8);
+  const put = sent.find((x) => x.method === "PUT");
+  assert.deepEqual(put.body.links.map((l) => `${l.kind}:${l.paper_id || l.claim_id}:${l.role}`),
+    ["claim:c-small:tests", "paper:he2016resnet:baseline"], "added to the experiment's links, the others kept");
+  assert.equal(put.body.resolved, undefined);
+  assert.deepEqual([...h.$$("#paper-info .info-uses a")].map((a) => a.textContent), ["ResNet-18"]);
+});

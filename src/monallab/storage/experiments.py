@@ -356,6 +356,25 @@ def resolve(project: Any, links: list[dict[str, str]], lib: dict[str, Any] | Non
     return out
 
 
+def papers_of(project: Any, item: dict[str, Any]) -> list[dict[str, str]]:
+    """The papers an experiment or dataset is linked to (directly, or through one
+    of their highlights), once each, in link order, with a short label and the
+    title; papers no longer in the library are left out."""
+    lib = _library(project)
+    out, seen = [], set()
+    for link in item.get("links") or []:
+        pid = link.get("paper_id") or ""
+        if link.get("kind") not in ("paper", "highlight") or pid in seen or pid not in lib:
+            continue
+        seen.add(pid)
+        p = lib[pid]
+        first = p.authors[0].split()[-1] if p.authors else p.paper_id
+        out.append({"id": pid, "title": p.title or pid,
+                    "label": f"{first}{' et al.' if len(p.authors) > 1 else ''}"
+                             f"{f' ({p.year})' if p.year else ''}"})
+    return out
+
+
 def uses(project: Any, *, paper_id: str = "", claim_id: str = "") -> dict[str, list]:
     """The experiments and datasets that link to a paper (or one of its
     highlights) or to a claim: for the paper's Info tab and the claim card."""

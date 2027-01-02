@@ -86,6 +86,7 @@ test("Notes opens first: your note on the paper, made on the first word and save
   assert.equal(notes["reading-dwivedi2020"].text,
     "# Notes on Benchmarking Graph Neural Networks\n\n*On [@dwivedi2020].*\n\nTwelve datasets, not eleven.");
   assert.equal(h.$("#rn-state").textContent, "Saved");
+  assert.equal(h.ctx.localStorage.getItem("monal-nb-last:"), "reading-dwivedi2020", "#74: the note in use, where plots sent to Notes go");
   assert.equal(h.$("#rn-open").hidden, false);
   assert.equal(h.$("#rn-open").getAttribute("href"), "#/notes/reading-dwivedi2020");
   assert.equal(h.$("#rn-count").textContent, "2");
