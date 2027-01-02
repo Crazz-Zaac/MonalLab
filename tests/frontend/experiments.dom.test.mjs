@@ -24,6 +24,7 @@ async function app() {
       size: "", notes: "", vision_folder: "", links: [], created_at: "x", updated_at: "x" }],
   };
   const puts = [];
+  const posts = [];
   const ok = (j) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
   h.ctx.fetch = (url, opts = {}) => {
     const m = url.match(/^\/api\/(experiments|datasets)(?:\/([^/?]+))?/);
@@ -31,8 +32,10 @@ async function app() {
       const [, coll, id] = m;
       if (!id && opts.method === "POST") {
         const body = JSON.parse(opts.body);
-        const item = coll === "experiments" ? EXP("new-experiment", body.title, "planned", [], [], { date: body.date })
+        const slug = String(body.title || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "new-experiment";
+        const item = coll === "experiments" ? { ...EXP(slug, body.title, "planned", [], []), ...body, id: slug, updated_at: "2027-01-02T10:00:00Z" }
           : { ...db.datasets[0], id: "new-dataset", name: body.name };
+        posts.push(body);
         db[coll].push(item);
         return ok(item);
       }
@@ -52,7 +55,7 @@ async function app() {
   const lib = h.lex("lib");
   lib.papers.push({ paper_id: "he2016resnet", title: "Deep Residual Learning", authors: ["Kaiming He", "X. Zhang"], year: 2016 });
   lib.byId.set("he2016resnet", lib.papers.at(-1));
-  return { h, db, puts };
+  return { h, db, puts, posts };
 }
 
 async function go(h, hash) {
@@ -88,39 +91,88 @@ test("Compare puts settings and results side by side and marks what differs", as
   assert.equal(h.$("#ex-body .ex-legend").textContent, "3 rows differ, marked. — means not recorded for that run.");
 });
 
-test("a new experiment opens in the editor; edits save on their own", async () => {
-  const { h, puts } = await app();
+test("New experiment opens an unsaved draft: nothing is made until Create experiment", async () => {
+  const { h, posts, puts } = await app();
   await go(h, "#/experiments");
   [...h.document.querySelectorAll("#ex-body .ex-bar button")].find((b) => b.textContent === "New experiment").click();
   await h.settle(10);
-  assert.equal(h.win.location.hash, "#/experiments/new-experiment");
-  await go(h, "#/experiments/new-experiment");
-  const q = h.$("#ex-body .ex-textarea");
-  q.value = "Does a 3B model do as well?";
-  q.dispatchEvent({ type: "input" });
-  const add = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelector(".ex-add");
-  add.click();
-  const [k, v] = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelectorAll(".ex-input");
+  assert.equal(h.win.location.hash, "#/experiments/new");
+  await go(h, "#/experiments/new");
+  assert.equal(posts.length, 0, "nothing made by opening it");
+  assert.equal(h.$("#view-experiments").classList.contains("is-record"), true);
+  const create = h.$("#ex-body .exr-save");
+  assert.equal(create.textContent, "Create experiment");
+  assert.equal(create.disabled, true, "not without a title");
+  const title = h.$("#ex-body .exr-title");
+  title.value = "LR sweep"; title.dispatchEvent({ type: "input" });
+  assert.equal(create.disabled, false);
+  assert.match(h.$("#ex-body .exr-editbar-state").textContent, /^New experiment · 1 unsaved change$/);
+  const q = h.$("#ex-body .exr-area");
+  q.value = "Does a 3B model do as well?"; q.dispatchEvent({ type: "input" });
+  // Settings: type into the empty row, and it becomes a row.
+  const kv = h.$("#ex-body .exr-kv");
+  const k = [...kv.querySelectorAll(".exr-kv-row")].at(-1).querySelector(".exr-k");
   k.value = "model"; k.dispatchEvent({ type: "input" });
+  const v = kv.querySelectorAll(".exr-kv-row")[0].querySelector(".exr-v");
   v.value = "resnet18"; v.dispatchEvent({ type: "input" });
-  // Link a paper and a claim.
+  // Link a claim: the pickers start on nothing.
+  h.$("#ex-body .ex-link-open").click();
   const linkBox = h.$("#ex-body .ex-link-add");
-  linkBox.querySelector("button").click();
-  const kind = linkBox.querySelector("select");
+  assert.equal(linkBox.querySelector(".ex-paper-pick").value, "", "no paper picked for you");
+  const kind = linkBox.querySelector(".ex-kind-pick");
+  assert.equal(kind.value, "", "nothing chosen for you");
   kind.value = "claim";
   kind.dispatchEvent({ type: "change" });
   await h.settle(10);
+  linkBox.querySelector(".ex-claim-pick").value = "c-small";
   linkBox.querySelector("button").click();
-  await new Promise((r) => setTimeout(r, 700));
+  assert.match(h.$("#ex-body .exr-editbar-state").textContent, /· 4 unsaved changes$/);
+  assert.equal(posts.length + puts.length, 0, "still nothing saved");
+  create.click();
+  await h.settle(15);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].title, "LR sweep");
+  assert.equal(posts[0].question, "Does a 3B model do as well?");
+  assert.deepEqual(JSON.parse(JSON.stringify(posts[0].settings)), [["model", "resnet18"]]);
+  assert.deepEqual(posts[0].links.map((l) => [l.kind, l.claim_id, l.role]), [["claim", "c-small", "tests"]]);
+  assert.equal(h.win.location.hash, "#/experiments/lr-sweep");
+  await go(h, "#/experiments/lr-sweep");
+  assert.equal(h.$("#ex-body .exr-h1").textContent, "LR sweep", "then read, as a document");
+  assert.equal(h.$("#ex-body .exr-edit").textContent, "Edit");
+});
+
+test("read, then Edit: changes are counted, Cancel asks before discarding them, Save writes once", async () => {
+  const { h, puts } = await app();
+  await go(h, "#/experiments/resnet-18");
+  assert.equal(h.$("#ex-body .exr-h1").textContent, "ResNet-18");
+  assert.deepEqual([...h.$$("#ex-body .exr-kv.read .exr-kv-row")].map((r) => r.textContent), ["modelresnet18", "top-k5", "F10.81"]);
+  assert.equal(h.$("#ex-body .exr-part-h").textContent, "Settings");
+  assert.deepEqual([...h.$$("#ex-body .exr-part-h")].map((x) => x.textContent), ["Settings", "Log"]);
+  h.$("#ex-body .exr-edit").click();
+  assert.match(h.$("#ex-body .exr-editbar-state").textContent, /^Editing “ResNet-18” · no changes yet$/);
+  assert.equal(h.$("#ex-body .exr-save").disabled, true);
+  const q = h.$("#ex-body .exr-area");
+  q.value = "Is deeper better?"; q.dispatchEvent({ type: "input" });
+  assert.match(h.$("#ex-body .exr-editbar-state").textContent, /· 1 unsaved change$/);
+  let asked = 0;
+  h.ctx.appConfirm = async () => { asked += 1; return false; };
+  h.$("#ex-body .exr-cancel").click();
+  await h.settle(5);
+  assert.equal(asked, 1);
+  assert.ok(h.$("#ex-body .exr-editbar"), "Stay: still editing");
+  // Leaving for another page asks too; staying keeps the address.
+  h.win.location.hash = "#/papers";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(asked, 2);
+  assert.ok(h.$("#ex-body .exr-editbar"));
+  h.ctx.appConfirm = async () => true;
+  h.$("#ex-body .exr-save").click();
   await h.settle(10);
-  const saved = JSON.parse(JSON.stringify(puts.at(-1)));
-  assert.equal(saved.question, "Does a 3B model do as well?");
-  assert.deepEqual(JSON.parse(JSON.stringify(saved.settings)), [["model", "resnet18"]]);
-  assert.deepEqual(saved.links.map((l) => [l.kind, l.paper_id, l.claim_id, l.role]),
-    [["paper", "he2016resnet", "", "method"], ["claim", "", "c-small", "tests"]]);
-  assert.match(h.$("#ex-body .ex-save").textContent, /^Saved \d\d:\d\d$/, "saved, and when");
-  assert.deepEqual([...h.document.querySelectorAll("#ex-body .ex-link .ex-link-what")].map((a) => a.textContent),
-    ["He et al. (2016), Deep Residual Learning", "Claim: Deeper networks need shortcuts"]);
+  assert.equal(puts.length, 1, "one save, on Save");
+  assert.equal(puts[0].question, "Is deeper better?");
+  await go(h, "#/experiments/resnet-18");
+  assert.equal(h.$("#ex-body .exr-prose").textContent, "Is deeper better?");
 });
 
 test("a dataset lists the experiments that use it", async () => {
@@ -168,8 +220,6 @@ test("an experiment's outputs folder says what's in it and opens in Visualizatio
   const asked = withOutputs(h, (id) => ({ id, title: "ResNet-18", folder: "runs/r18", path: "/p/runs/r18", exists: true,
     files: [{ path: "loss.png", size: 1, mtime: 1 }, { path: "plots/acc.png", size: 1, mtime: 1 }], truncated: false }));
   await go(h, "#/experiments/resnet-18");
-  const field = [...h.document.querySelectorAll("#ex-body .ex-field")].find((f) => f.querySelector(".ex-label").textContent === "Outputs folder");
-  assert.equal(field.querySelector("input").value, "runs/r18");
   assert.deepEqual(asked, ["resnet-18"]);
   assert.equal(h.$("#ex-body .ex-out-state").textContent, "2 files: plots, images, videos");
   const open = h.$("#ex-body .ex-out-row button");
@@ -201,71 +251,66 @@ test("Compare offers the runs' plots side by side once two have an outputs folde
   assert.equal(h.win.location.hash, "#/visualization/compare?experiments=resnet-18,resnet-50&compare=1");
 });
 
-test("#265: the action bar: Create its folder, then Open in VS Code; without the code command, a vscode:// link", async () => {
-  const { h } = await app();
-  let opened = false;
+test("a new experiment's folder: in the code folder by default, or a folder or repo you have", async () => {
+  const { h, posts } = await app();
+  const base = h.ctx.fetch;
+  const folders = [];
   h.ctx.fetch = (url, opts = {}) => {
     const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
-    if (url.endsWith("/vscode")) return ok({ opened, path: "/home/r/code/experiments/lr sweep/lr-sweep.code-workspace" });
-    if (url.endsWith("/folder")) return ok({ id: "lr-sweep", folder: "code/experiments/lr-sweep", outputs: "code/experiments/lr-sweep/outputs" });
     if (/\/code$/.test(url)) return ok({ code_dir: "code", path: "/home/r/code", exists: true });
-    return ok([]);
+    if (url.endsWith("/folder")) {
+      const b = JSON.parse(opts.body || "{}");
+      folders.push(b.path);
+      return ok({ id: "theirs", title: "Theirs", status: "planned", date: "", question: "", settings: [], results: [], datasets: [],
+        links: [], notes: "", folder: b.path || "code/experiments/theirs", outputs: (b.path || "code/experiments/theirs") + "/outputs" });
+    }
+    return base(url, opts);
   };
-  const exView = h.lex("exView");
-  const item = { id: "lr-sweep", title: "LR sweep", folder: "", outputs: "" };
-  exView.item = item;
-  exView.actBar = null;
-  const box = h.lex("exFolderBox")(item);
-  const bar = h.lex("exActBar")(item);
+  await go(h, "#/experiments/new");
+  const radios = () => [...h.$$("#ex-body .exr-folder-choice input")].filter((x) => x.type === "radio");
+  assert.deepEqual(radios().map((r) => `${r.value}:${r.checked}`), ["code:true", "existing:false", "none:false"]);
+  const title = h.$("#ex-body .exr-title");
+  title.value = "Theirs"; title.dispatchEvent({ type: "input" });
+  assert.equal(h.$("#ex-body .exr-folder-choice .code-opt-hint").textContent, "/home/r/code/experiments/theirs", "where it will be, as you type");
+  const ex = radios()[1];
+  radios()[0].checked = false;
+  ex.checked = true;
+  ex.dispatchEvent({ type: "change" });
+  const path = h.$("#ex-body .exr-path");
+  assert.equal(path.hidden, false);
+  h.$("#ex-body .exr-save").click(); // no path yet
   await h.settle(5);
-  const btn = (t) => [...bar.querySelectorAll("button")].find((b) => b.textContent === t);
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Create its folder"]);
-  btn("Create its folder").click();
-  await h.settle(5);
-  assert.equal(item.folder, "code/experiments/lr-sweep");
-  assert.equal(item.outputs, "code/experiments/lr-sweep/outputs", "outputs follow when none was set");
-  assert.equal(box.querySelector(".ex-folder-path").textContent, "code/experiments/lr-sweep");
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
-  btn("Open in VS Code").click();
-  await h.settle(5);
-  assert.equal(h.win.location.href, "vscode://file/home/r/code/experiments/lr%20sweep/lr-sweep.code-workspace");
-  opened = true;
-  h.win.location.href = "";
-  btn("Open in VS Code").click();
-  await h.settle(5);
-  assert.equal(h.win.location.href, "", "the code command opened it: no link");
-  assert.match(h.$("#status").textContent, /Opening it in VS Code/);
+  assert.equal(posts.length, 0);
+  assert.match(h.$("#status").textContent, /Give the path of the folder/);
+  path.value = "/home/r/their-repo"; path.dispatchEvent({ type: "input" });
+  h.$("#ex-body .exr-save").click();
+  await h.settle(15);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(folders, ["/home/r/their-repo"]);
+  assert.match(h.$("#status").textContent, /Created “Theirs”, with its folder \/home\/r\/their-repo/);
 });
 
-test("a new experiment is a draft until it has a title of its own: then Create experiment names it and makes its folder", async () => {
+test("linking papers, highlights or claims is optional: empty, one line and a button that opens the pickers", async () => {
   const { h } = await app();
-  const sent = [];
-  h.ctx.fetch = (url, opts = {}) => {
-    const m = opts.method || "GET";
-    sent.push(`${m} ${url}${opts.body ? " " + opts.body : ""}`);
-    const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
-    if (m === "PUT") return ok({ id: "new-experiment-2", updated_at: "x" });
-    if (url.endsWith("/folder")) return ok({ id: "new-experiment-2", folder: "code/experiments/new-experiment-2", outputs: "" });
-    if (/\/code$/.test(url)) return ok({ code_dir: "code", path: "/home/r/code", exists: true });
-    return ok([]);
-  };
   const exView = h.lex("exView");
-  const item = { id: "new-experiment", title: "New experiment", folder: "", outputs: "", links: [], settings: [], results: [], datasets: [] };
-  Object.assign(exView, { item, kind: "experiment", actBar: null, codeDir: "" });
-  h.lex("exFolderBox")(item);
-  const bar = h.lex("exActBar")(item);
-  await h.settle(5);
-  const create = () => [...bar.querySelectorAll("button")].find((b) => b.textContent === "Create experiment");
-  assert.equal(create().disabled, true, "not under the title it was made with");
-  assert.equal(create().title, "Give it a title of its own first");
-  item.title = "New experiment 2";
-  bar.redraw();
-  assert.equal(create().disabled, false, "a title someone chose, even this one");
-  create().click();
-  await h.settle(8);
-  assert.ok(sent.some((x) => x.startsWith("PUT /api/experiments/new-experiment ") && !x.includes("_typing")));
-  assert.equal(item.id, "new-experiment-2");
-  assert.equal(item.folder, "code/experiments/new-experiment-2");
-  assert.match(h.$("#status").textContent, /“New experiment 2” created, with its folder/);
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
+  exView.kind = "experiment";
+  const box = h.lex("exLinks")({ id: "solo", title: "Solo run", links: [], resolved: [] });
+  assert.match(box.querySelector("legend").textContent, /Builds on optional/);
+  assert.equal(box.querySelector(".ex-link-add").hidden, true);
+  const open = box.querySelector(".ex-link-open");
+  assert.equal(open.textContent, "Link a paper, highlight or claim…");
+  open.click();
+  assert.equal(box.querySelector(".ex-link-add").hidden, false);
+  assert.equal(open.hidden, true, "the button gives way to the pickers");
+  // Nothing chosen to begin with: what to link, then which one.
+  const kind = box.querySelector(".ex-kind-pick");
+  assert.equal(kind.value, "");
+  assert.equal([...kind.querySelectorAll("option")][0].textContent, "Choose what to link…");
+  assert.equal(box.querySelector(".ex-paper-pick").hidden, true, "no paper list until a kind is chosen");
+  const cancel = [...box.querySelectorAll(".ex-link-acts button")].find((b) => b.textContent === "Cancel");
+  cancel.click();
+  assert.equal(box.querySelector(".ex-link-add").hidden, true);
+  assert.equal(open.hidden, false);
+  const linked = h.lex("exLinks")({ id: "x", title: "X", links: [{ kind: "claim", claim_id: "c1", role: "tests", paper_id: "", highlight_id: "" }], resolved: [] });
+  assert.equal(!!linked.querySelector(".ex-link-add").hidden, false, "with links, the pickers show");
 });

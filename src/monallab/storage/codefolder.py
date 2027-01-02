@@ -249,6 +249,68 @@ def make_experiment_folder(project: Any, pid: str, item: dict[str, Any]) -> dict
     return {"fields": fields, "made": made, "path": str(d)}
 
 
+def use_existing_folder(project: Any, item: dict[str, Any], path: str) -> dict[str, Any]:
+    """Use a folder (or repo) the person already has as the experiment's folder.
+    Only ``outputs/`` is added to it, when missing; its README and everything
+    else stay as they are. VS Code opens the folder itself."""
+    raw = (path or "").strip()
+    if not raw:
+        raise CodeFolderError("give the path of the folder")
+    d = Path(os.path.normpath(Path(raw).expanduser()))
+    if not d.is_absolute():
+        raise CodeFolderError("give the folder's full path")
+    if not d.is_dir():
+        raise CodeFolderError(f"there is no folder {d}")
+    if not os.access(d, os.W_OK):
+        raise CodeFolderError(f"{d} can't be written to")
+    made: list[str] = []
+    if not (d / "outputs").exists():
+        (d / "outputs").mkdir()
+        made.append("outputs/")
+    fields = {"folder": _rel_to_library(project, d)}
+    if not (item.get("outputs") or "").strip():
+        fields["outputs"] = _rel_to_library(project, d / "outputs")
+    return {"fields": fields, "made": made, "path": str(d)}
+
+
+TREE_SKIP = {".git", "__pycache__", "node_modules", ".venv", "venv", ".ipynb_checkpoints",
+             ".mypy_cache", ".pytest_cache", ".ruff_cache"}
+
+
+def tree(project: Any, item: dict[str, Any], top: int = 40, inner: int = 8) -> dict[str, Any]:
+    """The experiment's folder, two levels down, for its page: folders first,
+    caches and hidden files left out (the workspace file and .monallab kept)."""
+    from . import experiments as ex
+
+    d = ex.folder_dir(project, item)
+    if d is None or not d.is_dir():
+        return {"path": str(d) if d else "", "exists": False, "entries": []}
+
+    def listing(p: Path, limit: int) -> tuple[list[dict[str, Any]], int]:
+        try:
+            kids = [k for k in p.iterdir() if k.name not in TREE_SKIP
+                    and (not k.name.startswith(".") or k.name == ".monallab")]
+        except OSError:
+            return [], 0
+        kids.sort(key=lambda k: (not k.is_dir(), k.name.lower()))
+        out = []
+        for k in kids[:limit]:
+            e: dict[str, Any] = {"name": k.name, "dir": k.is_dir()}
+            if e["dir"]:
+                try:
+                    e["count"] = sum(1 for _ in k.iterdir())
+                except OSError:
+                    e["count"] = 0
+            out.append(e)
+        return out, max(0, len(kids) - limit)
+
+    entries, more = listing(d, top)
+    for e in entries:
+        if e["dir"]:
+            e["children"], e["more"] = listing(d / e["name"], inner)
+    return {"path": str(d), "exists": True, "entries": entries, "more": more}
+
+
 def workspace_file(project: Any, item: dict[str, Any]) -> Path | None:
     """The experiment's .code-workspace, if its folder has one."""
     from . import experiments as ex
