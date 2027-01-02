@@ -71,6 +71,25 @@ const state = {
   figures: null, // { figures } figure/table gallery (#63)
 };
 
+// The zoom you chose last (Width, Page, or a zoom of your own) opens the next
+// paper and survives a reload.
+const ZOOM_KEY = "monal-zoom";
+function saveZoom() {
+  const v = state.fitMode ? { mode: state.fitMode } : { mode: "manual", scale: state.scale };
+  try { localStorage.setItem(ZOOM_KEY, JSON.stringify(v)); } catch (e) { /* not kept */ }
+}
+function restoreZoom() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(ZOOM_KEY)); } catch (e) { /* none or unreadable */ }
+  if (!v || typeof v !== "object") return;
+  if (v.mode === "width" || v.mode === "page") state.fitMode = v.mode;
+  else if (v.mode === "manual" && Number.isFinite(v.scale) && v.scale > 0) {
+    state.fitMode = null;
+    state.scale = clampScale(v.scale);
+  }
+}
+restoreZoom();
+
 // A broken xref lets PDF.js read metadata but fail mid-render; ask the server to
 // rebuild the file with pypdf and reload once. Returns true if a repair started.
 function maybeRepair(fromPage) {
@@ -8267,7 +8286,7 @@ function applyScale(newScale, keepFit) {
   const prevTop = anchor && !pending ? anchor.div.getBoundingClientRect().top - refTop : 0;
 
   state.scale = clampScale(newScale);
-  if (!keepFit) state.fitMode = null;
+  if (!keepFit) { state.fitMode = null; saveZoom(); }
   for (const p of state.pages) {
     // Re-render crisply at the new scale, but keep the old picture, stretched,
     // until the new one is drawn: emptying the page first showed blank paper
@@ -8338,11 +8357,13 @@ function zoomBy(factor) { applyScale(state.scale * factor); }
 
 function fitToWidth() {
   state.fitMode = "width";
+  saveZoom();
   if (state.pages.length) applyScale(fitScale(state.pages[0].base), true);
 }
 
 function fitToPage() {
   state.fitMode = "page";
+  saveZoom();
   if (state.pages.length) applyScale(fitPageScale(state.pages[0].base), true);
 }
 
