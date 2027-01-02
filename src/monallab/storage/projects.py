@@ -73,7 +73,10 @@ def _norm(raw: Any, pid: str) -> dict[str, Any]:
     papers = [p for p in dict.fromkeys(str(x) for x in raw.get("papers") or []) if _REF.match(p)]
     return {"schema_version": SCHEMA_VERSION, "id": pid,
             "name": " ".join(str(raw.get("name") or pid).split())[:MAX_NAME] or pid,
-            "created_at": str(raw.get("created_at") or "")[:40] or _now(), "papers": papers}
+            "created_at": str(raw.get("created_at") or "")[:40] or _now(), "papers": papers,
+            # The folder its experiments' code lives in (#264), relative to the
+            # project's folder when inside it; "" until one is set.
+            "code_dir": str(raw.get("code_dir") or "")[:1000]}
 
 
 def main(project: Any) -> dict[str, Any]:

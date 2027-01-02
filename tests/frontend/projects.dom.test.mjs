@@ -88,11 +88,11 @@ test("every project is renamed from its ⋯; the main one can't be deleted, the 
   h.$("#proj-tile").click();
   const more = (i) => [...h.$$("#proj-cards .proj-card-more")][i];
   more(0).click();
-  assert.deepEqual(menu(h), ["Rename…", "Import from another project…", "Delete… (off)"]);
+  assert.deepEqual(menu(h), ["Rename…", "Code folder…", "Import from another project…", "Delete… (off)"]);
   more(2).click();
-  assert.deepEqual(menu(h), ["Rename…", "Import from another project…", "Delete…"]);
+  assert.deepEqual(menu(h), ["Rename…", "Code folder…", "Import from another project…", "Delete…"]);
   h.ctx.appConfirm = async () => true;
-  [...h.$$(".nb-menu .nb-menu-item")][2].click();
+  [...h.$$(".nb-menu .nb-menu-item")][3].click();
   await h.settle(10);
   assert.ok(sent.includes("DELETE /api/projects/thesis"));
   h.ctx.appPrompt = async () => "PhD";
@@ -127,6 +127,50 @@ test("a new project is named, and can start with papers and the table from anoth
   assert.ok(sent.includes('POST /api/projects {"name":"Grant proposal","source":"_main","bring":{"papers":"all","matrix":true,"claims":false,"notes":null,"experiments":null}}'));
   assert.match(h.document.cookie || "", /monal_project=grant/);
   assert.equal(reloads(), 1);
+});
+
+test("#264: a new project asks where its code lives: made inside it as a Git repo by default", async () => {
+  const { h, sent } = await app({ active: "" });
+  await h.run("openNewProject()");
+  const radio = (v) => [...h.$$("#proj-new-code .code-opt input")].find((r) => r.value === v);
+  const opts = [...h.$$("#proj-new-code .code-opt")].map((l) => l.querySelector(".code-opt-label").textContent);
+  assert.deepEqual(opts, ["Create a folder for it", "Use a folder or repo I have", "Later"]);
+  assert.equal(radio("create").checked, true);
+  assert.equal(h.$("#proj-new-code .code-git input").checked, true, "a Git repo by default");
+  assert.equal(h.$("#proj-new-code .code-path").hidden, true, "no path to type for a new folder");
+  h.$("#proj-new-name").value = "Grant proposal";
+  await h.run("createProjectFromForm()");
+  await h.settle(5);
+  assert.ok(sent.includes('PUT /api/projects/grant/code {"mode":"create","path":"","git":true}'), sent.join("\n"));
+});
+
+test("#264: an existing folder is checked before the project is made; Later sets nothing", async () => {
+  const { h, sent } = await app({ active: "" });
+  const base = h.ctx.fetch;
+  h.ctx.fetch = (url, opts) => (/\/code\?mode=existing/.test(url)
+    ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: false, detail: "there is no folder /nope" }) })
+    : base(url, opts));
+  await h.run("openNewProject()");
+  h.$("#proj-new-name").value = "Grant proposal";
+  const radio = (v) => [...h.$$("#proj-new-code .code-opt input")].find((r) => r.value === v);
+  const ex = radio("existing");
+  radio("create").checked = false; // a radio group, as the browser keeps it
+  ex.checked = true;
+  ex.dispatchEvent(h.makeEvent("change"));
+  assert.equal(h.$("#proj-new-code .code-path").hidden, false);
+  h.$("#proj-new-code .code-path").value = "/nope";
+  await h.run("createProjectFromForm()");
+  await h.settle(5);
+  assert.equal(h.$("#proj-new-code .code-err").textContent, "There is no folder /nope.");
+  assert.equal(sent.some((x) => x.startsWith("POST /api/projects")), false, "no project made");
+  const later = radio("none");
+  ex.checked = false;
+  later.checked = true;
+  later.dispatchEvent(h.makeEvent("change"));
+  await h.run("createProjectFromForm()");
+  await h.settle(5);
+  assert.ok(sent.some((x) => x.startsWith("POST /api/projects ")));
+  assert.equal(sent.some((x) => x.startsWith("PUT /api/projects/grant/code")), false, "nothing set");
 });
 
 test("Import from another project: some papers, or everything of a kind", async () => {

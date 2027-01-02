@@ -280,9 +280,23 @@
           <label class="proj-src-field">Start with
             <select id="proj-new-src" aria-label="Start with"></select></label>
           <div id="proj-new-kinds" class="proj-kinds" role="group" aria-label="What to bring"></div>
+          <!-- Where its experiments' code lives (#264). -->
+          <div id="proj-new-code"></div>
           <div class="app-dialog-acts">
             <button type="button" id="proj-new-cancel">Cancel</button>
             <button type="submit" id="proj-new-ok" class="primary">Create project</button>
+          </div>
+        </form>
+      </dialog>
+      <!-- A project's code folder, set or changed later (#264). -->
+      <dialog id="code-dlg" class="app-dialog code-dlg" aria-labelledby="code-dlg-title">
+        <form method="dialog" id="code-dlg-form">
+          <h2 id="code-dlg-title">Code for experiments</h2>
+          <p id="code-dlg-now"></p>
+          <div id="code-dlg-fields"></div>
+          <div class="app-dialog-acts">
+            <button type="button" id="code-dlg-cancel">Cancel</button>
+            <button type="submit" id="code-dlg-ok" class="primary">Use this folder</button>
           </div>
         </form>
       </dialog>

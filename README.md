@@ -445,6 +445,25 @@ type and it is kept as a note in Notes ("Notes on <title>", citing the paper), w
 end, with its page (`> … [@key, p. 3]`). Below, the other notes that cite the
 paper. The tab you open last is the one the next paper opens on.
 
+### Code for experiments
+
+A project has one code folder for its experiments (one repo, many runs). A new
+project asks for it: **Create a folder for it** (inside the project, as `code/`,
+a Git repo by default), **Use a folder or repo I have**, or **Later**. Projects
+made before this ask on the Experiment log, and the project's ⋯ has **Code
+folder…** to change it. MonalLab adds `README.md` (with a suggested layout),
+`.gitignore` and `.monallab/project.json` (which project this is, for VS Code and
+`monal run`) only where missing, and never changes or deletes anything there.
+
+Each experiment gets its own folder there, `experiments/<id>/`, once its title is
+typed: a `README.md` with its question and settings (written once), `outputs/`
+(its outputs folder, unless one was set: Visualization reads its plots from
+there), and `<id>.code-workspace`. **Open in VS Code** on the experiment opens
+that workspace, the whole repo with the terminal in the experiment's folder:
+with VS Code's `code` command when it is on the PATH, else through a `vscode://`
+link. Experiments from before get **Create its folder**. Deleting an experiment
+leaves its folder as it is.
+
 ## Visualization
 
 The app's Experiments space holds, below the experiment log and datasets,
