@@ -291,3 +291,17 @@ def test_a_title_being_typed_doesnt_name_the_experiment_yet(proj):
     done = ex.update(proj, "experiment", mid["id"], {**mid, "title": "Learning rate sweep"})
     assert done["id"] == "learning-rate-sweep"
     assert "_typing" not in done
+
+
+def test_any_title_but_the_first_one_names_it_new_experiment_2_too(proj):
+    """"New experiment 2" is a title someone chose: it names the experiment (and
+    so its folder), though its slug looks like a placeholder."""
+    from monallab.storage import experiments as ex
+
+    e = ex.create(proj, "experiment", {"title": "New experiment"})
+    same = ex.update(proj, "experiment", e["id"], {**e, "title": "New experiment"})
+    assert same["id"] == "new-experiment"
+    two = ex.update(proj, "experiment", e["id"], {**e, "title": "New experiment 2"})
+    assert two["id"] == "new-experiment-2"
+    later = ex.update(proj, "experiment", two["id"], {**two, "title": "Other"})
+    assert later["id"] == "new-experiment-2", "named once: the id stays after that"

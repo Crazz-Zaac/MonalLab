@@ -118,7 +118,7 @@ test("a new experiment opens in the editor; edits save on their own", async () =
   assert.deepEqual(JSON.parse(JSON.stringify(saved.settings)), [["model", "resnet18"]]);
   assert.deepEqual(saved.links.map((l) => [l.kind, l.paper_id, l.claim_id, l.role]),
     [["paper", "he2016resnet", "", "method"], ["claim", "", "c-small", "tests"]]);
-  assert.equal(h.$("#ex-body .ex-save").textContent, "Saved");
+  assert.match(h.$("#ex-body .ex-save").textContent, /^Saved \d\d:\d\d$/, "saved, and when");
   assert.deepEqual([...h.document.querySelectorAll("#ex-body .ex-link .ex-link-what")].map((a) => a.textContent),
     ["He et al. (2016), Deep Residual Learning", "Claim: Deeper networks need shortcuts"]);
 });
@@ -201,12 +201,10 @@ test("Compare offers the runs' plots side by side once two have an outputs folde
   assert.equal(h.win.location.hash, "#/visualization/compare?experiments=resnet-18,resnet-50&compare=1");
 });
 
-test("#265: an experiment's folder, with Open in VS Code; without the code command, a vscode:// link", async () => {
+test("#265: the action bar: Create its folder, then Open in VS Code; without the code command, a vscode:// link", async () => {
   const { h } = await app();
-  const sent = [];
   let opened = false;
   h.ctx.fetch = (url, opts = {}) => {
-    sent.push(`${opts.method || "GET"} ${url}`);
     const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
     if (url.endsWith("/vscode")) return ok({ opened, path: "/home/r/code/experiments/lr sweep/lr-sweep.code-workspace" });
     if (url.endsWith("/folder")) return ok({ id: "lr-sweep", folder: "code/experiments/lr-sweep", outputs: "code/experiments/lr-sweep/outputs" });
@@ -216,14 +214,18 @@ test("#265: an experiment's folder, with Open in VS Code; without the code comma
   const exView = h.lex("exView");
   const item = { id: "lr-sweep", title: "LR sweep", folder: "", outputs: "" };
   exView.item = item;
+  exView.actBar = null;
   const box = h.lex("exFolderBox")(item);
+  const bar = h.lex("exActBar")(item);
   await h.settle(5);
-  const btn = (t) => [...box.querySelectorAll("button")].find((b) => b.textContent === t);
+  const btn = (t) => [...bar.querySelectorAll("button")].find((b) => b.textContent === t);
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Create its folder"]);
   btn("Create its folder").click();
   await h.settle(5);
   assert.equal(item.folder, "code/experiments/lr-sweep");
   assert.equal(item.outputs, "code/experiments/lr-sweep/outputs", "outputs follow when none was set");
   assert.equal(box.querySelector(".ex-folder-path").textContent, "code/experiments/lr-sweep");
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
   btn("Open in VS Code").click();
   await h.settle(5);
   assert.equal(h.win.location.href, "vscode://file/home/r/code/experiments/lr%20sweep/lr-sweep.code-workspace");
@@ -233,4 +235,37 @@ test("#265: an experiment's folder, with Open in VS Code; without the code comma
   await h.settle(5);
   assert.equal(h.win.location.href, "", "the code command opened it: no link");
   assert.match(h.$("#status").textContent, /Opening it in VS Code/);
+});
+
+test("a new experiment is a draft until it has a title of its own: then Create experiment names it and makes its folder", async () => {
+  const { h } = await app();
+  const sent = [];
+  h.ctx.fetch = (url, opts = {}) => {
+    const m = opts.method || "GET";
+    sent.push(`${m} ${url}${opts.body ? " " + opts.body : ""}`);
+    const ok = (json) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(json) });
+    if (m === "PUT") return ok({ id: "new-experiment-2", updated_at: "x" });
+    if (url.endsWith("/folder")) return ok({ id: "new-experiment-2", folder: "code/experiments/new-experiment-2", outputs: "" });
+    if (/\/code$/.test(url)) return ok({ code_dir: "code", path: "/home/r/code", exists: true });
+    return ok([]);
+  };
+  const exView = h.lex("exView");
+  const item = { id: "new-experiment", title: "New experiment", folder: "", outputs: "", links: [], settings: [], results: [], datasets: [] };
+  Object.assign(exView, { item, kind: "experiment", actBar: null, codeDir: "" });
+  h.lex("exFolderBox")(item);
+  const bar = h.lex("exActBar")(item);
+  await h.settle(5);
+  const create = () => [...bar.querySelectorAll("button")].find((b) => b.textContent === "Create experiment");
+  assert.equal(create().disabled, true, "not under the title it was made with");
+  assert.equal(create().title, "Give it a title of its own first");
+  item.title = "New experiment 2";
+  bar.redraw();
+  assert.equal(create().disabled, false, "a title someone chose, even this one");
+  create().click();
+  await h.settle(8);
+  assert.ok(sent.some((x) => x.startsWith("PUT /api/experiments/new-experiment ") && !x.includes("_typing")));
+  assert.equal(item.id, "new-experiment-2");
+  assert.equal(item.folder, "code/experiments/new-experiment-2");
+  assert.match(h.$("#status").textContent, /“New experiment 2” created, with its folder/);
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
 });

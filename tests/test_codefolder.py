@@ -133,3 +133,15 @@ def test_open_in_vscode_uses_the_code_command_or_says_where_the_workspace_is(cli
     assert c.post("/api/experiments/run-a/vscode").json()["opened"] is True
     assert ran == [["/usr/bin/code", str(ws)]]
     assert e["id"] == "run-a"
+
+
+def test_new_experiment_2_is_a_title_and_gets_its_folder(client):
+    c, p = client
+    c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
+    e = c.post("/api/experiments", json={"title": "New experiment"}).json()
+    no = c.post(f"/api/experiments/{e['id']}/folder")
+    assert no.status_code == 422 and "title of its own" in no.json()["detail"]
+    # Typed (saved while typing, so still under its first id), then Create its folder.
+    c.put(f"/api/experiments/{e['id']}", json={**e, "title": "New experiment 2", "_typing": True})
+    out = c.post(f"/api/experiments/{e['id']}/folder").json()
+    assert out["id"] == "new-experiment-2" and out["folder"] == "code/experiments/new-experiment-2"

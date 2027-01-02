@@ -2824,3 +2824,14 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .ex-folder .ex-label { flex-basis: 100%; }
 .ex-folder-path { font-size: var(--fs-s); color: var(--text); padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); overflow-wrap: anywhere; }
 .ex-folder-none { font-size: var(--fs-s); }
+/* The experiment editor's action bar: saved state, and the next step, kept in view. */
+.ex-actbar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
+  max-width: 860px; margin-top: 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 94%, black); box-shadow: 0 -6px 18px -12px color-mix(in srgb, black 60%, transparent); }
+.ex-actbar .ex-save { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-s); }
+.ex-actbar .ex-save[data-state="saved"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px;
+  border-radius: 50%; background: var(--sel); vertical-align: 1px; }
+.ex-actbar .ex-save[data-state="error"] { color: var(--danger-text); }
+.ex-actbar-acts { display: flex; gap: 8px; flex: none; }
+/* Messages sit above the action bar, not over its buttons. */
+body:has(#view-experiments:not([hidden]) .ex-actbar) .toast { inset-block-end: 92px; }

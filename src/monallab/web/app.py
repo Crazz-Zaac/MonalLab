@@ -916,7 +916,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         from ..storage import codefolder as cf
 
         ex = _ex()
-        if item.get("folder") or (not force and ex._PLACEHOLDER.match(item["id"])):
+        if item.get("folder") or (not force and ex._PLACEHOLDER.match(item["id"])
+                                  and item["title"].lower() in ex._DEFAULT_TITLES):
             return item
         try:
             out = cf.make_experiment_folder(proj, proj.active, item)
@@ -935,9 +936,12 @@ def create_app(project: Project | None = None) -> FastAPI:
         item = ex.get(proj, "experiment", item_id)
         if item is None:
             raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
-        if ex._PLACEHOLDER.match(item_id):
+        if " ".join(item["title"].lower().split()) in ex._DEFAULT_TITLES:
             raise HTTPException(status_code=422,
-                                detail="give it a title first: the folder is named after it")
+                                detail="give it a title of its own first: "
+                                       "the folder is named after it")
+        if ex._PLACEHOLDER.match(item_id):  # a title, but saved while typed: name it now
+            item = ex.update(proj, "experiment", item_id, item)
         try:
             return _with_folder(item, force=True)
         except cf.CodeFolderError as e:
