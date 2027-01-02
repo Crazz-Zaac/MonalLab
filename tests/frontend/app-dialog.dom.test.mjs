@@ -65,14 +65,14 @@ test("a prompt shows the current value and gives back what was typed, trimmed; e
   assert.equal(await answer, null);
 });
 
-test("deleting an experiment opens no dialog: it arms on the first click, then goes to the trash with Undo", async () => {
+test("an experiment's page deletes from ⋯: one confirmation that says its folder stays, then the trash", async () => {
   const h = await app();
   const item = { schema_version: 1, id: "run-3", title: "Run 3", date: "", status: "done", question: "", settings: [], results: [],
-    table: null, notes: "", outputs: "", datasets: [], links: [], created_at: "x", updated_at: "x" };
+    table: null, notes: "", outputs: "", folder: "", datasets: [], links: [], created_at: "x", updated_at: "x" };
   const deletes = [];
   const ok = (j) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(j) });
   h.ctx.fetch = (url, opts = {}) => {
-    if (opts.method === "DELETE") { deletes.push(url); return ok({ deleted: "run-3" }); }
+    if (opts.method === "DELETE") { deletes.push(url); return ok({ deleted: "run-3", title: "Run 3", entry: "e1" }); }
     if (url === "/api/experiments") return ok({ experiments: [item] });
     if (url === "/api/datasets") return ok({ datasets: [] });
     if (url.startsWith("/api/experiments/run-3")) return ok({ ...item, resolved: [], cite_keys: [] });
@@ -81,14 +81,16 @@ test("deleting an experiment opens no dialog: it arms on the first click, then g
   h.win.location.hash = "#/experiments/run-3";
   await h.run("route()");
   await h.settle(10);
-  const del = [...h.document.querySelectorAll("#ex-body button")].find((b) => b.textContent === "Delete experiment");
+  h.$("#ex-body .exr-more").click();
+  const del = [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.querySelector(".nb-menu-label").textContent === "Delete experiment…");
   del.click();
   await h.settle(3);
-  assert.equal(isOpen(h), false);
-  assert.equal(del.textContent, "Delete?");
+  assert.equal(isOpen(h), true);
+  assert.equal(h.$("#app-dialog-title").textContent, "Delete “Run 3”?");
+  assert.match(h.$("#app-dialog-msg").textContent, /Its folder on disk stays/);
   assert.deepEqual(deletes, []);
-  del.click();
-  await h.settle(5);
-  assert.equal(isOpen(h), false);
+  h.$("#app-dialog-form").dispatchEvent(h.makeEvent("submit"));
+  await h.settle(8);
   assert.deepEqual(deletes, ["/api/experiments/run-3"]);
+  assert.equal(h.win.location.hash, "#/experiments");
 });

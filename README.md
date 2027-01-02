@@ -361,11 +361,15 @@ its title the first time Writing opens.
 
 ## Experiments
 
-Beside Literature, the **Experiments** space holds your runs (Experiment log, Datasets)
+Beside Literature, the **Experiments** space holds your runs (Experiments, Datasets)
 and Visualization:
 
-- **Experiment log** — one entry per run or study: question, settings, results (and a small
-  table), notes, status. Compare runs side by side (differences marked), log a run from a
+- **Experiments** — one entry per run or study: its question, **Settings** (what it ran
+  with, its datasets) and **Log** (results, and a small table, and notes), status. An
+  experiment reads as a page; **Edit** changes it, and nothing is written until **Save**
+  (or **Create experiment** for a new one; Cancel and leaving ask before losing changes).
+  Its folder is one in the project's code folder or a folder or repo you already have
+  (only `outputs/` is added to it), shown as a tree beside it. Compare runs side by side (differences marked), log a run from a
   file a script writes (`{"settings": {...}, "results": {...}}` JSON, or a `key,value` CSV),
   and export the log as CSV or Markdown with `[@key]` citations.
 - **Outputs** — each experiment can name the folder its run writes plots, images or

@@ -510,6 +510,13 @@ class NoteIn(BaseModel):
     base: str | None = None  # the version read; a save over a newer one is refused (409)
 
 
+class ExperimentFolderIn(BaseModel):
+    """An experiment's folder (#265): ``path``, a folder or repo the person already
+    has; "" for one made in the project's code folder."""
+
+    path: str = ""
+
+
 class CodeFolderIn(BaseModel):
     """A project's code folder (#264): ``create`` (``path`` or the default,
     with ``git init`` if ``git``), ``existing`` (``path``), or ``none`` to forget it."""
@@ -857,8 +864,7 @@ def create_app(project: Project | None = None) -> FastAPI:
             return {collection: items, "statuses": list(ex.STATUSES), "roles": list(ex.LINK_ROLES)}
 
         def create_item(body: dict[str, Any]) -> dict[str, Any]:
-            item = _ex().create(proj, kind, body)
-            return _with_folder(item) if kind == "experiment" else item
+            return _ex().create(proj, kind, body)
 
         def get_item(item_id: str) -> dict[str, Any]:
             ex = _ex()
@@ -928,9 +934,22 @@ def create_app(project: Project | None = None) -> FastAPI:
         return ex.update(proj, "experiment", item["id"], {**item, **out["fields"]})
 
     @app.post("/api/experiments/{item_id}/folder")
-    def make_experiment_folder(item_id: str) -> dict[str, Any]:
-        """Create its folder in the code folder, for an experiment made before it had one."""
+    def make_experiment_folder(item_id: str,
+                               body: ExperimentFolderIn | None = None) -> dict[str, Any]:
+        """Its folder: made in the project's code folder, or (``path``) a folder or
+        repo the person already has."""
         from ..storage import codefolder as cf
+
+        if body is not None and body.path.strip():
+            ex = _ex()
+            item = ex.get(proj, "experiment", item_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+            try:
+                out = cf.use_existing_folder(proj, item, body.path)
+            except cf.CodeFolderError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+            return ex.update(proj, "experiment", item_id, {**item, **out["fields"]})
 
         ex = _ex()
         item = ex.get(proj, "experiment", item_id)
@@ -946,6 +965,16 @@ def create_app(project: Project | None = None) -> FastAPI:
             return _with_folder(item, force=True)
         except cf.CodeFolderError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/experiments/{item_id}/tree")
+    def experiment_tree(item_id: str) -> dict[str, Any]:
+        """Its folder, two levels down, for its page."""
+        from ..storage import codefolder as cf
+
+        item = _ex().get(proj, "experiment", item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
+        return cf.tree(proj, item)
 
     @app.post("/api/experiments/{item_id}/vscode")
     def open_experiment_in_vscode(item_id: str) -> dict[str, Any]:

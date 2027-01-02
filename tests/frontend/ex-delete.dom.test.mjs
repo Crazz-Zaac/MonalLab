@@ -98,7 +98,7 @@ test("the ticked experiments can be deleted together", async () => {
   assert.match(h.$("#status").textContent, /Moved 2 experiments to the trash/);
 });
 
-test("a dataset is deleted from its row, and a record from its own page, top right", async () => {
+test("a dataset is deleted from its row, and an experiment from its page's ⋯", async () => {
   const { h, asked } = await app();
   await go(h, "#/datasets");
   const del = h.$("#ds-body .ex-table tbody tr .ex-del-row");
@@ -107,12 +107,12 @@ test("a dataset is deleted from its row, and a record from its own page, top rig
   assert.deepEqual(deletes(asked), ["DELETE /api/datasets/iris"]);
   assert.equal(h.$$("#ds-body .ex-table tbody tr").length, 0);
 
+  // An experiment's page: Delete is behind ⋯, with one confirmation.
   await go(h, "#/experiments/run-a");
-  const top = h.$("#ex-body .ex-top .ex-del-top");
-  assert.equal(top.textContent, "Delete experiment");
-  assert.equal(h.$$("#ex-body .ex-form .danger").length, 0, "no second Delete at the foot");
-  await click(h, top);
-  await click(h, top);
+  h.ctx.appConfirm = async () => true;
+  h.$("#ex-body .exr-more").click();
+  [...h.$$(".nb-menu .nb-menu-item")].find((b) => b.querySelector(".nb-menu-label").textContent === "Delete experiment…").click();
+  await h.settle(10);
   assert.equal(deletes(asked).at(-1), "DELETE /api/experiments/run-a");
   assert.equal(h.win.location.hash, "#/experiments", "back to the log");
 });

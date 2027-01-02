@@ -122,7 +122,8 @@ def test_open_in_vscode_uses_the_code_command_or_says_where_the_workspace_is(cli
     c, p = client
     c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
     e = c.post("/api/experiments", json={"title": "Run A"}).json()
-    assert e["folder"] == "code/experiments/run-a", "made under a real title: at once"
+    assert e["folder"] == "", "made when the page asks (on Create), not by itself"
+    e = c.post("/api/experiments/run-a/folder").json()
     ws = p.root / "code" / "experiments" / "run-a" / "run-a.code-workspace"
     monkeypatch.setattr(cf.shutil, "which", lambda name: None)
     assert c.post("/api/experiments/run-a/vscode").json() == {"opened": False, "path": str(ws)}
@@ -145,3 +146,44 @@ def test_new_experiment_2_is_a_title_and_gets_its_folder(client):
     c.put(f"/api/experiments/{e['id']}", json={**e, "title": "New experiment 2", "_typing": True})
     out = c.post(f"/api/experiments/{e['id']}/folder").json()
     assert out["id"] == "new-experiment-2" and out["folder"] == "code/experiments/new-experiment-2"
+
+
+def test_an_experiment_can_use_a_folder_or_repo_it_already_has(client, tmp_path):
+    """#265: its folder can be an existing repo: only outputs/ is added to it,
+    and VS Code opens the folder itself."""
+    import monallab.storage.codefolder as cf
+
+    c, p = client
+    repo = tmp_path / "their-repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "README.md").write_text("# Theirs\n")
+    (repo / ".git").mkdir()
+    e = c.post("/api/experiments", json={"title": "Their run"}).json()
+    bad = c.post(f"/api/experiments/{e['id']}/folder", json={"path": str(tmp_path / "nope")})
+    assert bad.status_code == 422 and "no folder" in bad.json()["detail"]
+    assert c.post(f"/api/experiments/{e['id']}/folder",
+                  json={"path": "relative/path"}).status_code == 422
+    e = c.post(f"/api/experiments/{e['id']}/folder", json={"path": str(repo)}).json()
+    assert e["folder"] == str(repo.resolve()) and e["outputs"] == str((repo / "outputs").resolve())
+    assert (repo / "outputs").is_dir() and (repo / "README.md").read_text() == "# Theirs\n"
+    assert not list(repo.glob("*.code-workspace")), "nothing else written into their repo"
+    t = c.get(f"/api/experiments/{e['id']}/tree").json()
+    assert [(x["name"], x["dir"]) for x in t["entries"]] == [("outputs", True), ("src", True),
+                                                               ("README.md", False)]
+    assert t["exists"] and t["path"] == str(repo.resolve())
+    assert cf.workspace_file(p, e) is None
+
+
+def test_the_tree_of_an_experiments_folder(client):
+    c, p = client
+    c.put("/api/projects/_main/code", json={"mode": "create", "git": False})
+    e = c.post("/api/experiments", json={"title": "Tree"}).json()
+    assert c.get(f"/api/experiments/{e['id']}/tree").json()["exists"] is False
+    c.post(f"/api/experiments/{e['id']}/folder")
+    d = p.root / "code" / "experiments" / "tree"
+    (d / "outputs" / "loss.png").write_bytes(b"x")
+    (d / "__pycache__").mkdir()
+    t = c.get(f"/api/experiments/{e['id']}/tree").json()
+    names = [x["name"] for x in t["entries"]]
+    assert names == ["outputs", "README.md", "tree.code-workspace"]
+    assert t["entries"][0]["count"] == 1 and t["entries"][0]["children"][0]["name"] == "loss.png"
