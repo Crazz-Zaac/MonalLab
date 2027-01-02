@@ -258,6 +258,9 @@ literature/
 /notebook/
 # The projects (#76), each holding its own copies of all of the above.
 /projects/
+# The code folder a project is given (#264), when it is made inside the
+# project: the experiments' code, their outputs and a Git repo of their own.
+/code/
 
 # Local Docker workspace mount
 /workspace/
