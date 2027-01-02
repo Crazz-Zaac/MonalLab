@@ -1380,7 +1380,10 @@ const relTime = (iso) => {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(t).toLocaleDateString();
+  // "29 Dec", with the year only when it isn't this one.
+  const d = new Date(t);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short",
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 };
 
 // The head of an open note: its title and whether it is saved, then three
@@ -6638,7 +6641,8 @@ function renderTimeline() {
     items.forEach((it, k) => {
       const cy = mid + (k - (items.length - 1) / 2) * step;
       if (it.sgt) {
-        const what = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${plural(it.sgt.cited_by_library || 1, "of your papers", "of your papers")}`;
+        const by = it.sgt.cited_by_library || 1;
+        const what = `Suggested: ${it.sgt.title} (${it.sgt.year}), cited by ${by === 1 ? "one of your papers" : `${by} of your papers`}`;
         const c = inkPadSvgEl("circle", { cx, cy, r: 6, class: "tl-dot suggested", tabindex: "0", role: "button",
           "aria-label": what + ". Opens Suggested" }, svg);
         const t = inkPadSvgEl("title", {}, c);
@@ -6689,9 +6693,10 @@ function renderTimeline() {
     }
   }
   const note = $("#papers-tl-note");
-  const sgNote = sgAll > sgShown ? ` ${sgShown} of ${plural(sgAll, "suggested paper")} shown: the rest have no year, or one outside these.` : "";
+  const off = sgAll - sgShown;
+  const sgNote = off > 0 ? ` ${off === 1 ? "One suggestion isn't" : `${off} suggestions aren't`} on the timeline: no year, or one outside ${y0}–${y1}.` : "";
   note.textContent = (tlView.failed ? "Topics come from the topic map, which couldn't be made just now."
-    : map && map.mode === "tfidf" ? "Topics are grouped by shared words (Ollama is off); Topic map has more." : "") + sgNote;
+    : map && map.mode === "tfidf" ? "Topics are grouped by shared words until search by meaning is set up in Settings." : "") + sgNote;
   note.textContent = note.textContent.trim();
 }
 
@@ -15605,7 +15610,9 @@ function rnRenderOthers(notes) {
   const own = (notes || []).some((n) => n.name === rn.name) || ($("#rn-text").value || "").trim();
   $("#rn-count").textContent = String((own ? 1 : 0) + others.length || "");
   if (!others.length) {
-    box.append(el("p", "muted", `Other notes that cite it with [@${pid}] show here.`));
+    const hint = el("p", "muted", "Other notes that cite it show here. In a note, cite it as ");
+    hint.append(el("code", "rn-key", `[@${pid}]`), ".");
+    box.append(hint);
     return;
   }
   box.append(el("h3", null, others.length === 1 ? "Another note cites it" : `${others.length} other notes cite it`));
@@ -16759,6 +16766,7 @@ document.addEventListener("pointerdown", (e) => {
   m.setAttribute("hidden", "");
   $("#papers-more").setAttribute("aria-expanded", "false");
 });
+$("#papers-cmdk").addEventListener("click", () => openCmdk());
 $("#ph-newnote").addEventListener("click", () => {
   const b = $("#ph-newnote");
   if (nbMenuOpen && nbMenuOpen.button === b) { closeNbMenu(); return; }

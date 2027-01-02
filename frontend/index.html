@@ -314,7 +314,11 @@
       <section id="view-papers" class="view papers-home" aria-labelledby="papers-h" hidden>
         <div class="ph-bar">
           <label for="papers-q" class="visually-hidden">Filter papers</label>
-          <input id="papers-q" type="search" class="ph-search" placeholder="Filter papers by title, author, venue or year (Ctrl K: search everything)" autocomplete="off" />
+          <span class="ph-search-wrap">
+            <input id="papers-q" type="search" class="ph-search" placeholder="Filter by title, author, venue or year" autocomplete="off" />
+            <button type="button" id="papers-cmdk" class="ph-search-kbd" title="Search everything: papers, highlights, notes (Ctrl K)"
+                    aria-label="Search everything (Ctrl K)"><kbd>Ctrl K</kbd></button>
+          </span>
           <button type="button" id="ph-newnote" title="A typed or a handwritten note, in this project">New note</button>
           <button type="button" id="papers-add" class="primary"
                   title="Find a paper on OpenAlex, upload its PDF, or paste BibTeX (e.g. from Google Scholar)">Add paper</button>
