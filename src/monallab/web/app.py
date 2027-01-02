@@ -510,6 +510,15 @@ class NoteIn(BaseModel):
     base: str | None = None  # the version read; a save over a newer one is refused (409)
 
 
+class CodeFolderIn(BaseModel):
+    """A project's code folder (#264): ``create`` (``path`` or the default,
+    with ``git init`` if ``git``), ``existing`` (``path``), or ``none`` to forget it."""
+
+    mode: str
+    path: str = ""
+    git: bool = True
+
+
 class ProjectIn(BaseModel):
     """A new project, or a change to one: its name, papers to add or remove.
     A new one can bring things from another project (``source``, ``bring``:
@@ -1436,6 +1445,41 @@ def create_app(project: Project | None = None) -> FastAPI:
         except KeyError as e:
             raise HTTPException(status_code=404, detail=f"no project {body.source}") from e
         except pm.ProjectError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.get("/api/projects/{project_id}/code")
+    def project_code(project_id: str, mode: str = "", path: str = "") -> dict[str, Any]:
+        """The project's code folder (#264); with ``mode`` (and ``path``), whether
+        that setting would work, without changing anything."""
+        from ..storage import codefolder as cf
+
+        pid = _pid(project_id)
+        try:
+            if mode:
+                return {"ok": True, "path": str(cf.check(proj, pid, mode, path))}
+            return cf.get(proj, pid)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+        except cf.CodeFolderError as e:
+            if mode:
+                return {"ok": False, "detail": str(e)}
+            raise HTTPException(status_code=422, detail=str(e)) from e
+
+    @app.put("/api/projects/{project_id}/code")
+    def set_project_code(project_id: str, body: CodeFolderIn) -> dict[str, Any]:
+        """Set the code folder: create it (a Git repo by default) or use an existing
+        one; README.md, .gitignore and .monallab/project.json are added only where
+        missing, and nothing there is changed or deleted."""
+        from ..storage import codefolder as cf
+
+        pid = _pid(project_id)
+        try:
+            if body.mode == "none":
+                return cf.clear(proj, pid)
+            return cf.set_folder(proj, pid, body.mode, body.path, body.git)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=f"no project {project_id}") from e
+        except cf.CodeFolderError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/projects/{project_id}/contents")

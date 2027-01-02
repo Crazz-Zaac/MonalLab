@@ -2793,3 +2793,29 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .ph-search-kbd kbd { font: var(--fs-xs)/1.4 var(--font-ui); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; background: var(--panel); }
 .ph-search-kbd:hover kbd, .ph-search-kbd:focus-visible kbd { color: var(--text); }
 .rn-key { font-size: var(--fs-xs); padding: 0 4px; border-radius: 4px; background: var(--panel-2); color: var(--text); user-select: all; }
+
+/* ---- A project's code folder (#264) ---- */
+.code-fields { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px; margin: 14px 0 0; display: grid; gap: 6px; }
+.code-fields legend { padding: 0 4px; font-size: var(--fs-s); font-weight: 600; color: var(--text); }
+.code-opt { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; font-size: var(--fs-m); color: var(--text); cursor: pointer; }
+.code-opt-hint { grid-column: 2; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.code-path { margin-left: 24px; width: calc(100% - 24px); box-sizing: border-box; font-family: var(--font-mono, monospace); font-size: var(--fs-s); }
+.code-path[hidden], .code-git[hidden] { display: none; }
+.code-git { font-size: var(--fs-s); color: var(--text); margin-top: 4px; }
+.code-git .code-opt-hint { display: inline; }
+.app-dialog .code-note { font-size: var(--fs-xs); }
+.app-dialog .code-err { color: var(--danger-text); font-size: var(--fs-s); }
+.code-dlg { width: min(540px, calc(100vw - 32px)); }
+.ex-code { margin: 0 0 16px; }
+.ex-code.ask { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.ex-code.ask .ex-code-text { flex: 1; min-width: 0; }
+.ex-code.ask p { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-s); }
+.ex-code-acts { display: flex; gap: 8px; flex: none; }
+.ex-code.set { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-s); color: var(--muted); }
+.ex-code-path { color: var(--text); font-size: var(--fs-s); overflow-wrap: anywhere; }
+.ex-code-git { font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.ex-code-warn { color: var(--warn); }
+@media (max-width: 700px) { .ex-code.ask { flex-direction: column; align-items: stretch; } }
+.code-opt-label { font-weight: 500; }
+.ex-code-label { color: var(--muted); }
+.code-fields.bare { border: 0; padding: 0; margin-top: 12px; }

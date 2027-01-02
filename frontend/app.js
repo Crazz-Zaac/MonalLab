@@ -940,6 +940,7 @@ function renderProjectPanel() {
       if (nbMenuOpen && nbMenuOpen.button === more) { closeNbMenu(); return; }
       openNbMenu(more, [
         { label: "Rename…", fn: () => renameProject(p.id) },
+        { label: "Code folder…", hint: "Where its experiments' code lives", fn: () => { closeProjectPanel(); openCodeFolder(p.id); } },
         { label: "Import from another project…", hint: cur ? "Into this project" : "Opens it first",
           fn: () => { if (cur) { closeProjectPanel(); openProjectAdd(); } else switchProject(p.id); },
           disabled: projView.projects.length < 2 },
@@ -1019,8 +1020,128 @@ function fillProjectSelect(sel, list, none) {
 
 const projContents = (id) => api(`/api/projects/${projUrlId(id)}/contents`);
 
+// ---- A project's code folder (#264) ----
+// One repo, many runs: the folder its experiments' code lives in. Made inside
+// the project (a Git repo by default) or an existing folder or repo; MonalLab
+// adds a README, a .gitignore and .monallab/project.json where missing, and
+// never changes or deletes anything there.
+function codeFields(box, { later = true, where = "", legend = true } = {}) {
+  box.textContent = "";
+  const fs = el("fieldset", "code-fields" + (legend ? "" : " bare"));
+  // In its own dialog the heading says it; the fieldset is named for assistive tech.
+  if (legend) fs.append(el("legend", null, "Code for experiments"));
+  else fs.setAttribute("aria-labelledby", "code-dlg-title");
+  const name = "code-mode-" + Math.random().toString(36).slice(2, 8);
+  const radio = (value, label, hint) => {
+    const l = el("label", "code-opt");
+    const r = el("input");
+    r.type = "radio";
+    r.name = name;
+    r.value = value;
+    l.append(r, el("span", "code-opt-label", label));
+    if (hint) l.append(el("span", "code-opt-hint", hint));
+    fs.append(l);
+    return r;
+  };
+  const create = radio("create", "Create a folder for it", where || "Inside the project, as code/");
+  const existing = radio("existing", "Use a folder or repo I have", "");
+  const path = el("input", "code-path");
+  path.type = "text";
+  path.placeholder = "/home/you/code/my-repo";
+  path.setAttribute("aria-label", "Path of the folder or repo");
+  path.autocomplete = "off";
+  path.spellcheck = false;
+  fs.append(path);
+  const none = later ? radio("none", "Later", "Set it from the Experiment log when you need it") : null;
+  const gitL = el("label", "code-git");
+  const git = el("input");
+  git.type = "checkbox";
+  git.checked = true;
+  gitL.append(git, " Start a Git repo", el("span", "code-opt-hint", " (unless it is in one already)"));
+  fs.append(gitL);
+  fs.append(el("p", "code-note", "A README.md, a .gitignore and .monallab/project.json are added where missing. Nothing there is changed or deleted."));
+  const err = el("p", "code-err");
+  err.setAttribute("role", "alert");
+  fs.append(err);
+  box.append(fs);
+  create.checked = true;
+  const sync = () => {
+    const m = [create, existing, none].find((r) => r && r.checked);
+    path.hidden = !(m === existing);
+    gitL.hidden = m === none;
+    err.textContent = "";
+  };
+  for (const r of [create, existing, none]) if (r) r.addEventListener("change", () => { sync(); if (existing.checked) path.focus(); });
+  path.addEventListener("input", () => { err.textContent = ""; });
+  sync();
+  return {
+    read: () => ({ mode: create.checked ? "create" : existing.checked ? "existing" : "none",
+      path: existing.checked ? (path.value || "").trim() : "", git: !!git.checked }),
+    error: (msg) => { err.textContent = msg; },
+    focusPath: () => path.focus(),
+  };
+}
+
+// Whether a setting would work, before anything is made (or the project is).
+async function codeCheck(pid, v) {
+  if (v.mode === "none") return "";
+  if (v.mode === "existing" && !v.path) return "Give the path of the folder.";
+  try {
+    const r = await api(`/api/projects/${projUrlId(pid)}/code?mode=${encodeURIComponent(v.mode)}&path=${encodeURIComponent(v.path)}`);
+    return r.ok ? "" : capFirst(r.detail) + ".";
+  } catch (e) { return e.message; }
+}
+const capFirst = (t) => { t = String(t || ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+
+async function codeSet(pid, v) {
+  const out = await api(`/api/projects/${projUrlId(pid)}/code`, { method: "PUT",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
+  return out;
+}
+function codeSaidMade(out) {
+  if (!out || !out.path) return "";
+  const notes = (out.notes || []).map((n) => capFirst(n) + ".").join(" ");
+  return `Code for experiments: ${out.path}.${notes ? " " + notes : ""}`;
+}
+
+// The dialog, for a project made before this or to change it.
+const codeDlg = { pid: "", fields: null, after: null };
+async function openCodeFolder(pid = projView.active, after = null) {
+  codeDlg.pid = pid || "";
+  codeDlg.after = after;
+  let now = null;
+  try { now = await api(`/api/projects/${projUrlId(codeDlg.pid)}/code`); } catch (e) { now = null; }
+  $("#code-dlg-now").textContent = now && now.code_dir
+    ? `Now: ${now.path}${now.exists ? "" : " (not there any more)"}. A new choice replaces it; the folder itself is left as it is.`
+    : "Each experiment gets a folder in it, with its notes and outputs, and opens in VS Code.";
+  codeDlg.fields = codeFields($("#code-dlg-fields"), { later: false, legend: false, where: now && now.default ? now.default : "" });
+  showDlg($("#code-dlg"));
+}
+async function submitCodeFolder() {
+  const v = codeDlg.fields.read();
+  const bad = await codeCheck(codeDlg.pid, v);
+  if (bad) { codeDlg.fields.error(bad); return; }
+  try {
+    const out = await codeSet(codeDlg.pid, v);
+    hideDlg($("#code-dlg"));
+    setStatus(codeSaidMade(out));
+    if (codeDlg.after) codeDlg.after(out);
+  } catch (e) { codeDlg.fields.error(e.message); }
+}
+$("#code-dlg-cancel").addEventListener("click", () => hideDlg($("#code-dlg")));
+$("#code-dlg-form").addEventListener("submit", (e) => { e.preventDefault(); submitCodeFolder(); });
+
+// A message to show after the reload that opens another project.
+const FLASH_KEY = "monal-flash";
+function flashAfterReload(text) { try { localStorage.setItem(FLASH_KEY, text); } catch (e) { /* not kept */ } }
+function showFlash() {
+  let t = null;
+  try { t = localStorage.getItem(FLASH_KEY); if (t) localStorage.setItem(FLASH_KEY, ""); } catch (e) { return; }
+  if (t) setStatus(t);
+}
+
 // ---- New project ----
-const projNew = { contents: null };
+const projNew = { contents: null, code: null };
 
 async function openNewProject() {
   if (!projView.loaded) await loadProjects();
@@ -1029,6 +1150,7 @@ async function openNewProject() {
   projNew.contents = null;
   renderKinds($("#proj-new-kinds"), null, () => false);
   $("#proj-new-kinds").setAttribute("hidden", "");
+  projNew.code = codeFields($("#proj-new-code"));
   showDlg($("#proj-new"));
   $("#proj-new-name").focus();
 }
@@ -1045,6 +1167,13 @@ async function projNewSource() {
 async function createProjectFromForm() {
   const name = $("#proj-new-name").value.trim();
   if (!name) { $("#proj-new-name").focus(); return; }
+  // An existing folder is checked before the project is made; a new one is
+  // made inside the new project, so there is nothing to check yet.
+  const code = projNew.code ? projNew.code.read() : { mode: "none" };
+  if (code.mode === "existing") {
+    const bad = await codeCheck("", code);
+    if (bad) { projNew.code.error(bad); projNew.code.focusPath(); return; }
+  }
   const src = $("#proj-new-src").value;
   const body = { name };
   if (src !== "\u0000" && projNew.contents) {
@@ -1058,6 +1187,10 @@ async function createProjectFromForm() {
   try {
     const p = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body) });
+    if (code.mode !== "none") {
+      try { flashAfterReload(codeSaidMade(await codeSet(p.id, code))); }
+      catch (e) { flashAfterReload(`The project is made, but its code folder isn't: ${e.message}. Set it from the Experiment log.`); }
+    }
     hideDlg($("#proj-new"));
     switchProject(p.id);
   } catch (e) {
@@ -14083,6 +14216,49 @@ function exStatusBadge(status) {
 
 // --- the log ---
 
+// The project's code folder (#264), above the log: a card asking for one while
+// there is none (Not now hides it for this project), else one quiet line.
+const EX_CODE_LATER = () => "monal-code-later:" + (projView.active || "");
+async function exCodeCard() {
+  const box = el("div", "ex-code");
+  let c = null;
+  try { c = await api(`/api/projects/${projUrlId(projView.active)}/code`); } catch (e) { return box; }
+  if (c.code_dir) {
+    box.classList.add("set");
+    box.append(el("span", "ex-code-label", "Code"), el("code", "ex-code-path", c.path));
+    if (!c.exists) box.append(el("span", "ex-code-warn", "not there any more"));
+    else if (c.git) box.append(el("span", "ex-code-git", "Git"));
+    const ch = el("button", "linkish", "Change…");
+    ch.type = "button";
+    ch.addEventListener("click", () => openCodeFolder(projView.active, () => renderExperimentsView()));
+    box.append(ch);
+    return box;
+  }
+  let later = false;
+  try { later = localStorage.getItem(EX_CODE_LATER()) === "1"; } catch (e) { /* not kept */ }
+  if (later) {
+    const set = el("button", "linkish", "Set a code folder for experiments…");
+    set.type = "button";
+    set.addEventListener("click", () => openCodeFolder(projView.active, () => renderExperimentsView()));
+    box.append(set);
+    return box;
+  }
+  box.classList.add("ask");
+  const txt = el("div", "ex-code-text");
+  txt.append(el("strong", null, "Where does this project's code live?"),
+    el("p", null, "One folder (a Git repo) for all its experiments. Each experiment gets a folder in it for its notes and outputs, and opens in VS Code."));
+  const go = el("button", "primary", "Set a code folder…");
+  go.type = "button";
+  go.addEventListener("click", () => openCodeFolder(projView.active, () => renderExperimentsView()));
+  const no = el("button", null, "Not now");
+  no.type = "button";
+  no.addEventListener("click", () => { try { localStorage.setItem(EX_CODE_LATER(), "1"); } catch (e) { /* not kept */ } renderExperimentsView(); });
+  const acts = el("div", "ex-code-acts");
+  acts.append(go, no);
+  box.append(txt, acts);
+  return box;
+}
+
 async function renderExperimentsView() {
   const r = parseRoute();
   await loadExData(true);
@@ -14093,6 +14269,7 @@ async function renderExperimentsView() {
   if (r.id === "compare") return renderExCompare(body, (r.params.get("ids") || "").split(",").filter(Boolean));
   if (r.id) return renderExEditor(body, "experiment", r.id);
 
+  body.append(await exCodeCard());
   const bar = el("div", "ex-bar");
   bar.append(exButton("New experiment", "Log a run or study", async () => {
     const e = await api("/api/experiments", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -17708,6 +17885,7 @@ window.addEventListener("hashchange", () => { route().catch((e) => setStatus(e.m
 loadTagVocab(); // tag suggestions; failure is non-fatal
 // Which project this is (failure leaves the whole library), then its notes, under Notes.
 loadProjects().then(() => { loadWritings(); return loadNotes(); }).catch(() => { /* the notes come with the Notes view */ });
+showFlash();
 refreshLibrary()
   .catch((e) => setStatus(e.message, "error"))
   .then(() => route())
