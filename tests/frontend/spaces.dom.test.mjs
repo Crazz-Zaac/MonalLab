@@ -125,3 +125,23 @@ test("experiments' outputs wait for Visualization to say it's ready, then open o
   await h.settle(5);
   assert.equal(posted[1], JSON.stringify({ monalOpen: { experiments: ["c"], compare: false } }), "once ready, straight away");
 });
+
+test("#74: a plot's link from a note opens its run with that plot", async () => {
+  const h = await app();
+  const posted = [];
+  const frameWin = { postMessage: (m) => posted.push(JSON.stringify(m)) };
+  h.$("#vision-frame").contentWindow = frameWin;
+  h.windowListeners.get("message").forEach((fn) => fn({ type: "message", data: { monalVisionReady: true }, source: frameWin, origin: h.win.location.origin }));
+  h.win.location.hash = "#/visualization/browse?experiments=lr-0-01&file=plots%2Floss.png";
+  await h.run("route()");
+  await h.settle(5);
+  assert.equal(posted.at(-1), JSON.stringify({ monalOpen: { experiments: ["lr-0-01"], compare: false, file: "plots/loss.png" } }));
+  // The block put in a note carries that link beside the file's name.
+  const block = h.lex("snapshotBlock")({ path: "assets/loss.png", name: "loss.png", file: "LR 0.01/plots/loss.png",
+    rel: "plots/loss.png", annotations: 1, experiment: { id: "lr-0-01", title: "LR 0.01" } });
+  assert.equal(block, "![loss.png](assets/loss.png)\n— From the outputs of [LR 0.01](#/experiments/lr-0-01): "
+    + "[LR 0.01/plots/loss.png](#/visualization/browse?experiments=lr-0-01&file=plots%2Floss.png), 1 annotation");
+  // A folder opened from the computer can't be reopened by a link.
+  assert.equal(h.lex("snapshotBlock")({ path: "a.png", name: "a.png", file: "mine/a.png" }),
+    "![a.png](a.png)\n— From Visualization: mine/a.png");
+});

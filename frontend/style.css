@@ -2835,3 +2835,7 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .ex-actbar-acts { display: flex; gap: 8px; flex: none; }
 /* Messages sit above the action bar, not over its buttons. */
 body:has(#view-experiments:not([hidden]) .ex-actbar) .toast { inset-block-end: 92px; }
+/* A paper's Info tab: the experiments that use it, and linking one (#74). */
+.info-ex { display: grid; gap: 6px; }
+.info-ex-link { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--fs-s); }
+.info-ex-sel { max-width: 100%; font: inherit; font-size: var(--fs-s); }

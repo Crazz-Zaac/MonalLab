@@ -1591,7 +1591,8 @@ def create_app(project: Project | None = None) -> FastAPI:
         item = ex.get(proj, "experiment", item_id)
         if item is None:
             raise HTTPException(status_code=404, detail=f"no experiment {item_id}")
-        return {"id": item["id"], "title": item["title"], **ex.list_outputs(proj, item)}
+        return {"id": item["id"], "title": item["title"], **ex.list_outputs(proj, item),
+                "papers": ex.papers_of(proj, item)}
 
     @app.get("/api/experiments/{item_id}/outputs/files/{rel:path}")
     def experiment_output_file(item_id: str, rel: str) -> FileResponse:

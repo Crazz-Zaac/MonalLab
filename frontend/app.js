@@ -1952,10 +1952,19 @@ async function figureToNotes(fig) {
 function snapshotBlock(src) {
   const name = String(src.name || "picture").replace(/[[\]]/g, "");
   const n = src.annotations ? `, ${plural(src.annotations, "annotation")}` : "";
+  const open = snapshotSource(src);
   const from = src.experiment
-    ? `— From the outputs of [${String(src.experiment.title).replace(/[[\]]/g, "")}](#/experiments/${encodeURIComponent(src.experiment.id)}): ${src.file}${n}`
+    ? `— From the outputs of [${String(src.experiment.title).replace(/[[\]]/g, "")}](#/experiments/${encodeURIComponent(src.experiment.id)}): ${open ? `[${src.file}](${open})` : src.file}${n}`
     : `— From Visualization: ${src.file}${n}`;
   return `![${name}](${src.path})\n${from}`;
+}
+
+// Where the picture came from, opened again in Visualization: an experiment's
+// plot, by its path in the run's outputs folder (#74). A folder opened from the
+// computer can't be reopened by a link, so it has none.
+function snapshotSource(src) {
+  if (!src || !src.experiment || !src.rel) return "";
+  return `#/visualization/browse?experiments=${encodeURIComponent(src.experiment.id)}&file=${encodeURIComponent(src.rel)}`;
 }
 
 // ---- the picker: a paper to cite, a highlight to quote ----
@@ -2141,7 +2150,7 @@ window.addEventListener("message", (e) => {
   if (e.source !== $("#vision-frame").contentWindow) return;
   const src = e.data.monalNotebook;
   nbAppend(snapshotBlock(src), "The annotated plot", () => inkImageItem(src.path, String(src.name || src.file || ""),
-    src.experiment ? `#/experiments/${encodeURIComponent(src.experiment.id)}` : ""));
+    snapshotSource(src) || (src.experiment ? `#/experiments/${encodeURIComponent(src.experiment.id)}` : "")));
 });
 window.addEventListener("beforeunload", () => {
   if (nb.saveTimer) nbSaveNow();
@@ -5425,6 +5434,9 @@ function openVision(params) {
   const ids = ((params && params.get("experiments")) || "").split(",").filter(Boolean);
   if (ids.length) {
     visionView.pending = { experiments: ids, compare: params.get("compare") === "1" };
+    // One picture of the run to open (a plot put in a note links back to it).
+    const file = params.get("file");
+    if (file && ids.length === 1) visionView.pending.file = file;
     // Asked once: a reload or Back doesn't open them again over what's there.
     try { history.replaceState(null, "", "#/visualization/" + visionView.mode); } catch (e) { /* no history */ }
   }
@@ -7662,7 +7674,11 @@ function renderPaperInfo() {
     }
     row("Claims", box);
   }
-  if (p.uses && (p.uses.experiments.length || p.uses.datasets.length)) row("Experiments", usesLinks(p.uses));
+  // The experiments and datasets that use it (#74), and linking one from here.
+  const exBox = el("div", "info-ex");
+  if (p.uses && (p.uses.experiments.length || p.uses.datasets.length)) exBox.append(usesLinks(p.uses));
+  exBox.append(paperLinkControl(p));
+  row("Experiments", exBox);
   const c = state.cites;
   // Two sources count references (#176): this one is the PDF's own list; the
   // Cites tab shows what OpenAlex knows. Say which is which.
@@ -15114,6 +15130,71 @@ async function renderDatasetsView() {
 
 // From the other side: a paper's Info tab and a claim card list the
 // experiments and datasets that link to them.
+// From the paper's side (#74): link it to an experiment, as what the run does
+// with it (method from, baseline from, data from, tests, related). Saved on the
+// experiment, as links made there are.
+function paperLinkControl(p) {
+  const box = el("span", "info-ex-link");
+  const open = el("button", "linkish", "Link to an experiment…");
+  open.type = "button";
+  open.title = "Link this paper to one of the project's experiments";
+  box.append(open);
+  open.addEventListener("click", async () => {
+    let list = [];
+    try { list = (await api("/api/experiments")).experiments || []; }
+    catch (e) { setStatus("Couldn't list the experiments: " + e.message, "error"); return; }
+    const linked = new Set(((p.uses && p.uses.experiments) || []).map((x) => x.id));
+    const free = list.filter((x) => !linked.has(x.id));
+    box.textContent = "";
+    if (!free.length) {
+      const none = el("span", "muted", list.length ? "Every experiment already links it. " : "No experiments yet. ");
+      const go = el("a", null, list.length ? "Experiment log" : "Start one");
+      go.setAttribute("href", "#/experiments");
+      box.append(none, go);
+      return;
+    }
+    const exSel = el("select", "info-ex-sel");
+    exSel.setAttribute("aria-label", "Experiment");
+    for (const x of free) { const o = el("option", null, x.title || x.id); o.value = x.id; exSel.append(o); }
+    const roleSel = el("select", "info-ex-sel");
+    roleSel.setAttribute("aria-label", "What the experiment does with this paper");
+    for (const [v, label] of Object.entries(EX_ROLES)) {
+      if (v === "tests") continue; // a run tests a claim, not a paper
+      const o = el("option", null, label);
+      o.value = v;
+      if (v === "method") o.selected = true;
+      roleSel.append(o);
+    }
+    const ok = el("button", null, "Link");
+    ok.type = "button";
+    const cancel = el("button", "linkish", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => renderPaperInfo());
+    ok.addEventListener("click", async () => {
+      ok.disabled = true;
+      try {
+        const item = await api(`/api/experiments/${encodeURIComponent(exSel.value)}`);
+        const links = (item.links || []).filter((l) => !(l.kind === "paper" && l.paper_id === p.paper_id));
+        links.push({ kind: "paper", paper_id: p.paper_id, highlight_id: "", claim_id: "", role: roleSel.value, note: "" });
+        delete item.resolved;
+        delete item.cite_keys;
+        await api(`/api/experiments/${encodeURIComponent(item.id)}`, { method: "PUT",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...item, links }) });
+        const uses = await api(`/api/uses?paper_id=${encodeURIComponent(p.paper_id)}`);
+        if (state.paper && state.paper.paper_id === p.paper_id) state.paper.uses = uses;
+        setStatus(`Linked to “${item.title || item.id}”.`);
+        renderPaperInfo();
+      } catch (e) {
+        ok.disabled = false;
+        setStatus("Couldn't link it: " + e.message, "error");
+      }
+    });
+    box.append(exSel, roleSel, ok, cancel);
+    exSel.focus();
+  });
+  return box;
+}
+
 function usesLinks(uses) {
   const box = el("span", "info-uses");
   for (const e of (uses && uses.experiments) || []) {
@@ -16087,6 +16168,7 @@ async function rnSaveNow() {
       nb.version = out.version || null;
       $("#nb-text").value = text;
     }
+    setNbLast(name); // the note in use: what is sent to Notes (a plot, a highlight) goes here
     if (rn.paperId === pid) {
       $("#rn-state").textContent = "Saved";
       rnShowOpen();
