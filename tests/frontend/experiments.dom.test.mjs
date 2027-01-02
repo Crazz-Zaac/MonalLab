@@ -95,15 +95,21 @@ test("a new experiment opens in the editor; edits save on their own", async () =
   await h.settle(10);
   assert.equal(h.win.location.hash, "#/experiments/new-experiment");
   await go(h, "#/experiments/new-experiment");
-  const q = h.$("#ex-body .ex-textarea");
+  assert.equal(h.$("#view-experiments").classList.contains("is-record"), true, "its own header, not the log's");
+  assert.equal(h.$("#ex-body .exr-here").textContent, "New experiment");
+  const q = h.$("#ex-body .exr-area");
   q.value = "Does a 3B model do as well?";
   q.dispatchEvent({ type: "input" });
-  const add = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelector(".ex-add");
-  add.click();
-  const [k, v] = [...h.document.querySelectorAll("#ex-body .ex-pairs")][0].querySelectorAll(".ex-input");
+  // Settings: type into the empty row, and it becomes a row.
+  const kv = h.$("#ex-body .exr-kv");
+  const ghost = () => [...kv.querySelectorAll(".exr-kv-row")].at(-1);
+  const k = ghost().querySelector(".exr-k");
   k.value = "model"; k.dispatchEvent({ type: "input" });
+  assert.equal(kv.querySelectorAll(".exr-kv-row").length, 2, "a new empty row follows");
+  const v = kv.querySelectorAll(".exr-kv-row")[0].querySelector(".exr-v");
   v.value = "resnet18"; v.dispatchEvent({ type: "input" });
   // Link a paper and a claim.
+  h.$("#ex-body .ex-link-open").click(); // optional: opened when asked for
   const linkBox = h.$("#ex-body .ex-link-add");
   linkBox.querySelector("button").click();
   const kind = linkBox.querySelector("select");
@@ -219,13 +225,13 @@ test("#265: the action bar: Create its folder, then Open in VS Code; without the
   const bar = h.lex("exActBar")(item);
   await h.settle(5);
   const btn = (t) => [...bar.querySelectorAll("button")].find((b) => b.textContent === t);
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Create its folder"]);
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Create its folder", "⋯"]);
   btn("Create its folder").click();
   await h.settle(5);
   assert.equal(item.folder, "code/experiments/lr-sweep");
   assert.equal(item.outputs, "code/experiments/lr-sweep/outputs", "outputs follow when none was set");
   assert.equal(box.querySelector(".ex-folder-path").textContent, "code/experiments/lr-sweep");
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Open in VS Code", "⋯"]);
   btn("Open in VS Code").click();
   await h.settle(5);
   assert.equal(h.win.location.href, "vscode://file/home/r/code/experiments/lr%20sweep/lr-sweep.code-workspace");
@@ -267,5 +273,21 @@ test("a new experiment is a draft until it has a title of its own: then Create e
   assert.equal(item.id, "new-experiment-2");
   assert.equal(item.folder, "code/experiments/new-experiment-2");
   assert.match(h.$("#status").textContent, /“New experiment 2” created, with its folder/);
-  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Done", "Open in VS Code"]);
+  assert.deepEqual([...bar.querySelectorAll(".ex-actbar-acts button")].map((b) => b.textContent), ["Open in VS Code", "⋯"]);
+});
+
+test("linking papers, highlights or claims is optional: empty, one line and a button that opens the pickers", async () => {
+  const { h } = await app();
+  const exView = h.lex("exView");
+  exView.kind = "experiment";
+  const box = h.lex("exLinks")({ id: "solo", title: "Solo run", links: [], resolved: [] });
+  assert.match(box.querySelector("legend").textContent, /Builds on optional/);
+  assert.equal(box.querySelector(".ex-link-add").hidden, true);
+  const open = box.querySelector(".ex-link-open");
+  assert.equal(open.textContent, "Link a paper, highlight or claim…");
+  open.click();
+  assert.equal(box.querySelector(".ex-link-add").hidden, false);
+  assert.equal(box.querySelector(".ex-link-open"), null);
+  const linked = h.lex("exLinks")({ id: "x", title: "X", links: [{ kind: "claim", claim_id: "c1", role: "tests", paper_id: "", highlight_id: "" }], resolved: [] });
+  assert.equal(!!linked.querySelector(".ex-link-add").hidden, false, "with links, the pickers show");
 });

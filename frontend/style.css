@@ -2824,14 +2824,101 @@ ul.CodeMirror-hints li.CodeMirror-hint-active .wr-hint-desc { color: inherit; op
 .ex-folder .ex-label { flex-basis: 100%; }
 .ex-folder-path { font-size: var(--fs-s); color: var(--text); padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); overflow-wrap: anywhere; }
 .ex-folder-none { font-size: var(--fs-s); }
-/* The experiment editor's action bar: saved state, and the next step, kept in view. */
-.ex-actbar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
-  max-width: 860px; margin-top: 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px;
-  background: color-mix(in srgb, var(--panel) 94%, black); box-shadow: 0 -6px 18px -12px color-mix(in srgb, black 60%, transparent); }
-.ex-actbar .ex-save { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-s); }
-.ex-actbar .ex-save[data-state="saved"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px;
-  border-radius: 50%; background: var(--sel); vertical-align: 1px; }
+
+.ex-optional { margin-left: 4px; font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+.ex-link-add[hidden] { display: none; }
+
+/* ---- An experiment, as a page of a lab notebook ---- */
+#view-experiments.is-record .page-head { display: none; }
+.exr { max-width: 1120px; }
+.exr-head { position: sticky; top: 0; z-index: 6; background: var(--bg); padding: 4px 0 14px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.exr-top { display: flex; align-items: center; gap: 16px; min-height: 36px; }
+.exr-crumbs { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-s); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.exr-crumbs a { color: var(--muted); text-decoration: none; }
+.exr-crumbs a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.exr-here { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.ex-actbar { display: flex; align-items: center; gap: 12px; flex: none; }
+.ex-actbar .ex-save { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
+.ex-actbar .ex-save[data-state="saved"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  border-radius: 50%; background: var(--sel); vertical-align: 2px; }
 .ex-actbar .ex-save[data-state="error"] { color: var(--danger-text); }
-.ex-actbar-acts { display: flex; gap: 8px; flex: none; }
-/* Messages sit above the action bar, not over its buttons. */
-body:has(#view-experiments:not([hidden]) .ex-actbar) .toast { inset-block-end: 92px; }
+.ex-actbar-acts { display: flex; align-items: center; gap: 6px; }
+.exr-more { width: 34px; height: 34px; padding: 0; border-radius: 8px; font-size: var(--fs-l); line-height: 1; }
+.exr-title.ex-input { margin: 10px 0 0; padding: 4px 8px; margin-left: -9px; width: calc(100% + 9px); box-sizing: border-box;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  font-family: var(--font-read); font-size: var(--fs-2xl); font-weight: 600; line-height: 1.25; color: var(--text); }
+.exr-title.ex-input:hover { border-color: var(--line); }
+.exr-title.ex-input:focus { border-color: var(--sel); outline: none; background: var(--panel); }
+.exr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 8px; }
+.exr-status { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.exr-st { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: none; color: var(--muted); font-size: var(--fs-s); font-weight: 500; cursor: pointer; }
+.exr-st:hover { color: var(--text); }
+.exr-st[aria-checked="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+/* The reading circle from Papers, as status: hollow planned, half running,
+   full done, struck through dropped. */
+.exr-st-mark { --c: var(--muted); width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--c); flex: none; }
+.exr-st[aria-checked="true"] .exr-st-mark { --c: var(--sel); }
+.exr-st-running .exr-st-mark { background: linear-gradient(to top, var(--c) 50%, transparent 50%); }
+.exr-st-done .exr-st-mark { background: var(--c); }
+.exr-st-dropped .exr-st-mark { background: linear-gradient(135deg, transparent calc(50% - 0.8px), var(--c) calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px)); }
+.exr-st-dropped[aria-checked="true"] .exr-st-mark { --c: var(--muted); }
+.exr-date-l { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-s); color: var(--muted); }
+.exr-date.ex-input { width: auto; padding: 4px 8px; font-size: var(--fs-s); }
+.exr-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: start; }
+.exr-page { min-width: 0; max-width: 760px; }
+.exr-sec { padding: 20px 0 22px; border-bottom: 1px solid var(--line); }
+.exr-sec:last-child { border-bottom: 0; }
+.exr-h { margin: 0; font-family: var(--font-ui); font-size: var(--fs-m); font-weight: 600; color: var(--text); }
+.exr-hint { margin: 2px 0 0; font-size: var(--fs-s); color: var(--muted); }
+.exr-sec > .exr-area, .exr-sec > .exr-kv, .exr-sec > .exr-chips { margin-top: 10px; }
+.exr-area.ex-textarea { width: 100%; box-sizing: border-box; min-height: 44px; resize: none; overflow: hidden;
+  padding: 8px 10px; font-family: var(--font-read); font-size: var(--fs-read); line-height: 1.5; }
+.exr-kv { display: grid; gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.exr-kv-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 32px; align-items: center; border-top: 1px solid var(--line); }
+.exr-kv-row:first-child { border-top: 0; }
+.exr-kv-row input { min-width: 0; height: 36px; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: var(--text);
+  font: inherit; font-size: var(--fs-m); }
+.exr-kv-row input:focus { outline: 2px solid var(--sel); outline-offset: -2px; background: var(--panel-2); }
+.exr-kv-row .exr-k { border-right: 1px solid var(--line); color: var(--muted); }
+.exr-kv.numeric .exr-v { font-variant-numeric: tabular-nums; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-s); }
+.exr-kv-row.ghost input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.exr-kv-del { width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--muted); opacity: 0; font-size: var(--fs-m); }
+.exr-kv-row:hover .exr-kv-del, .exr-kv-row:focus-within .exr-kv-del { opacity: 1; }
+.exr-kv-del:hover, .exr-kv-del:focus-visible { color: var(--danger-text); opacity: 1; }
+.exr-kv-del-space { width: 28px; }
+@media (hover: none) { .exr-kv-del { opacity: 1; } }
+.exr-import { display: inline-block; margin-top: 10px; font-size: var(--fs-s); position: relative; }
+.exr-import input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.exr-rtable { margin-top: 12px; }
+.exr-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.exr-chip { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 4px 0 10px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--panel); font-size: var(--fs-s); }
+.exr-chip a { color: var(--text); text-decoration: none; }
+.exr-chip a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.exr-chip-x { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: none; color: var(--muted); }
+.exr-chip-x:hover { background: var(--panel-2); color: var(--text); }
+.exr-add-ds { height: 28px; padding: 0 8px; border: 1px dashed var(--line); border-radius: 14px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-s); }
+.exr-margin { display: grid; gap: 16px; position: sticky; top: 150px; padding-top: 20px; }
+.exr-card { padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); display: grid; gap: 12px; min-width: 0; }
+.exr-card .ex-folder { margin: 0; }
+.exr-card .ex-label { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: 500; }
+.exr-card .ex-folder-path { max-width: 100%; }
+.exr-plots { display: grid; gap: 8px; }
+.exr-plots .ex-out-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.exr-plots .ex-out-state { font-size: var(--fs-xs); }
+.exr-change summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
+.exr-change summary:hover { color: var(--text); }
+.exr-change[open] summary { margin-bottom: 6px; }
+.exr-card .ex-links { border: 0; padding: 0; margin: 0; }
+.exr-card .ex-links legend { padding: 0; margin-bottom: 6px; font-size: var(--fs-m); font-weight: 600; color: var(--text); }
+.exr-card .ex-link-add { flex-wrap: wrap; }
+.exr-card .ex-link-add select { max-width: 100%; }
+@media (max-width: 1100px) {
+  .exr-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .exr-margin { position: static; padding-top: 0; }
+}
+.exr-sep { color: var(--line-strong, var(--muted)); }
+.ex-folder-copy { font-size: var(--fs-s); }
+.exr-card .ex-none { font-size: var(--fs-s); color: var(--muted); }
+.exr-card .ex-link-list { margin: 0; padding: 0; list-style: none; }
